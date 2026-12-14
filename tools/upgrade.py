@@ -146,8 +146,14 @@ def _verify_source(source: Path, allowed: set[str]) -> dict:
 
 def materialize_source(args) -> tuple[Path, tempfile.TemporaryDirectory | None]:
     if not args.from_zip:
-        return Path(args.source).resolve(strict=True), None
+        source = Path(args.source).resolve(strict=True)
+        if not getattr(args, "allow_unverified", False) and load_manifest(source) is None:
+            raise ValueError("源码目录缺少 MANIFEST.json；请使用已验证的升级包 ZIP，或显式 --allow-unverified")
+        return source, None
     zp = Path(args.from_zip).resolve(strict=True)
+    expected = str(getattr(args, "expect_sha256", "") or "").strip().lower()
+    if expected and sha256(zp) != expected:
+        raise ValueError("升级包 SHA-256 与 --expect-sha256 不一致")
     allowed = _source_names()
     prefix = 'agent-bridge/'
     names = {prefix + k for k in allowed | {MANIFEST}}
@@ -241,14 +247,49 @@ def upgrade(source: Path, target: Path, *, dry_run: bool = False, backup: bool =
         if backup:
             for rel in save:
                 _atomic_copy(_inside(target, rel), _inside(target, backup_rel + '/' + rel))
-        for rel in added + updated:
-            _atomic_copy(_inside(source, rel), _inside(target, rel))
-        for rel in removed:
-            path = _inside(target, rel)
-            if sha256(path) == old_manifest['files'][rel]:
-                path.unlink()
-        if new_manifest and source != target:
-            _atomic_copy(_inside(source, MANIFEST), _inside(target, MANIFEST))
+        done_added: list[str] = []
+        done_updated: list[str] = []
+        done_removed: list[str] = []
+        manifest_written = False
+        try:
+            for rel in added + updated:
+                _atomic_copy(_inside(source, rel), _inside(target, rel))
+                (done_added if rel in added else done_updated).append(rel)
+            for rel in removed:
+                path = _inside(target, rel)
+                if sha256(path) == old_manifest['files'][rel]:
+                    path.unlink()
+                    done_removed.append(rel)
+            if new_manifest and source != target:
+                _atomic_copy(_inside(source, MANIFEST), _inside(target, MANIFEST))
+                manifest_written = True
+        except Exception:
+            for rel in reversed(done_added):
+                try:
+                    _inside(target, rel).unlink(missing_ok=True)
+                except OSError:
+                    pass
+            if backup:
+                for rel in reversed(done_updated + done_removed):
+                    backup_file = _inside(target, backup_rel + '/' + rel)
+                    if backup_file.is_file():
+                        try:
+                            _atomic_copy(backup_file, _inside(target, rel))
+                        except OSError:
+                            pass
+            if manifest_written:
+                try:
+                    if backup:
+                        backup_manifest = _inside(target, backup_rel + '/' + MANIFEST)
+                        if backup_manifest.is_file():
+                            _atomic_copy(backup_manifest, _inside(target, MANIFEST))
+                        else:
+                            _inside(target, MANIFEST).unlink(missing_ok=True)
+                    else:
+                        _inside(target, MANIFEST).unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
 
     return {
         'dry_run': dry_run, 'source': str(source), 'target': str(target),
@@ -269,6 +310,8 @@ def main() -> int:
     ap.add_argument("--no-backup", action="store_true", help="不备份被覆盖的文件")
     ap.add_argument("--no-prune", action="store_true", help="不清理旧版遗留文件")
     ap.add_argument("--force", action="store_true", help="目标不像安装目录也继续")
+    ap.add_argument("--expect-sha256", default="", help="要求 --from-zip 文件的 SHA-256 与此值一致")
+    ap.add_argument("--allow-unverified", action="store_true", help="允许没有 MANIFEST.json 的本地 --source 目录")
     ap.add_argument("--json", action="store_true", help="输出 JSON")
     args = ap.parse_args()
 

@@ -11,6 +11,7 @@ import binascii
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path, PurePosixPath
 import re
 import secrets
@@ -28,7 +29,7 @@ MAX_ITEM = 4 * 1024 ** 3
 MAX_CHUNK = 3 * 1024 ** 2
 MAX_SESSIONS = 2
 UPLOAD_TTL = 30 * 60
-MAX_HEADER = 16 * 1024 ** 1024
+MAX_HEADER = 16 * 1024 * 1024
 READ_CHUNK = 1024 * 1024
 MAX_TENSORS = 1_000_000
 
@@ -527,7 +528,32 @@ class Uploads:
                 _same_file(before, _part(item), staged=True)
                 self._guard(item)
                 # Atomic create-if-absent, even if another process wins the race.
-                os.link(item["path"], destination)
+                try:
+                    os.link(item["path"], destination)
+                except FileExistsError:
+                    raise
+                except PermissionError:
+                    raise
+                except OSError:
+                    # FAT/exFAT/部分网络盘不支持硬链接：用独占创建 + 同目录流式复制兜底。
+                    self._guard(item, check)
+                    _check_existing_components(destination)
+                    try:
+                        fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                    except FileExistsError:
+                        raise
+                    try:
+                        with os.fdopen(fd, "wb") as out, item["path"].open("rb") as source:
+                            shutil.copyfileobj(source, out, 1 << 20)
+                            out.flush()
+                            os.fsync(out.fileno())
+                    except OSError:
+                        try:
+                            destination.unlink()
+                        except OSError:
+                            pass
+                        raise
+                self._guard(item, check)
             except FileExistsError:
                 _fail("busy", "目标文件已存在")
             except PermissionError:

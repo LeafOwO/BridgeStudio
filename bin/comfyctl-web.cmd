@@ -2,10 +2,14 @@
 rem Start the Web panel and open the tokenized URL (port from config.json).
 chcp 65001 >nul
 setlocal
-where python >nul 2>nul
-if %errorlevel%==0 (
-  set "PYEXE=python"
+if exist "%~dp0..\runtime\python.exe" (
+  set "PYEXE=%~dp0..\runtime\python.exe"
 ) else (
-  set "PYEXE=python3"
+  where python >nul 2>nul
+  if errorlevel 1 (
+    set "PYEXE=python3"
+  ) else (
+    set "PYEXE=python"
+  )
 )
-"%PYEXE%" "%~dp0..\py\main.py" web --open %*
+"%PYEXE%" -I -B -X utf8 "%~dp0..\py\main.py" web --open %*

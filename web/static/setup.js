@@ -14,12 +14,15 @@ async function openSetup(){
   await scanSetup('');
 }
 
+let setupScanSeq = 0;
 async function scanSetup(comfy){
+  const seq = ++setupScanSeq;
   $('#setupMsg').textContent = '扫描中…';
   $('#comfyList').innerHTML = '';
   $('#wfList').innerHTML = '';
   try{
     const d = await api('/api/setup/scan' + (comfy ? '?comfy_dir=' + encodeURIComponent(comfy) : ''));
+    if(seq !== setupScanSeq) return;
     setupState.dirs = d.comfy_dirs || [];
     setupState.loras = d.loras || {};
     setupState.wfs = d.workflows || [];
@@ -56,7 +59,7 @@ async function scanSetup(comfy){
     await renderDefaultWf();
     $('#setupMsg').textContent = `找到 ${setupState.dirs.length} 个 ComfyUI、${setupState.wfs.length} 个工作流、${setupState.loras.count || 0} 个 LoRA`;
   }catch(e){
-    $('#setupMsg').textContent = '扫描失败：' + e.message;
+    if(seq === setupScanSeq) $('#setupMsg').textContent = '扫描失败：' + e.message;
   }
 }
 
@@ -123,7 +126,7 @@ async function importWfPath(){
   btn.disabled = true;
   $('#setupMsg').textContent = '导入中（要转换工作流，可能十几秒）…';
   try{
-    const r = await api('/api/setup/import', {method:'POST', body: JSON.stringify({
+    const r = await api('/api/setup/import', {method:'POST', timeout:130000, body: JSON.stringify({
       path: p, overwrite: $('#wfOverwrite').checked, lora_loader: $('#loraLoader').value || undefined
     })});
     setupState.defaultId = r.id || '';

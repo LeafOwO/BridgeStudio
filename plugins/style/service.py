@@ -25,7 +25,11 @@ LoRA 链通常是「公共底子 + 一条画风件」。每条画风都抄一遍
 
 from __future__ import annotations
 
+import functools
 import json
+import os
+import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -34,6 +38,15 @@ from agentbridge.output import CliError, E_BAD_PARAM, E_NOT_FOUND, emit_ok
 
 FILE_NAME = "style.json"
 UNDO_NAME = "style.undo.json"
+_LOCK = threading.RLock()
+
+
+def _locked(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _LOCK:
+            return fn(*args, **kwargs)
+    return wrapper
 
 
 # ---------------- 存储 ----------------
@@ -57,11 +70,24 @@ def _load() -> dict:
         raise CliError(E_BAD_PARAM, f"画风文件不是合法 JSON：{f}", hint=str(exc))
 
 
+def _write_json_atomic(f: Path, data: dict) -> None:
+    f.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{f.stem}-", suffix=".tmp", dir=str(f.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(data, ensure_ascii=False, indent=2))
+        os.replace(tmp, f)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
 def _save(data: dict) -> Path:
     f = _path()
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(f)
+    _write_json_atomic(f, data)
     return f
 
 
@@ -234,15 +260,14 @@ def _snapshot_defaults(defaults: dict, keys: list[str]) -> dict:
     }
 
 
+@_locked
 def _write_undo(workflow: str, style_name: str, snap: dict) -> None:
     data = _load_json(_undo_path())
     data[workflow] = {"style": style_name, "ts": int(time.time()), **snap}
-    f = _undo_path()
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(f)
+    _write_json_atomic(_undo_path(), data)
 
 
+@_locked
 def apply_style(name: str, workflow: str | None = None, dry_run: bool = False) -> dict:
     r = resolve_style(name)
     wf = str(workflow or r["workflow"] or "").strip()
@@ -294,6 +319,7 @@ def apply_style(name: str, workflow: str | None = None, dry_run: bool = False) -
     }
 
 
+@_locked
 def undo_style(workflow: str) -> dict:
     data = _load_json(_undo_path())
     if workflow not in data:
@@ -310,13 +336,11 @@ def undo_style(workflow: str) -> dict:
 
     registry.update_spec_file(workflow, mutate)
     data.pop(workflow, None)
-    f = _undo_path()
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(f)
+    _write_json_atomic(_undo_path(), data)
     return {"workflow": workflow, "restored": rec.get("style"), "keys": sorted((rec.get("set") or {}).keys())}
 
 
+@_locked
 def save_style(
     name: str,
     workflow: str | None = None,
@@ -356,6 +380,7 @@ def save_style(
     return {"name": name, "workflow": wf, "lora_count": len(entries), "params": sorted((item.get("params") or {}))}
 
 
+@_locked
 def define_style(
     name: str,
     workflow: str | None = None,
@@ -400,6 +425,7 @@ def define_style(
     return {"name": name, "saved": sorted(item), "count": len(data)}
 
 
+@_locked
 def delete_style(name: str) -> dict:
     data = _load()
     if name not in data:
@@ -416,6 +442,7 @@ def export_styles(names: list[str] | None = None) -> dict:
     return {"styles": data, "count": len(data)}
 
 
+@_locked
 def import_styles(payload: dict, overwrite: bool = True) -> dict:
     incoming = payload.get("styles") if isinstance(payload, dict) and "styles" in payload else payload
     if not isinstance(incoming, dict):

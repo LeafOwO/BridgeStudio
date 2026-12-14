@@ -56,10 +56,10 @@ class Transport:
             raise reply
         return types.SimpleNamespace(status_code=200, content=reply is not None, json=lambda: reply)
 
-    def get(self, url, *, params, timeout):
+    def get(self, url, *, params, timeout, **kwargs):
         return self._reply('GET', url, params)
 
-    def post(self, url, *, json, timeout):
+    def post(self, url, *, json, timeout, **kwargs):
         return self._reply('POST', url, json)
 
     @property

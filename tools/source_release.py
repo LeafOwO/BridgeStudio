@@ -12,9 +12,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGINS = ('agent_gateway annotations batch civitai_hub extractor gallery hello image intake lora lora_hub meta models preset prompt '
            'qqinbox queue run setup status studio style toolflow viewer web workflow').split()
 GROUPS = {
-    '': '.gitignore .gitattributes LICENSE README.md CHANGELOG.md FOR_AI.md SECURITY.md THIRD_PARTY.md requirements.txt pyproject.toml 启动面板.cmd',
+    '': '.gitignore .gitattributes LICENSE 00-使用与维护手册.html 01-给AI的操作与维护指南.txt README.md CHANGELOG.md FOR_AI.md SECURITY.md THIRD_PARTY.md requirements.txt pyproject.toml 启动面板.cmd',
     'bin': 'agent.cmd comfyctl.cmd comfyctl-web.cmd galleryctl.cmd promptctl.cmd upgrade.cmd 允许手机访问.cmd',
-    'docs': 'README.md quickstart.md user.md agent-gateway.md plugin-dev.md workers.md release.md upgrade.md',
+    'docs': 'README.md quickstart.md user.md features.md maintenance.md troubleshooting.md agent-gateway.md plugin-dev.md workers.md release.md upgrade.md',
     'py': 'main.py',
     'py/agentbridge': '__init__.py capabilities_builtin.py cli.py comfy.py config.py output.py pathsafe.py plugins.py worker.py worker_child.py registry.py workflow_store.py ws.py',
     'py/agentbridge/services': '__init__.py applog.py batch.py gallery.py image.py lora.py meta.py models.py nodes.py presets.py progress.py prompt.py queue.py run.py run_api.py setup.py status.py studio.py web.py workflow.py',
@@ -55,7 +55,7 @@ GROUPS = {
     'plugins/toolflow/static': 'index.html app.css app.js',
     'plugins/viewer': 'README.md',
     'plugins/viewer/static': 'index.html app.css app.js',
-    'tools': 'source_release.py plugin_package.py portable.py runtime-win64.json upgrade.py launch.py ui2api.py harden_firewall.ps1 verify_release.py',
+    'tools': 'source_release.py build_manual.py plugin_package.py portable.py runtime-win64.json upgrade.py launch.py ui2api.py harden_firewall.ps1 verify_release.py',
     'companions/ComfyUI-Image-Meta-Inspector': '__init__.py nodes.py parsers.py web/image_meta_inspector.js README.md',
     'tests': 'maintenance_smoke.py civitai_ui.test.cjs test_desktop_host_integration.py theme.test.cjs test_lorahub.py test_lorahub_catalog.py test_lorahub_files.py test_lorahub_manager.py test_lorahub_draft.py lorahub.test.cjs lorahub_draft.test.cjs run_release.py test_source.py test_studio.py test_assets.py test_rebuild.py test_workers.py test_plugin_package.py test_host.py test_intake_paths.py test_mix.py test_launcher.py test_inspector.py test_qqinbox.py test_qqreceiver.py test_astrbridge.py test_contribution.py test_inspect_media.py studio.test.cjs qqinbox.test.cjs test_agent_gateway.py test_jobs.py jobs.test.cjs test_annotations.py annotations.test.cjs test_desktop_lifecycle.py test_reroll_http.py test_reroll_mapping.py test_reroll_queue.py test_reroll_drafts.py reroll.test.cjs test_gallery_shelf.py test_gallery_folders.py test_gallery_metadata.py test_gallery_drag.py media-shelf.test.cjs shelf-library.test.cjs test_merged_host.py offline.py',
     'plugins/civitai_hub/tests': 'test_assets_link.py test_buzz.py test_client.py test_daily.py test_generate.py test_http.py test_media.py test_proxy.py',
@@ -83,8 +83,11 @@ PRIVATE = {
     'drive': r'(?i)(?<![\w])(?:[a-z]:[\\/])',
     'home': r'(?i)/(?:home|users)/[\w.-]+/',
     'lan': r'(?<![\d.])(?:192\.168|10\.\d+|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+(?![\d/])',
-    'key': r'(?i)-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|github_pat_[a-z0-9_]{20,}|\bgh[ousr]_[a-z0-9_]{25,}',
-    'secret': r'(?i)\b(?:sk-[a-z0-9_-]{20,}|ghp_\w{24,}|bearer\s+[a-z0-9._-]{24,}|[\w.+-]+@[\w.-]+\.[a-z]{2,})',
+    'key': (r'(?i)-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|'
+            r'\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|github_pat_[a-z0-9_]{20,}|'
+            r'\bgh[ousr]_[a-z0-9_]{25,}|\bhf_[A-Za-z0-9]{20,}|\bxox[baprs]-[A-Za-z0-9-]{10,}'),
+    'secret': (r'(?i)\b(?:sk-[a-z0-9_-]{20,}|ghp_\w{24,}|bearer\s+[a-z0-9._-]{24,}|'
+               r'eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})'),
 }
 
 

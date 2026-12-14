@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import json
 import math
@@ -57,6 +58,17 @@ _LOCK_GUARD = threading.Lock()
 _THREAD_LOCKS: dict[str, threading.Lock] = {}
 # 跨库判重 + 写入必须原子：否则两个并发导入会各自通过检查，各写一份
 _CROSS_LOCK = threading.RLock()
+
+
+def _registry_mutation(fn):
+    """注册表读-改-写串行化（进程内 RLock + 跨进程文件锁）。"""
+    @functools.wraps(fn)
+    def wrapper(reg_path, *args, **kwargs):
+        with _CROSS_LOCK:
+            with _lib_lock(Path(reg_path)):
+                return fn(reg_path, *args, **kwargs)
+    return wrapper
+
 
 
 # --------------------------------------------------------------------------- #
@@ -164,6 +176,7 @@ def _settings_library(libraries, vault, spec, value):
                 external=True, enabled=True, settings_override=True)
 
 
+@_registry_mutation
 def select_storage_libraries(reg_path, vault, previous, updated, defaults):
     """只切换改过的类型。不同目录使用不同 ID，历史资源的集合名不漂移。"""
     payload = _read_registry_payload(reg_path)
@@ -823,6 +836,7 @@ def _reload_public(reg_path: Path, vault: Path | None) -> list[dict]:
     return [_lib_public(lib) for lib in load_registry(reg_path, vault)]
 
 
+@_registry_mutation
 def add_library(reg_path: Path, vault: Path | None, *, name, lib_type, path,
                 enabled: bool = True, create: bool = True) -> dict:
     payload = _read_registry_payload(reg_path)
@@ -860,6 +874,7 @@ def add_library(reg_path: Path, vault: Path | None, *, name, lib_type, path,
     return found or _lib_public(lib)
 
 
+@_registry_mutation
 def update_library(reg_path: Path, vault: Path | None, *, lib_id, name=None, path=None,
                    enabled=None, create: bool = True) -> dict:
     payload = _read_registry_payload(reg_path)
@@ -892,6 +907,7 @@ def update_library(reg_path: Path, vault: Path | None, *, lib_id, name=None, pat
     return found or _lib_public(lib)
 
 
+@_registry_mutation
 def remove_library(reg_path: Path, vault: Path | None, *, lib_id) -> dict:
     payload = _read_registry_payload(reg_path)
     key = str(lib_id or "").strip()
@@ -917,6 +933,7 @@ def remove_library(reg_path: Path, vault: Path | None, *, lib_id) -> dict:
     }
 
 
+@_registry_mutation
 def set_default_library(reg_path: Path, vault: Path | None, *, lib_id) -> dict:
     payload = _read_registry_payload(reg_path)
     key = str(lib_id or "").strip()

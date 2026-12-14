@@ -8,7 +8,11 @@
 
 from __future__ import annotations
 
+import functools
 import json
+import os
+import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -16,6 +20,15 @@ from .. import config
 from ..output import CliError, E_BAD_PARAM, E_NOT_FOUND, emit_ok
 
 KINDS = ("lora", "prompt")
+_LOCK = threading.RLock()
+
+
+def _locked(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _LOCK:
+            return fn(*args, **kwargs)
+    return wrapper
 
 
 def _dir() -> Path:
@@ -41,9 +54,17 @@ def _load(kind: str) -> dict:
 
 def _save(kind: str, data: dict) -> Path:
     f = _file(kind)
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(f)
+    fd, tmp = tempfile.mkstemp(prefix=f".{f.stem}-", suffix=".tmp", dir=str(f.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(data, ensure_ascii=False, indent=2))
+        os.replace(tmp, f)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
     return f
 
 
@@ -72,6 +93,7 @@ def get_preset(kind: str, name: str) -> dict:
     return data[name]
 
 
+@_locked
 def save_preset(kind: str, name: str, payload: dict, workflow: str | None = None) -> dict:
     name = str(name or "").strip()
     if not name:
@@ -86,6 +108,7 @@ def save_preset(kind: str, name: str, payload: dict, workflow: str | None = None
     return {"kind": kind, "name": name, "count": len(data)}
 
 
+@_locked
 def delete_preset(kind: str, name: str) -> dict:
     data = _load(kind)
     if name not in data:
@@ -102,6 +125,7 @@ def export_presets(kind: str, names: list[str] | None = None) -> dict:
     return {"kind": kind, "exported": len(data), "presets": data}
 
 
+@_locked
 def import_presets(kind: str, payload: dict, overwrite: bool = True) -> dict:
     incoming = payload.get("presets") if isinstance(payload, dict) and "presets" in payload else payload
     if not isinstance(incoming, dict):

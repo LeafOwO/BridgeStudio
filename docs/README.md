@@ -1,5 +1,10 @@
-# Bridge Studio 0.14.0 文档
+# Bridge Studio 0.15.0 文档
 
+两种发行包均自带[离线阅读版](../00-使用与维护手册.html)和[AI 纯文本版](../01-给AI的操作与维护指南.txt)。网页仓库可按下面的任务直接打开 Markdown。
+
+- [26 个顶层插件速查](features.md)
+- [日常维护、备份与迁移](maintenance.md)
+- [按症状排障和反馈模板](troubleshooting.md)
 - [安装与快速开始](quickstart.md)
 - [用户手册](user.md)
 - [升级、恢复与保留数据卸载](upgrade.md)

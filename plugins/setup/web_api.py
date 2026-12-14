@@ -38,6 +38,8 @@ def api_setup_status(web, q):
 def api_setup_scan(web, q):
     from agentbridge.services import setup as st
 
+    if not plugins.is_loopback(plugins.current_remote()):
+        return web.err("forbidden", "首次设置扫描只允许本机管理员操作", status=403)
     comfy = web.first(q, "comfy_dir") or None
     dirs = [{"path": comfy, "source": "specified"}] if comfy else st.detect_comfy()
     try:
@@ -62,6 +64,8 @@ def api_setup_scan(web, q):
 def api_setup_save(web, q, body):
     from agentbridge.services import setup as st
 
+    if not plugins.is_loopback(plugins.current_remote()):
+        return web.err("forbidden", "首次设置保存只允许本机管理员操作", status=403)
     try:
         res = st.save_setup(body)
     except CliError as exc:

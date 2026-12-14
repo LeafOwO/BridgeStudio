@@ -81,9 +81,12 @@ function renderParams(d){
       wrap.innerHTML = label + `<select data-k="${esc(f.key)}">` +
         f.options.map(o=>`<option ${String(o)===String(val)?'selected':''}>${esc(o)}</option>`).join('') + '</select>';
     }else if(['int','float'].includes(f.type)){
-      const step = f.type==='float'? (f.step||0.1) : (f.step||1);
+      const num = v => (v!==undefined && v!==null && Number.isFinite(Number(v))) ? Number(v) : null;
+      const stepValue = num(f.step);
+      const step = stepValue===null ? (f.type==='float'?0.1:1) : stepValue;
+      const minValue = num(f.min), maxValue = num(f.max);
       wrap.innerHTML = label + `<input type="number" data-k="${esc(f.key)}" value="${esc(val)}" step="${step}"
-        ${f.min!==undefined?`min="${f.min}"`:''} ${f.max!==undefined?`max="${f.max}"`:''}>`;
+        ${minValue!==null?`min="${minValue}"`:''} ${maxValue!==null?`max="${maxValue}"`:''}>`;
     }else if(f.type==='image'){
       wrap.innerHTML = label + `<div class="imgpick"><input data-k="${esc(f.key)}" value="${esc(val)}" placeholder="本地路径，或已上传的文件名">
         <button type="button" class="pick">选图</button></div>`;

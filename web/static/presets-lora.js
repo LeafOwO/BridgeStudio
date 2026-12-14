@@ -82,9 +82,18 @@ function saveStack(){
   return settled;
 }
 
+let loraSearchSeq = 0;
 async function searchLora(){
+  const seq = ++loraSearchSeq;
   const g = $('#loraSearch').value.trim();
-  const d = await api('/api/lora-list?grep=' + encodeURIComponent(g));
+  let d;
+  try{
+    d = await api('/api/lora-list?grep=' + encodeURIComponent(g));
+  }catch(e){
+    if(seq === loraSearchSeq) $('#loraResults').innerHTML = '<div class="hint">' + esc(e.message) + '</div>';
+    return;
+  }
+  if(seq !== loraSearchSeq) return;
   const inStack = new Set((state.stack||[]).map(x => x.name.toLowerCase()));
   const items = (d.items||[]).slice(0, 80);
   $('#loraResults').innerHTML = items.map(i => {
@@ -106,6 +115,7 @@ async function searchLora(){
 // ---------- 预设 ----------
 // Use the saved entry, never apply the preset just to see its translation.
 let promptPresetRequest=0;
+let loraPresetRequest=0;
 let promptJumpHandled=false;
 function attachPromptTools(items){
   const A=window.BridgeAnnotations, select=$('#promptPresetSel');
@@ -148,18 +158,19 @@ function attachPromptTools(items){
 }
 
 async function loadPresets(kind, wf){
-  const requestId=kind==='prompt' ? ++promptPresetRequest : null;
+  const requestId = kind==='prompt' ? ++promptPresetRequest : ++loraPresetRequest;
+  const current = () => kind==='prompt' ? requestId===promptPresetRequest : requestId===loraPresetRequest;
   const sel = kind === 'lora' ? '#loraPresetSel' : '#promptPresetSel';
   try{
     const d = await api('/api/presets?type=' + kind + (wf && kind==='lora' ? '&wf=' + encodeURIComponent(wf) : ''));
-    if(kind==='prompt' && requestId!==promptPresetRequest)return;
+    if(!current()) return;
     const items = d.items || [];
     $(sel).innerHTML = items.length
       ? items.map(p => `<option value="${esc(p.name)}">${esc(p.name)}${p.workflow?' · '+esc(p.workflow):''}</option>`).join('')
       : '<option value="">（没有预设）</option>';
     if(kind==='prompt') attachPromptTools(items);
   }catch(e){
-    if(kind==='prompt' && requestId!==promptPresetRequest)return;
+    if(!current()) return;
     $(sel).innerHTML = '<option value="">（加载失败）</option>';
     if(kind==='prompt' && $('#promptNotes')) $('#promptNotes').replaceChildren();
   }

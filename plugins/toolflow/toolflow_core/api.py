@@ -37,7 +37,9 @@ def _api(fn):
         except CliError as exc:
             return _err(exc)
         except Exception as exc:  # noqa: BLE001
-            return _err(CliError("internal_error", f"{type(exc).__name__}: {exc}"))
+            import sys
+            print(f"[toolflow] internal error: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return _err(CliError("internal_error", "服务器内部错误，详情见开发者日志"))
     wrapped.__name__ = getattr(fn, "__name__", "handler")
     return wrapped
 
@@ -342,13 +344,25 @@ def routes(ctx):
     def invoke(ctx):
         def h(q, b):
             _require_write(ctx)
+            name = str(b.get("capability") or "")
+            provider = b.get("plugin")
             payload = b.get("payload") or {}
             if not isinstance(payload, dict):
                 raise CliError(E_BAD_PARAM, "payload 必须是对象")
             if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > 1024 * 1024:
                 raise CliError(E_BAD_PARAM, "payload 超过 1MB")
-            return plugins.call_capability(str(b.get("capability") or ""), payload,
-                                           b.get("plugin"))
+            providers = plugins.capability_providers(name)
+            if provider:
+                providers = [row for row in providers if row.get("plugin") == provider]
+            rows = [row for row in plugins.capabilities()
+                    if row.get("name") == name and (not provider or row.get("plugin") == provider)]
+            if not providers or not rows:
+                raise CliError("capability_not_found", f"没有可调用的能力：{name}")
+            # 只允许只读能力与面板已审查的显式动作，避免借通用桥绕过专用限制。
+            allowed_actions = {"workflow.prompt.set"}
+            if name not in allowed_actions and rows[0].get("kind") not in ("source", "inventory"):
+                raise CliError("forbidden", "该能力不允许通过工具台通用入口调用")
+            return plugins.call_capability(name, payload, provider)
         return h
 
     for factory in (cap, workflows, workflow, local_workflows, scan, import_wf, analyze,

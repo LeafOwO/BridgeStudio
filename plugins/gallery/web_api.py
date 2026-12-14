@@ -72,7 +72,7 @@ def api_image(web, q):
         # 只放媒体文件：不给 .json/.md/.txt 之类借道（哪怕它们恰好在输出目录里）
         return web.err("not_found", "只允许读取图片 / 视频文件", status=404)
     mime = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
-    return 200, {"Content-Type": mime, "Cache-Control": "max-age=60"}, web.file_payload(target)
+    return 200, {"Content-Type": mime, "Cache-Control": "max-age=60"}, web.file_payload(target, root)
 
 
 HANDLERS = {

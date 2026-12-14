@@ -90,7 +90,18 @@ namespace BridgeRemoval
                 foreach (Process p in Process.GetProcessesByName(name))
                     using (p)
                     {
-                        string path = ProcessImage(p.Id);
+                        string path;
+                        try
+                        {
+                            path = ProcessImage(p.Id);
+                        }
+                        catch (IOException)
+                        {
+                            bool exited = false;
+                            try { exited = p.HasExited; } catch { exited = false; }
+                            if (exited) continue;
+                            throw;
+                        }
                         Check(!path.StartsWith(Root + "\\", StringComparison.OrdinalIgnoreCase), message);
                     }
         }

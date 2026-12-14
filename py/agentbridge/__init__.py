@@ -1,4 +1,4 @@
 """版本号与插件 API 版本常量。"""
 
-__version__ = "0.14.0"
+__version__ = "0.15.0"
 API_VERSION = 2

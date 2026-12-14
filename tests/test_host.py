@@ -182,5 +182,34 @@ class HostTests(unittest.TestCase):
             self.assertEqual(value['count'], 1)
 
 
+    def test_malformed_workflow_and_numeric_validation(self):
+        from agentbridge import registry
+        from agentbridge.output import CliError
+        wf_dir = Path(self.server.config.load()['_root']) / 'workflows'
+        wf_dir.mkdir(exist_ok=True)
+        bad_null = wf_dir / 'audit-bad-null.json'
+        bad_list = wf_dir / 'audit-bad-list.json'
+        try:
+            bad_null.write_text('null', encoding='utf-8')
+            bad_list.write_text('["id", "api_file", "fields"]', encoding='utf-8')
+            items = registry.load_all(refresh=True)
+            self.assertNotIn('audit-bad-null', items)
+            self.assertNotIn('audit-bad-list', items)
+            files = {e['file'] for e in registry.load_errors()}
+            self.assertIn('audit-bad-null.json', files)
+            self.assertIn('audit-bad-list.json', files)
+        finally:
+            bad_null.unlink(missing_ok=True)
+            bad_list.unlink(missing_ok=True)
+            registry.load_all(refresh=True)
+        self.assertFalse(registry.valid_id('CON.txt'))
+        with self.assertRaises(CliError):
+            registry.coerce({'key': 'x', 'type': 'int'}, 3.5)
+        with self.assertRaises(CliError):
+            registry.coerce({'key': 'x', 'type': 'float'}, 'nan')
+        with self.assertRaises(CliError):
+            registry.parse_lora_specs('<lora:broken:1.2.3>')
+
+
 if __name__ == '__main__':
     unittest.main()

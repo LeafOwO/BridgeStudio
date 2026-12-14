@@ -136,10 +136,13 @@ class InspectorTests(unittest.TestCase):
             self.fail("unexpected path")
         return io.BytesIO(json.dumps({"ok": True, "data": data}).encode())
 
-    def route(self, name, payload=None):
+    def route(self, name, payload=None, headers=None):
         # 所有 await 都由内存 Mock 同步完成；不创建事件循环或本机套接字。
         call = self.server.routes["/image_meta_inspector/" + name]
-        request = SimpleNamespace(json=AsyncMock(return_value=payload))
+        base_headers = {"Host": "127.0.0.1:8188", "Origin": "http://127.0.0.1:8188",
+                        "Content-Type": "application/json"}
+        base_headers.update(headers or {})
+        request = SimpleNamespace(json=AsyncMock(return_value=payload), headers=base_headers, method="POST")
         with patch.object(asyncio, "to_thread", AsyncMock(side_effect=lambda fn, *a: fn(*a))):
             with self.assertRaises(StopIteration) as done:
                 call(request).send(None)
@@ -176,6 +179,17 @@ class InspectorTests(unittest.TestCase):
         self.assertTrue(self.route("push", {"prompt": "test"})[1]["broadcast"])
         self.assertEqual(self.server.send_sync.call_args.args[0], "image_meta_inspector.push")
         self.http.assert_not_called()
+
+    def test_routes_reject_cross_origin_and_remote_host(self):
+        for headers in ({"Host": "example.invalid:8188"},
+                        {"Origin": "http://example.invalid:8188"},
+                        {"Sec-Fetch-Site": "cross-site"},
+                        {"Content-Type": "text/plain"}):
+            status, body = self.route("hello", headers=headers)
+            self.assertEqual(status, 403)
+            self.assertFalse(body["ok"])
+        status, body = self.route("report", {"image": NAME}, headers={"Origin": "http://evil.invalid"})
+        self.assertEqual(status, 403)
 
     def test_scan_confirm_contract(self):
         scan = self.scan(temporary=False, path="ignored", data_b64="ignored")
@@ -299,7 +313,10 @@ class InspectorTests(unittest.TestCase):
             self.assertEqual(n.framework_base(), BASE)
             os.environ[n.FRAMEWORK_URL_ENV] = "127.0.0.1:8296/"
             self.assertEqual(n.framework_base(), "http://127.0.0.1:8296")
-            self.assertEqual(n.framework_base({"base": "https://example.invalid:8443/"}), "https://example.invalid:8443")
+            self.assertEqual(n.framework_base({"base": "http://127.0.0.1:8296/"}),
+                             "http://127.0.0.1:8296")
+            with self.assertRaises(n.FrameworkError):
+                n.framework_base({"base": "https://example.invalid:8443/"})
             for base in ("localhost:8190", "http://[::1]:08190", "file:///abc", "http://u:p@localhost",
                          BASE + "/path", BASE + "?t=sample", BASE + "#fragment"):
                 with self.assertRaises(n.FrameworkError):

@@ -270,6 +270,12 @@ def run_import(args) -> int:
         raise CliError(E_WF_INVALID, f"找不到文件：{src}")
     if src.suffix.lower() != ".json":
         raise CliError(E_WF_INVALID, f"只接受 .json：{src.name}")
+    if not registry.valid_id(str(args.id or "")):
+        raise CliError(
+            E_BAD_PARAM,
+            f"工作流 id 不合法：{args.id!r}",
+            hint="不能用路径分隔符、盘符、.. 或 Windows 保留名。",
+        )
 
     conv = _ui2api()
     if not conv:
@@ -284,14 +290,20 @@ def run_import(args) -> int:
     api_out = tmp_dir / f"{args.id}.api.json"
     py = config.load().get("comfy_python") or sys.executable
     env = {**os.environ, "AGENT_BRIDGE_UI_ROOTS": str(src.parent) + "," + str(tmp_dir)}
-    proc = subprocess.run(
-        [py, str(conv), str(src), str(api_out)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=env,
-    )
+    try:
+        proc = subprocess.run(
+            [py, str(conv), str(src), str(api_out)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=120,
+        )
+    except subprocess.TimeoutExpired:
+        raise CliError(E_WF_INVALID, "UI → API 转换超时（120 秒）")
+    except OSError as exc:
+        raise CliError(E_WF_INVALID, f"无法启动转换进程：{exc}")
     if proc.returncode != 0 or not api_out.exists():
         raise CliError(
             E_WF_INVALID,
@@ -425,7 +437,7 @@ def validate_graph(graph: dict, object_info: dict, max_errors: int = 50) -> dict
                 cls,
                 "unknown_node",
                 f"当前 ComfyUI 没有节点类 {cls}（节点包没装或改名了）",
-                hint="用 `comfyctl nodes list` 看内置节点包，或去 ComfyUI-Manager 查这个类属于哪个包。",
+                hint="到 ComfyUI-Manager 查这个类属于哪个节点包，或先核对工作流导入时使用的节点定义。",
             )
             continue
         checked += 1

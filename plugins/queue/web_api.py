@@ -31,13 +31,16 @@ def api_job(web, q):
         return status, {**headers, 'Cache-Control': 'private, no-store'}, body
     if not pid:
         return web.err("bad_param", "缺少 id")
+    is_admin = plugins.current_role() == "admin"
     c = ComfyClient(timeout=web.timeout)
     hist = web.upstream(lambda: c.history(pid))
     if hist:
         state, detail = c.history_status(hist)
         if state == "cancelled":
-            return web.ok({"status": "cancelled", "detail": detail})
+            return web.ok({"status": "cancelled", "detail": detail if is_admin else "任务已取消"})
         if state == "error":
+            if not is_admin:
+                return web.ok({"status": "error", "detail": "任务执行失败"})
             failure = c.failure_verdict(pid, hist)
             return web.ok(
                 {
@@ -59,6 +62,11 @@ def api_job(web, q):
                     str(Path(row["path"]).relative_to(config.output_dir())).replace("\\", "/")
                 )
                 row["name"] = row.get("filename") or Path(row["path"]).name
+            if not is_admin:
+                row.pop("path", None)
+                row.pop("content", None)
+                if not row.get("url"):
+                    row.pop("url", None)
             items.append(row)
         return web.ok({"status": "done", "images": [i for i in items if i.get("kind") == "image"], "outputs": items})
 

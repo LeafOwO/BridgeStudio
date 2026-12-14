@@ -17,6 +17,7 @@ def setup(ctx):
             if set(query or ()) - {'t'} or not isinstance(body, dict) or set(body) - set(fields or ()):
                 raise CliError('bad_param', '请检查请求字段。')
             return handler(body) if fields is not None else handler()
+        local.local_browser_only = True
         ctx.register_route('GET' if fields is None else 'POST', '/api/qqinbox/' + name, local)
 
     def start(body):

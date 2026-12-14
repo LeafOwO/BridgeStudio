@@ -21,6 +21,7 @@ Windows 端口独占照抄框架 `web/server.py` 的 `BoundedThreadingHTTPServer
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
 import socket
@@ -249,10 +250,72 @@ class StandaloneHandler(BaseHTTPRequestHandler):
 
     # ---- 分发 -------------------------------------------------------------- #
 
+    def _host_ok(self) -> bool:
+        raw = (self.headers.get("Host") or "").strip().lower()
+        if not raw:
+            return False
+        if raw.startswith("["):
+            end = raw.find("]")
+            if end < 0:
+                return False
+            hostname = raw[1:end]
+            rest = raw[end + 1:]
+            if rest and not rest.startswith(":"):
+                return False
+            port_text = rest[1:] if rest else ""
+        else:
+            if raw.count(":") > 1:
+                return False
+            hostname, sep, port_text = raw.partition(":")
+            if not sep:
+                port_text = ""
+        bound = str(self.server.server_address[0]).strip("[]").lower()
+        port = int(self.server.server_address[1])
+        if port_text:
+            if not port_text.isdecimal() or int(port_text) != port:
+                return False
+        elif port != 80:
+            return False
+        loopback_names = ("127.0.0.1", "localhost", "::1", "::ffff:127.0.0.1")
+        if bound in ("127.0.0.1", "localhost", "::1", "::ffff:127.0.0.1"):
+            return hostname in loopback_names
+        if hostname in loopback_names or hostname == bound:
+            return True
+        try:
+            ipaddress.ip_address(hostname)
+            return True
+        except ValueError:
+            return False
+
+    def _post_ok(self) -> bool:
+        host = (self.headers.get("Host") or "").strip().lower()
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        referer = (self.headers.get("Referer") or "").strip().lower()
+        if origin and origin != "http://" + host and origin != "https://" + host:
+            return False
+        if not origin and referer:
+            try:
+                parsed = urlparse(referer)
+            except ValueError:
+                return False
+            if parsed.netloc.lower() != host:
+                return False
+        site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if site and site not in ("same-origin", "none"):
+            return False
+        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        return ctype == "application/json"
+
     def _handle(self, method: str) -> None:
         parsed = urlparse(self.path)
         path = parsed.path or "/"
         query = parse_qs(parsed.query)
+        if not self._host_ok():
+            self._send_json(403, _error_envelope("forbidden", "Host 不被允许"))
+            return
+        if method == "POST" and not self._post_ok():
+            self._send_json(403, _error_envelope("forbidden", "请使用同源 JSON 请求"))
+            return
 
         if path in ("/", STATIC_PREFIX):
             self._redirect(STATIC_PREFIX + "/")
@@ -298,11 +361,7 @@ class StandaloneHandler(BaseHTTPRequestHandler):
             traceback.print_exc()
             self._send_json(
                 500,
-                _error_envelope(
-                    "internal_error",
-                    "独立服务内部错误，详情见控制台",
-                    f"{type(error).__name__}: {error}",
-                ),
+                _error_envelope("internal_error", "独立服务内部错误，详情见控制台"),
             )
             return
 
@@ -329,7 +388,10 @@ class StandaloneHandler(BaseHTTPRequestHandler):
         if not raw.strip():
             return {}
         try:
-            body = json.loads(raw.decode("utf-8"))
+            body = json.loads(
+                raw.decode("utf-8"),
+                parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("non-finite number")),
+            )
         except (UnicodeDecodeError, ValueError) as error:
             raise CliError(
                 "bad_param",
@@ -419,6 +481,16 @@ class StandaloneServer(ThreadingHTTPServer):
         super().server_bind()
 
 
+def _loopback_host(host: str) -> bool:
+    text = str(host or "").strip().lower().strip("[]")
+    if text in ("localhost", "::1"):
+        return True
+    try:
+        return ipaddress.ip_address(text).is_loopback
+    except ValueError:
+        return False
+
+
 def _resolve_bind(args) -> tuple[str, int]:
     host = str(getattr(args, "host", "") or "").strip()
     if not host:
@@ -432,6 +504,11 @@ def _resolve_bind(args) -> tuple[str, int]:
         raise SystemExit(f"端口不是整数：{raw_port!r}") from error
     if not 0 <= port < 65536:
         raise SystemExit(f"端口越界（0=系统分配，1..65535）：{port}")
+    if not _loopback_host(host) and not getattr(args, "allow_remote", False):
+        raise SystemExit(
+            "intake standalone 默认只允许监听回环地址；如需局域网访问请显式加 --allow-remote，"
+            "并自行配置防火墙与访问控制。"
+        )
     return host, port
 
 
@@ -464,6 +541,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--host", default="", help=f"监听地址（默认 {DEFAULT_HOST}；env INTAKE_HOST）")
     parser.add_argument("--port", type=int, default=None, help=f"监听端口（默认 {DEFAULT_PORT}；env INTAKE_PORT）")
+    parser.add_argument("--allow-remote", action="store_true", help="允许绑定非回环地址（无内置账号认证，慎用）")
     parser.add_argument("--vault", default="", help="vault 根目录（默认 INTAKE_VAULT / settings.vault_root）")
     parser.add_argument("--state", default="", help="插件 state 目录（默认 INTAKE_STATE / 本地兜底）")
     parser.add_argument("--registry", default="", help="库注册表文件（默认 INTAKE_REGISTRY / <state>/library-registry.json）")

@@ -379,7 +379,10 @@ def _api_settings(ctx):
     @_api
     def handler(q, body):
         store, _root, _source = _get_store(ctx)
-        return store.get_settings()
+        data = dict(store.get_settings())
+        if not ctx.can_write():
+            data.pop("scan_dirs", None)
+        return data
 
     return handler
 
@@ -567,6 +570,8 @@ def _api_status(ctx):
                 return {"prompt_id": pid, "status": "done", "images": images}
             if state == "cancelled":
                 return {"prompt_id": pid, "status": "cancelled", "detail": detail}
+            if not ctx.can_write():
+                return {"prompt_id": pid, "status": "error", "failure": {}}
             failure = c.failure_verdict(pid, hist)
             return {"prompt_id": pid, "status": "error", "failure": failure}
         qd = c.queue()

@@ -88,6 +88,9 @@ def load_all(refresh: bool = False) -> dict[str, dict]:
             except Exception as exc:
                 errors.append({"file": fp.name, "error": f"JSON 解析失败：{exc}"})
                 continue
+            if not isinstance(spec, dict):
+                errors.append({"file": fp.name, "error": "顶层必须是对象"})
+                continue
             missing = [k for k in REQUIRED if k not in spec]
             if missing:
                 errors.append({"file": fp.name, "error": f"缺少必填键：{missing}"})
@@ -126,7 +129,7 @@ def valid_id(wf_id: str) -> bool:
         return False
     if ".api." in s or ".raw." in s:
         return False
-    if s.upper() in _RESERVED:
+    if s.split(".", 1)[0].rstrip().upper() in _RESERVED:
         return False
     return True
 
@@ -214,10 +217,18 @@ def coerce(field: dict, raw: Any) -> Any:
         return {"__value__": parse_lora_specs(raw)}
     try:
         if t == "int":
+            if isinstance(raw, (bool, float)):
+                raise ValueError
             value = int(raw)
         elif t == "float":
+            if isinstance(raw, bool):
+                raise ValueError
             value = float(raw)
+            if not math.isfinite(value):
+                raise CliError(E_BAD_PARAM, f"{field['key']} 必须是有限数值")
         elif t == "seed":
+            if isinstance(raw, (bool, float)):
+                raise ValueError
             value = int(raw)
             if value < -1 or value > 2**64:
                 raise CliError(E_BAD_PARAM, f"{field['key']} 的 seed 超出范围：{value}")
@@ -228,7 +239,9 @@ def coerce(field: dict, raw: Any) -> Any:
             return str(raw).lower() in ("1", "true", "yes", "on")
         else:
             return raw
-    except (TypeError, ValueError):
+    except CliError:
+        raise
+    except (TypeError, ValueError, OverflowError):
         raise CliError(
             E_BAD_PARAM,
             f"{field['key']} 需要 {t} 类型的值，收到 {raw!r}",
@@ -291,14 +304,15 @@ def _entries_from_text(text: str) -> list[dict]:
     if not text:
         return []
     if "<lora:" in text.lower():
-        return [
-            _lora_entry(
-                m.group(1).strip(),
-                float(m.group(2)),
-                float(m.group(3)) if m.group(3) else None,
-            )
-            for m in _LORA_TAG.finditer(text)
-        ]
+        entries = []
+        for m in _LORA_TAG.finditer(text):
+            try:
+                strength = float(m.group(2))
+                clip = float(m.group(3)) if m.group(3) else None
+            except (TypeError, ValueError, OverflowError):
+                raise CliError(E_BAD_PARAM, "LoRA 权重必须是有限数值") from None
+            entries.append(_lora_entry(m.group(1).strip(), strength, clip))
+        return entries
     out = []
     for part in text.split(","):
         part = part.strip()
@@ -542,7 +556,11 @@ def describe(spec: dict, full: bool = True) -> dict:
                         # 原生标量是一个完整文件名，逗号不是栈分隔符。先还原双权重，再统一投影。
                         raw = [{"name": raw, "strength": native.get("strength_model", 1.0),
                                 "clipStrength": native.get("strength_clip")}]
-                entries = parse_lora_specs(raw)
+                try:
+                    entries = parse_lora_specs(raw)
+                except CliError:
+                    entries = []
+                    item["lora_error"] = "LoRA 默认值格式不合法"
                 # 保持旧的启用项字符串列表；完整投影只出现在工作流详情，不进 public_fields。
                 item["default"] = [
                     f"{e['name']}:{float(e['strength']):g}" for e in entries if e["active"]

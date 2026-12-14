@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import ipaddress
 import socket
 import subprocess
@@ -56,12 +57,36 @@ def lan_ip() -> str:
     for private, ip in parsed:
         if private:
             return ip
-    return parsed[0][1] if parsed else "127.0.0.1"
+    return "127.0.0.1"
 
 
-def wait_up(port: int, limit: float = 40) -> bool:
+def _probe_host() -> str:
+    host = str(config.load().get("web_host") or "127.0.0.1").strip().lower()
+    if host in ("", "0.0.0.0", "::", "localhost"):
+        return "127.0.0.1"
+    return host
+
+
+def panel_identity(port: int, host: str | None = None) -> bool:
+    """确认端口上真的是 Bridge Studio（避免复用无关服务或重复启动）。"""
+    target = host or _probe_host()
+    try:
+        conn = http.client.HTTPConnection(target, port, timeout=2)
+        try:
+            conn.request("GET", "/api/status", headers={"Host": f"{target}:{port}"})
+            response = conn.getresponse()
+            server = str(response.getheader("Server") or "")
+            response.read(256)
+            return server.lower().startswith("agent-bridge/")
+        finally:
+            conn.close()
+    except OSError:
+        return False
+
+
+def wait_up(port: int, limit: float = 40, host: str | None = None) -> bool:
     for _ in range(int(limit * 2)):
-        if port_open(port):
+        if port_open(port, host or _probe_host()) and panel_identity(port, host):
             return True
         time.sleep(0.5)
     return False
@@ -74,26 +99,28 @@ def start_server(port: int) -> Path:
     flags = 0
     for name in ("CREATE_NEW_PROCESS_GROUP", "DETACHED_PROCESS"):
         flags |= getattr(subprocess, name, 0)
-    subprocess.Popen(
-        [sys.executable, str(ROOT / "py" / "main.py"), "web"],
-        cwd=str(ROOT),
-        stdin=subprocess.DEVNULL,
-        stdout=log,
-        stderr=subprocess.STDOUT,
-        creationflags=flags,
-    )
-    log.close()
+    try:
+        subprocess.Popen(
+            [sys.executable, str(ROOT / "py" / "main.py"), "web", "--port", str(port)],
+            cwd=str(ROOT),
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            creationflags=flags,
+        )
+    finally:
+        log.close()
     return log_path
 
 
 def firewall_rule_exists(port: int) -> bool:
-    """看一眼入站规则在不在（只读，不需要管理员）。"""
+    """看一眼受限入站规则在不在（只读，不需要管理员）。"""
     if sys.platform != "win32":
         return True
     try:
         out = subprocess.run(
             ["netsh", "advfirewall", "firewall", "show", "rule",
-             f"name=agent-bridge panel {port}"],
+             f"name=agent-bridge panel {port} (restricted)"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
         )
         return out.returncode == 0
@@ -113,13 +140,17 @@ def main() -> int:
     port = args.port or int(cfg.get("web_port") or 8196)
 
     started = False
-    if port_open(port):
+    host = _probe_host()
+    if port_open(port, host):
+        if not panel_identity(port, host):
+            print(f"端口 {port} 被其他服务占用，未复用也不是 Bridge Studio；请换端口或关闭占用进程。")
+            return 1
         print(f"面板已经在 :{port} 上跑着，直接复用。")
     else:
         log_path = start_server(port)
         print(f"正在启动面板…（日志 {log_path.name}）")
-        if not wait_up(port):
-            print("\n启动失败：40 秒内端口没起来。")
+        if not wait_up(port, host=host):
+            print("\n启动失败：40 秒内端口没起来，或端口被其他服务占用。")
             print(f"看日志：{log_path}")
             return 1
         started = True

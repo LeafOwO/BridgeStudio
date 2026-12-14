@@ -6,13 +6,28 @@
 
 双击先进入预览，显示核实后的实际包根、程序文件清单、数量、大小、包身份和保留项；只有点击明确确认后才执行。默认保留配置、`.state`、库、素材、工作流、外置数据、非包内插件和修改过的程序文件。卸载器及 `MANIFEST.json` 保留。
 
-命令行：
+在便携包根打开 PowerShell。以下是两种独立操作，只选需要的方向。先预览卸载：
 
 ```powershell
 & '.\卸载 Bridge Studio.exe' --dry-run | Out-Host
+```
+
+核实清单和备份位置后再确认卸载：
+
+```powershell
 $ticket = Read-Host '输入本次预览 TICKET= 后的值'
 & '.\卸载 Bridge Studio.exe' --apply $ticket | Out-Host
+```
+
+需要撤销时，单独在原安装根预览恢复：
+
+```powershell
 & '.\卸载 Bridge Studio.exe' --restore --dry-run | Out-Host
+```
+
+确认恢复目标无误且本次预览输出了票据后，才执行：
+
+```powershell
 $restoreTicket = Read-Host '输入本次恢复预览 TICKET= 后的值'
 & '.\卸载 Bridge Studio.exe' --restore --apply $restoreTicket | Out-Host
 ```

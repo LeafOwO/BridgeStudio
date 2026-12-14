@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -205,6 +206,8 @@ FRAMEWORK_URL_ENV = "IMAGE_META_INSPECTOR_STUDIO_URL"
 FRAMEWORK_TIMEOUT = 60.0
 FRAMEWORK_PROBE_TIMEOUT = 6.0
 FRAMEWORK_UPLOAD_LIMIT = 11 * 1024 * 1024
+FRAMEWORK_RESPONSE_LIMIT = 4 * 1024 * 1024
+ALLOW_REMOTE_ENV = "IMAGE_META_INSPECTOR_ALLOW_REMOTE"
 
 
 class FrameworkError(RuntimeError):
@@ -215,6 +218,16 @@ class FrameworkError(RuntimeError):
         self.code = code
         self.message = message
         self.hint = hint
+
+
+def _loopback_host(host: str) -> bool:
+    text = str(host or "").strip().lower()
+    if text == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(text).is_loopback
+    except ValueError:
+        return False
 
 
 def framework_base(payload: dict | None = None) -> str:
@@ -230,6 +243,8 @@ def framework_base(payload: dict | None = None) -> str:
             raise ValueError
     except ValueError:
         raise FrameworkError("bad_param", "框架地址只接受 HTTP(S) 主机及端口，不含凭据、路径或查询参数。") from None
+    if not _loopback_host(host):
+        raise FrameworkError("not_local", "框架地址只允许本机回环地址（localhost / 127.0.0.1 / ::1）。")
     if port == 8190:
         raise FrameworkError("legacy_address", "旧框架地址已停用。", "清空旧地址使用 8196，或填写新版 Studio 地址。")
     host = f"[{host}]" if ":" in host else host
@@ -288,7 +303,13 @@ def _framework_http(method: str, url: str, token: str = "", payload: dict | None
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     try:
         with opener.open(request, timeout=timeout) as response:
-            raw = response.read()
+            length = response.headers.get("Content-Length") if getattr(response, "headers", None) is not None else None
+            if length is not None:
+                if not str(length).isdigit() or int(length) > FRAMEWORK_RESPONSE_LIMIT:
+                    raise FrameworkError("bad_response", "框架响应过大。")
+            raw = response.read(FRAMEWORK_RESPONSE_LIMIT + 1)
+            if len(raw) > FRAMEWORK_RESPONSE_LIMIT:
+                raise FrameworkError("bad_response", "框架响应过大。")
     except urllib.error.HTTPError as exc:
         try:
             with exc:
@@ -694,6 +715,55 @@ def reload_self() -> dict:
 _ROUTES_REGISTERED = False
 
 
+def _request_hostname(host_header: str) -> str:
+    value = str(host_header or "").strip().lower()
+    if value.startswith("["):
+        end = value.find("]")
+        return value[1:end] if end > 0 else ""
+    if value.count(":") == 1:
+        return value.rsplit(":", 1)[0]
+    return value
+
+
+def request_allowed(request) -> bool:
+    """默认只允许本机回环并校验浏览器同源；面板设置地址仍在本地发起。"""
+    headers = getattr(request, "headers", None)
+    if headers is None:
+        return False
+    host = str(headers.get("Host") or getattr(request, "host", "") or "").strip().lower()
+    hostname = _request_hostname(host)
+    if not hostname:
+        return False
+    allow_remote = str(os.environ.get(ALLOW_REMOTE_ENV, "")).strip().lower() in ("1", "true", "yes", "on")
+    if not _loopback_host(hostname) and not allow_remote:
+        return False
+    origin = str(headers.get("Origin") or "").strip().lower()
+    if origin:
+        try:
+            parsed = urllib.parse.urlsplit(origin)
+        except ValueError:
+            return False
+        if parsed.netloc.lower() != host:
+            return False
+    referer = str(headers.get("Referer") or "").strip().lower()
+    if not origin and referer:
+        try:
+            parsed = urllib.parse.urlsplit(referer)
+        except ValueError:
+            return False
+        if parsed.netloc.lower() != host:
+            return False
+    site = str(headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if site and site not in ("same-origin", "none"):
+        return False
+    method = str(getattr(request, "method", "POST") or "POST").upper()
+    if method == "POST":
+        ctype = str(headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if ctype != "application/json":
+            return False
+    return True
+
+
 def register_routes() -> None:
     """注册面板路由，不需要执行工作流：
 
@@ -733,6 +803,8 @@ def register_routes() -> None:
 
     @instance.routes.post("/image_meta_inspector/report")
     async def _report(request):
+        if not request_allowed(request):
+            return web.json_response({"ok": False, "error": "仅允许本机同源界面访问。"}, status=403)
         try:
             payload = await request.json()
         except Exception:
@@ -782,6 +854,8 @@ def register_routes() -> None:
 
     @instance.routes.post("/image_meta_inspector/framework")
     async def _framework(request):
+        if not request_allowed(request):
+            return web.json_response({"ok": False, "error": "仅允许本机同源界面访问。"}, status=403)
         try:
             payload = await request.json()
         except Exception:
@@ -822,10 +896,14 @@ def register_routes() -> None:
 
     @instance.routes.get("/image_meta_inspector/hello")
     async def _hello(request):
+        if not request_allowed(request):
+            return web.json_response({"ok": False, "error": "仅允许本机同源界面访问。"}, status=403)
         return web.json_response({"ok": True, "data": module_info()})
 
     @instance.routes.post("/image_meta_inspector/push")
     async def _push(request):
+        if not request_allowed(request):
+            return web.json_response({"ok": False, "error": "仅允许本机同源界面访问。"}, status=403)
         try:
             payload = await request.json()
         except Exception:
@@ -857,6 +935,8 @@ def register_routes() -> None:
 
     @instance.routes.post("/image_meta_inspector/reload")
     async def _reload(request):
+        if not request_allowed(request):
+            return web.json_response({"ok": False, "error": "仅允许本机同源界面访问。"}, status=403)
         try:
             data = await asyncio.to_thread(reload_self)
         except FrameworkError as error:

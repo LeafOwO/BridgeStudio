@@ -107,20 +107,40 @@ def api_lora_list(web, q):
 
 
 def api_lora_preview(web, q):
+    import re
     path = web.first(q, "path")
     if not path:
         return web.err("bad_param", "缺少 path")
+    norm = str(path).replace("\\", "/")
+    if (len(str(path)) > 1024 or "\x00" in str(path) or norm.startswith("/")
+            or re.match(r"^[A-Za-z]:", norm) or norm.startswith("//")
+            or any(seg in ("", ".", "..") for seg in norm.split("/"))):
+        return web.err("bad_param", "path 必须是 LoRA 目录内的相对路径")
     import requests as _rq
 
     base = config.load().get("comfy_url", "http://127.0.0.1:8188").rstrip("/")
     try:
-        r = _rq.get(base + "/api/lm/previews", params={"path": path}, timeout=15)
-    except Exception as exc:  # noqa: BLE001
-        return web.err("preview_failed", str(exc), status=502)
-    if r.status_code >= 400 or not r.content:
-        return web.err("preview_failed", f"上游返回 {r.status_code}", status=502)
-    mime = r.headers.get("Content-Type") or "image/webp"
-    return 200, {"Content-Type": mime, "Cache-Control": "max-age=600"}, r.content
+        r = _rq.get(base + "/api/lm/previews", params={"path": path}, timeout=15,
+                    stream=True, allow_redirects=False)
+    except Exception:  # noqa: BLE001
+        return web.err("preview_failed", "预览服务不可用", status=502)
+    with r:
+        if r.status_code >= 300 or not r.content:
+            return web.err("preview_failed", "上游没有返回可用预览", status=502)
+        mime = (r.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if not mime.startswith("image/"):
+            return web.err("preview_failed", "上游返回的不是图片", status=502)
+        data = bytearray()
+        try:
+            for chunk in r.iter_content(65536):
+                data.extend(chunk)
+                if len(data) > 8 * 1024 * 1024:
+                    return web.err("preview_failed", "预览图片过大", status=502)
+        except Exception:  # noqa: BLE001
+            return web.err("preview_failed", "读取预览失败", status=502)
+    if not data:
+        return web.err("preview_failed", "上游没有返回可用预览", status=502)
+    return 200, {"Content-Type": mime, "Cache-Control": "private, max-age=60"}, bytes(data)
 
 
 HANDLERS = {

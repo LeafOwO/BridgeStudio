@@ -354,9 +354,14 @@ def _sniff_blob(blob: bytes) -> dict[str, str]:
     """从 EXIF / XMP 原始字节里嗅出 JSON 或 A1111 参数串。"""
     out: dict[str, str] = {}
     text = _decode_text(blob)
+    decoder = json.JSONDecoder()
+    attempts = 0
     for match in re.finditer(r'\{\s*"(?:prompt|workflow|nodes|sui_image_params)"', text):
+        attempts += 1
+        if attempts > 32:
+            break
         try:
-            obj, _ = json.JSONDecoder().raw_decode(text[match.start():])
+            obj, _ = decoder.raw_decode(text, match.start())
         except ValueError:
             continue
         if isinstance(obj, dict):

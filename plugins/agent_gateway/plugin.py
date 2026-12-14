@@ -388,7 +388,10 @@ def frame(raw, jsonl=False):
             return error(None, 'input_too_large' if obj else 'bad_param'), 1
         seen = set()
         rows = [respond(item, seen) for item in obj]
-        return b'[' + b','.join(row for row, _ in rows) + b']', max(rc for _, rc in rows)
+        out = b'[' + b','.join(row for row, _ in rows) + b']'
+        if len(out) > MAX_OUTPUT:
+            return error(None, 'output_too_large'), 1
+        return out, max(rc for _, rc in rows)
     return respond(obj)
 
 

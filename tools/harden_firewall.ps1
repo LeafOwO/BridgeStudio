@@ -1,8 +1,9 @@
 # agent-bridge restricted inbound firewall rule (Windows)
 #
 # Allows only: Private / Domain profiles, local LAN IP, remote LAN CIDRs, TCP port.
-# Replaces the old "allow any source" netsh rule. Default is dry-run;
-# add -Apply (in an elevated PowerShell) to create the rule.
+# Creates this restricted rule; older broad rules are only reported and must be
+# reviewed/removed manually. Default is dry-run; add -Apply (in an elevated
+# PowerShell) to create the rule.
 #
 # Usage:
 #     powershell -NoProfile -ExecutionPolicy Bypass -File tools\harden_firewall.ps1

@@ -1,9 +1,10 @@
 function renderOutputs(items){
   const html = (items||[]).map(o=>{
     if(o.kind==='text') return `<pre class="outtext">${esc((o.content||'').slice(0,4000))}</pre>`;
-    if(!o.url) return '';
-    if(o.kind==='video') return `<video src="${esc(o.url)}" controls playsinline style="width:100%;border-radius:10px;margin-top:8px"></video>`;
-    return `<img src="${esc(o.url)}" style="width:100%;border-radius:10px;margin-top:8px;cursor:pointer" data-url="${esc(o.url)}" data-name="${esc(o.filename||o.name||'')}" class="resimg">`;
+    const url = (typeof safeMediaURL==='function') ? safeMediaURL(o.url) : o.url;
+    if(!url) return '';
+    if(o.kind==='video') return `<video src="${esc(url)}" controls playsinline style="width:100%;border-radius:10px;margin-top:8px"></video>`;
+    return `<img src="${esc(url)}" style="width:100%;border-radius:10px;margin-top:8px;cursor:pointer" data-url="${esc(url)}" data-name="${esc(o.filename||o.name||'')}" class="resimg">`;
   }).join('');
   return html || '<div class="hint">完成但没有输出（检查工作流有没有 SaveImage / SaveVideo / SaveText）</div>';
 }

@@ -263,12 +263,23 @@ def set_prompt(wf_id: str, text: str, slot: str | None = None,
     field = fmap.get(slot or spec.get("prompt_slot"))
     if not field and not node:
         raise CliError(E_BAD_PARAM, "没有可写的提示词字段；请给 slot 或 node")
+    graph = registry.load_graph(spec)
     if field:
         node = str(field.get("node"))
         input_name = str(field.get("input"))
     else:
-        input_name = "value"
-    graph = registry.load_graph(spec)
+        target = graph.get(str(node))
+        if target is None:
+            raise CliError(E_NOT_FOUND, f"图中没有节点 {node}")
+        inputs = target.get("inputs")
+        if not isinstance(inputs, dict):
+            raise CliError(E_BAD_PARAM, f"节点 {node} 没有可写输入")
+        for candidate in ("text", "prompt", "value"):
+            if candidate in inputs:
+                input_name = candidate
+                break
+        else:
+            raise CliError(E_BAD_PARAM, f"无法确定节点 {node} 的提示词输入，请指定 slot 或字段映射")
     target = graph.get(str(node))
     if target is None:
         raise CliError(E_NOT_FOUND, f"图中没有节点 {node}")

@@ -36,11 +36,27 @@
     if (!raw || typeof raw !== 'object') return null;
     var id = text(raw.id, 40);
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id)) return null;
-    var url = text(raw.url, 200);
+    var rawUrl = text(raw.url, 200);
     // URL 只能是本插件自己的静态前缀，且不允许 query/hash（令牌无处可带）
     var base = PANEL_PREFIX + id + '/';
-    if (url !== base && url.indexOf(base) !== 0) return null;
-    if (/[?#]/.test(url)) return null;
+    var url = rawUrl;
+    try {
+      var parsed = new URL(rawUrl, location.origin);
+      if (parsed.origin !== location.origin || parsed.search || parsed.hash) return null;
+      if (parsed.pathname !== base && parsed.pathname.indexOf(base) !== 0) return null;
+      var rest = parsed.pathname.slice(base.length);
+      if (rest) {
+        var segments = rest.split('/');
+        for (var i = 0; i < segments.length; i++) {
+          var seg = '';
+          try { seg = decodeURIComponent(segments[i]); } catch (err) { return null; }
+          if (seg === '.' || seg === '..' || seg.indexOf('/') >= 0 || seg.indexOf('\\') >= 0) return null;
+        }
+      }
+      url = parsed.pathname;
+    } catch (err) { return null; }
+    if (rawUrl !== base && rawUrl.indexOf(base) !== 0) return null;
+    if (/[?#]/.test(rawUrl)) return null;
     return {
       id: id,
       title: text(raw.title, 40) || id,

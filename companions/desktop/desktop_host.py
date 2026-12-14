@@ -232,7 +232,8 @@ def run() -> int:
         drag.join(timeout=1)
         if not drag.is_alive():
             win.CloseHandle(done)
-        win.CloseHandle(pipe)
+            win.CloseHandle(pipe)
+        # 拖拽线程仍存活时不要关闭它还在使用的管道/事件句柄；进程退出后由系统回收。
 
 
 if __name__ == '__main__':

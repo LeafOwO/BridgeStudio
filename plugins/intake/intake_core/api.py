@@ -22,8 +22,10 @@ import json
 import os
 import re
 import socket
+import stat
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -82,6 +84,9 @@ VIEWER_CREATE_NO_WINDOW = 0x08000000  # subprocess.CREATE_NO_WINDOW，常量在�
 
 UPLOAD_EXTS = frozenset({"png", "jpg", "jpeg", "webp"})
 MAX_UPLOAD_BYTES = 11 * 1024 * 1024
+MAX_READ_BYTES = 64 * 1024 * 1024
+_VIEWER_LOCK = threading.Lock()
+_VIEWER_PROC = None
 IMPORT_TARGETS = ("prompt", "style")
 
 # 可直出 / 可下载的图片类型（gallery/file/export 共用）
@@ -625,19 +630,30 @@ def viewer_status(exe, builtin_viewer=None) -> dict:
 
 
 def _spawn_viewer(exe: Path) -> dict:
+    global _VIEWER_PROC
     creationflags = VIEWER_CREATE_NO_WINDOW if os.name == "nt" else 0
-    try:
-        proc = subprocess.Popen(
-            [str(exe)],
-            cwd=str(Path(exe).parent),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=creationflags,
-        )
-    except OSError as error:
-        return {"running": False, "error": "viewer_failed", "message": str(error)}
-
+    with _VIEWER_LOCK:
+        if _port_open():
+            return {"running": True, "url": VIEWER_URL}
+        if _VIEWER_PROC is not None and _VIEWER_PROC.poll() is None:
+            return {
+                "running": False,
+                "error": "viewer_starting",
+                "spawned_pid": int(_VIEWER_PROC.pid),
+                "message": "查看器正在启动，请稍候。",
+            }
+        try:
+            proc = subprocess.Popen(
+                [str(exe)],
+                cwd=str(Path(exe).parent),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=creationflags,
+            )
+        except OSError as error:
+            return {"running": False, "error": "viewer_failed", "message": str(error)}
+        _VIEWER_PROC = proc
     deadline = time.time() + VIEWER_WAIT_SECONDS
     while time.time() < deadline:
         if _port_open():
@@ -645,6 +661,18 @@ def _spawn_viewer(exe: Path) -> dict:
         if proc.poll() is not None and not _port_open():
             break
         time.sleep(VIEWER_POLL_SECONDS)
+    with _VIEWER_LOCK:
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        if _VIEWER_PROC is proc:
+            _VIEWER_PROC = None
     return {
         "running": False,
         "error": "viewer_failed",
@@ -744,10 +772,8 @@ def import_images(body: dict) -> dict:
             hint="示例：[\"prompt\",\"style\"] 或 [\"moss-719\"]。",
         )
 
-    if "register_legacy" in body:
-        register_legacy = truthy(body.get("register_legacy"))
-    else:
-        register_legacy = truthy(settings.get("register_legacy"))
+    # HTTP 导入只认本机设置，不能由请求体临时打开 legacy 脚本执行。
+    register_legacy = truthy(settings.get("register_legacy"))
     allow_duplicate = truthy(body.get("allow_duplicate"))
     allow_cross = allow_duplicate or not truthy(settings.get("cross_library_dedupe", True))
     def save(src):
@@ -1209,7 +1235,7 @@ def thumb(h) -> tuple:
     resolved = resolve_within(state, candidate)
     if resolved is None or not resolved.is_file():
         raise CliError("not_found", f"缩略图不存在：{digest}", hint="先 /scan 或 /styles 生成缩略图。")
-    return 200, {"Content-Type": "image/webp", "Cache-Control": "max-age=86400"}, resolved.read_bytes()
+    return 200, {"Content-Type": "image/webp", "Cache-Control": "max-age=86400"}, _read_limited(resolved)
 
 
 # --------------------------------------------------------------------------- #
@@ -1416,6 +1442,27 @@ def _first_existing(roots: list[Path], raw: str) -> Path | None:
     return None
 
 
+def _read_limited(path: Path, limit: int = MAX_READ_BYTES) -> bytes:
+    # 打开后按句柄复核同文件/普通文件/未在检查后被替换为链接，再按上限读取。
+    try:
+        with path.open("rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or not os.path.samestat(info, path.lstat()):
+                raise CliError("not_found", "文件已更换，请刷新后重试")
+            if path.resolve(strict=True) != path:
+                raise CliError("not_found", "文件路径已变化，请刷新后重试")
+            if info.st_size > limit:
+                raise CliError("bad_param", f"文件过大（上限 {limit // (1024 * 1024)} MiB）")
+            data = handle.read(limit + 1)
+    except CliError:
+        raise
+    except OSError as error:
+        raise CliError("not_found", f"读取文件失败：{error}") from None
+    if len(data) > limit:
+        raise CliError("bad_param", f"文件过大（上限 {limit // (1024 * 1024)} MiB）")
+    return data
+
+
 def export(kind, path) -> tuple:
     """HTTP GET /export：`kind=md|json|image` → `(200, headers, bytes)`（附件下载）。"""
     kind = str(kind or "").strip().lower()
@@ -1434,7 +1481,7 @@ def export(kind, path) -> tuple:
         ext = resolved.suffix.lower().lstrip(".")
         if ext != kind:
             raise CliError("bad_param", f"kind={kind} 与文件扩展名 .{ext} 不匹配。", hint="md 只导 .md，json 只导 .json。")
-        data = resolved.read_bytes()
+        data = _read_limited(resolved)
         headers = {
             "Content-Type": TEXT_TYPES[kind],
             "Content-Disposition": _attachment_header(resolved.name),
@@ -1454,7 +1501,7 @@ def export(kind, path) -> tuple:
             "Content-Disposition": _attachment_header(resolved.name),
             "Cache-Control": "no-store",
         }
-        return 200, headers, resolved.read_bytes()
+        return 200, headers, _read_limited(resolved)
 
     raise CliError("bad_param", f"未知 kind：{kind or '(空)'}", hint="只支持 md / json / image。")
 
@@ -1581,7 +1628,7 @@ def file(path) -> tuple:
     ctype = IMAGE_TYPES.get(ext)
     if ctype is None:
         raise CliError("bad_param", f"不是可预览的图片：.{ext}", hint="支持 png / jpg / jpeg / webp / gif / bmp。")
-    return 200, {"Content-Type": ctype, "Cache-Control": "max-age=86400"}, resolved.read_bytes()
+    return 200, {"Content-Type": ctype, "Cache-Control": "max-age=86400"}, _read_limited(resolved)
 
 
 def viewer(body: dict, builtin_viewer=None) -> dict:

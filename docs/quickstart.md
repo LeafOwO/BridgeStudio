@@ -1,14 +1,16 @@
 # 安装与快速开始
 
-从可信发行渠道取得两个 ZIP 和 `SHA256SUMS`，先核对摘要，再分别解压到新的本地 NTFS 目录。不要覆盖正在使用的实例，也不要在网络共享、压缩包内部或链接目录中运行维护工具。
+从可信发行渠道取得所需 ZIP 和独立的 `SHA256SUMS`，在下载目录执行下方命令并按文件名逐一核对摘要。匹配后解压到新的本地 NTFS 目录。不要覆盖正在使用的实例，也不要在网络共享、压缩包内部或链接目录中运行维护工具。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.14.0-*.zip
+Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.15.0-*.zip
 ```
+
+便携用户只需选择 Windows ZIP；开发者按需另取源码 ZIP。浏览器可直接打开包根的 `00-使用与维护手册.html`。第一次使用先看[从一张图开始](user.md)；需要本地助手时看[AI 指南](../FOR_AI.md)。
 
 ## 本机打开与登录
 
-默认只监听回环地址，Web 端口为 `8196`。在运行 Studio 的电脑上直接打开 `http://127.0.0.1:8196/`，或使用启动窗口显示的实际端口。服务端看到回环来源，且 `Host` 为 `127.0.0.1`、`localhost` 或 `[::1]` 并匹配实际监听端口时，普通直连页面默认建立管理员会话，不用输入令牌。更改端口后，地址栏也要使用新端口。
+默认只监听回环地址，Web 端口为 `8196`。在运行 Studio 的电脑上直接打开 `http://127.0.0.1:8196/`。桌面窗口本身不显示端口；需要核对实际端口时，查看实例 `config.json` 的 `web_port`，或运行 `Bridge Studio.exe --status`（独立后台会在输出中给出 `port=`），`启动面板.cmd` / Python 前台启动还会在终端打印本机与局域网地址。服务端看到回环来源，且 `Host` 为 `127.0.0.1`、`localhost` 或 `[::1]` 并匹配实际监听端口时，普通直连页面默认建立管理员会话，不用输入令牌。更改端口后，地址栏也要使用新端口。
 
 管理员 token 仍可用于显式认证。首次启动若没有可用身份，Studio 会生成 token 并写入本实例的 `config.json`，不在终端显示。未带有效会话或凭据直接调用受保护 API 不会自动登录。局域网（LAN）和反向代理访问需要认证。
 
@@ -22,6 +24,10 @@ Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.14.0-*.zip
 
 如果同机代理去掉转发标记，又把 `Host` 改写为回环主机和实际监听端口，服务端无法区分它和本机直连。已有配置中的显式 `false` 会继续生效。更多说明见[隐私与安全](../SECURITY.md)。
 
+### 需要局域网访问时
+
+便携版桌面窗口（`Bridge Studio.exe`）固定使用回环监听，适合个人本机；`启动面板.cmd` 与 `py/main.py web` 会遵循 `config.json` 的 `web_host`（默认 `127.0.0.1`）。确认需要手机/局域网访问后，在本实例 `config.json` 设置 `"web_host": "0.0.0.0"`、保留或收紧 `web_allowed_cidrs`，用 `启动面板.cmd` 启动；需要 Windows 防火墙放行时以管理员运行 `tools\harden_firewall.ps1 -Apply`（只创建受限规则并提示人工核对旧规则）。局域网与反向代理访问仍必须携带认证，HTTP 本身不加密，不要暴露到公网。
+
 ## Windows 便携版
 
 完整解压后打开 `Bridge Studio.exe`。需要 .NET Framework 4.8；桌面窗口需要 Microsoft Edge WebView2 Evergreen Runtime。也可以运行 `启动面板.cmd` 使用系统浏览器。不要拆分 EXE、`runtime` 或 `desktop` 目录。
@@ -32,13 +38,15 @@ Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.14.0-*.zip
 .\runtime\python.exe -I -B -X utf8 py/main.py --version
 ```
 
-应显示 `agent-bridge 0.14.0`。
+应显示 `agent-bridge 0.15.0`。
 
 ## 保留数据卸载
 
 程序根目录的 **卸载 Bridge Studio.exe** 是独立 x64 .NET Framework 4.8 工具，不依赖 Python、WebView、网络或提权。双击后先显示实际包根、待处理文件数量、大小、清单摘要和保留项，确认后才移动程序文件；用户配置、`.state`、库、素材、工作流、外置目录、非随包插件和被修改文件保留。
 
-命令行默认只读预览：
+要卸载前，先阅读[备份与停机](maintenance.md)，必要时在包外另存本页。以下 PowerShell 命令在便携包根执行，预览和确认分开。只在方向、目标和文件列表都正确时继续；`COUNT=0` 时没有票据，停止操作。票据五分钟内有效，不要分享。
+
+只读预览：
 
 ```powershell
 & '.\卸载 Bridge Studio.exe' --dry-run | Out-Host
@@ -51,10 +59,15 @@ $ticket = Read-Host '输入本次预览 TICKET= 后的值'
 & '.\卸载 Bridge Studio.exe' --apply $ticket | Out-Host
 ```
 
-需要恢复程序时单独预览并确认：
+需要恢复程序时，先在原目录单独预览，再按新输出确认，不能使用卸载票据：
 
 ```powershell
 & '.\卸载 Bridge Studio.exe' --restore --dry-run | Out-Host
+```
+
+确认恢复目标无误且本次预览输出了票据后，才执行：
+
+```powershell
 $restoreTicket = Read-Host '输入本次恢复预览 TICKET= 后的值'
 & '.\卸载 Bridge Studio.exe' --restore --apply $restoreTicket | Out-Host
 ```
@@ -73,6 +86,6 @@ $py = '.\.venv\Scripts\python.exe'
 & $py -I -B -X utf8 py/main.py web --host 127.0.0.1 --open
 ```
 
-源码声明 Python 3.10+；完整回归需要 Node.js、带 WebP 的 Pillow 和 Windows x64 桌面构建环境。
+源码声明 Python 3.10+；基础依赖（`requests` 与 `Pillow`）见 `requirements.txt` / `pyproject.toml`；完整回归需要 Node.js 和 Windows x64 桌面构建环境。
 
 首次使用建议保持离线，先用一张自备测试图完成扫描、取消和确认入库，再配置外部服务。查看[用户手册](user.md)了解图库、工作流和任务操作。

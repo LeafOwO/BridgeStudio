@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import os
+import re
 from pathlib import Path
 import tempfile
 
@@ -18,18 +20,20 @@ def api_upload(web, q, body):
     """
     raw_name = str(body.get("filename") or "upload.png").replace("\\", "/")
     name = raw_name.rsplit("/", 1)[-1].strip()
-    if not name or name in (".", "..") or len(name) > 120:
+    if not name or name in (".", "..") or len(name) > 120 or name.endswith((".", " ")):
         return web.err("bad_param", "文件名不合法（或过长）")
     if any(ord(ch) < 32 for ch in name) or any(ch in '<>:"|?*' for ch in name):
         return web.err("bad_param", "文件名里有非法字符")
+    if re.fullmatch(r"(?i)(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", name):
+        return web.err("bad_param", "文件名使用了 Windows 保留名")
     data = body.get("data") or ""
     if not data or not isinstance(data, str):
         return web.err("bad_param", "缺少 data（base64 编码的文件内容）")
     if data.startswith("data:"):
         data = data.split(",", 1)[-1]
     try:
-        raw = base64.b64decode(data)
-    except Exception:
+        raw = base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError):
         return web.err("bad_param", "data 不是合法的 base64")
     if not raw:
         return web.err("bad_param", "文件是空的")
@@ -53,8 +57,8 @@ def api_upload(web, q, body):
                 tmp, filename=name, overwrite=False
             )
         )
-    except OSError as exc:
-        return web.err("bad_param", f"写临时文件失败：{exc}")
+    except OSError:
+        return web.err("bad_param", "写临时文件失败")
     finally:
         try:
             tmp.unlink()

@@ -114,7 +114,8 @@
     if (temporary) render(); else fetchPage(true);
   }
   picker.onchange=()=>{ if (picker.value!=='temporary' && !library.length) fetchPage(true); else render(); };
-  query.oninput=render;
+  let renderTimer=0;
+  query.oninput=()=>{ clearTimeout(renderTimer); renderTimer=setTimeout(render, 180); };
   ui.addEventListener('cancel',()=>{generation++;});
   ui.addEventListener('close',()=>{generation++;});
   ui.querySelector('[data-bottom]').append(more,action('清空临时图片',()=>{

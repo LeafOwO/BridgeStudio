@@ -26,7 +26,19 @@ BATCH_NOT_FOUND = "batch_not_found"
 
 
 def _used_path(pool_id: str) -> Path:
-    return config.state_dir("pools") / f"{pool_id}_used.json"
+    text = str(pool_id or "").strip()
+    if (not text or len(text) > 120 or text in (".", "..") or ".." in text
+            or any(ch in text for ch in '/\\:') or any(ord(ch) < 32 or ord(ch) == 127 for ch in text)
+            or Path(text).name != text or text.endswith((".", " "))):
+        raise CliError(E_BAD_PARAM, f"池 id 不合法：{pool_id!r}")
+    base = config.state_dir("pools")
+    target = base / f"{text}_used.json"
+    try:
+        if target.resolve().parent != base.resolve():
+            raise CliError(E_BAD_PARAM, f"池 id 不合法：{pool_id!r}")
+    except OSError:
+        raise CliError(E_BAD_PARAM, f"池 id 不合法：{pool_id!r}") from None
+    return target
 
 
 def load_used(pool_id: str) -> list[str]:

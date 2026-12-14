@@ -4,16 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-bridge"
-version = "0.14.0"
+version = "0.15.0"
 description = "给本地 AI 用的 ComfyUI 控制层：CLI + 零依赖 Web 面板 + 插件"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["requests==2.34.2"]
+dependencies = ["requests==2.34.2", "Pillow==12.3.0"]
 
 [project.optional-dependencies]
-media = ["Pillow==12.3.0", "segno>=1.6"]
+media = ["segno>=1.6"]
 
 
 

@@ -91,6 +91,7 @@ ADMIN_ONLY_GET = {
     "/api/net",
     "/api/workflows",
     "/api/lora-list",
+    "/api/lora-preview",
     "/api/toolflow/v1/local-workflows",
 }
 
@@ -98,6 +99,7 @@ ADMIN_ONLY_GET = {
 GALLERY_FILE = '/api/gallery/file'
 GALLERY_TICKET = '/api/desktop/gallery-ticket'
 SMALL_BODY_POST = {"/api/setup/import": MAX_SETUP_BODY, "/api/setup/save": MAX_SETUP_BODY,
+                   PAIR_EXCHANGE_PATH: MAX_LOGIN_BODY,
                    GALLERY_TICKET: 256 * 1024}
 
 SECURITY_HEADERS = {
@@ -115,6 +117,7 @@ _pair_lock = threading.Lock()
 _pair_tokens: dict[str, tuple[float, str]] = {}
 _session_lock = threading.Lock()
 _sessions: dict[str, tuple[float, str]] = {}
+SESSION_LIMIT = 512              # 防止静态 token/无 cookie 请求无限累积会话
 
 
 class UpstreamBusy(RuntimeError):
@@ -127,6 +130,31 @@ _timed_cache: dict[str, dict] = {}
 _timed_locks: dict[str, threading.Lock] = {}
 _media_lock = threading.Lock()
 _media_cache: dict[str, dict] = {}
+TIMED_CACHE_LIMIT = 512          # 按 prompt_id 增长的缓存条目上限
+TIMED_CACHE_IDLE = 300.0         # 非活跃条目保留时间（秒）
+
+
+def _reject_json_constant(_value):
+    raise ValueError("non-finite JSON number")
+
+
+def _prune_timed_locked(now: float) -> None:
+    """调用方须持有 _timed_lock：移除过期/超限的非活跃缓存与未占用锁。"""
+    for key, entry in list(_timed_cache.items()):
+        if not entry.get("busy") and now - entry.get("ts", 0.0) > TIMED_CACHE_IDLE:
+            _timed_cache.pop(key, None)
+    overflow = len(_timed_cache) - TIMED_CACHE_LIMIT
+    if overflow > 0:
+        candidates = sorted(
+            ((entry.get("ts", 0.0), key) for key, entry in _timed_cache.items()
+             if not entry.get("busy")),
+        )[:overflow]
+        for _ts, key in candidates:
+            _timed_cache.pop(key, None)
+    if len(_timed_locks) > TIMED_CACHE_LIMIT * 2:
+        for key in list(_timed_locks):
+            if key not in _timed_cache and not _timed_locks[key].locked():
+                _timed_locks.pop(key, None)
 
 
 def _cached_value(key: str, ttl: float, fetch, *, stale_ttl: float = COMFY_STALE_TTL,
@@ -139,6 +167,8 @@ def _cached_value(key: str, ttl: float, fetch, *, stale_ttl: float = COMFY_STALE
     """
     now = time.time()
     with _timed_lock:
+        if len(_timed_cache) > 128 or len(_timed_locks) > 256:
+            _prune_timed_locked(now)
         entry = _timed_cache.get(key)
         if entry is not None and now - entry["ts"] < ttl:
             return entry["value"]
@@ -362,10 +392,20 @@ class FilePayload:
     等于拿请求线程的内存去扛文件大小，一个并发请求就能把进程顶爆。
     """
 
-    __slots__ = ("path",)
+    __slots__ = ("path", "root")
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, root: Path | None = None):
         self.path = path
+        self.root = root
+
+
+def _policy_within(path, root) -> bool:
+    try:
+        target = os.path.normcase(os.path.realpath(str(path)))
+        base = os.path.normcase(os.path.realpath(str(root)))
+        return os.path.commonpath([target, base]) == base
+    except (OSError, ValueError):
+        return False
 
 
 def _json(obj, status: int = 200):
@@ -562,7 +602,7 @@ def lan_ip() -> str:
     for private, ip in parsed:
         if private:
             return ip
-    return parsed[0][1] if parsed else "127.0.0.1"
+    return "127.0.0.1"
 
 
 ROLES = ("admin", "viewer")
@@ -657,8 +697,16 @@ def origin_allowed(headers, bind_host: str | None = None) -> bool:
 
 def _new_session(role: str) -> str:
     token = secrets.token_urlsafe(32)
+    now = time.time()
     with _session_lock:
-        _sessions[token] = (time.time() + COOKIE_MAX_AGE, role)
+        for key, (expiry, _role) in list(_sessions.items()):
+            if expiry <= now:
+                _sessions.pop(key, None)
+        if len(_sessions) >= SESSION_LIMIT:
+            overflow = len(_sessions) - SESSION_LIMIT + 1
+            for key, _item in sorted(_sessions.items(), key=lambda kv: kv[1][0])[:overflow]:
+                _sessions.pop(key, None)
+        _sessions[token] = (now + COOKIE_MAX_AGE, role)
     return token
 
 
@@ -771,9 +819,27 @@ FAIL_WINDOW = 60
 FAIL_MAX = 20
 
 
+FAIL_TRACK_LIMIT = 512
+
+
+def _prune_fails_locked(now: float) -> None:
+    """调用方须持有 _fail_lock：移除过期的 IP 记录并限制键数量。"""
+    for key, arr in list(_fails.items()):
+        fresh = [t for t in arr if now - t < FAIL_WINDOW]
+        if fresh:
+            _fails[key] = fresh
+        else:
+            _fails.pop(key, None)
+    if len(_fails) > FAIL_TRACK_LIMIT:
+        for key in list(_fails)[: len(_fails) - FAIL_TRACK_LIMIT]:
+            _fails.pop(key, None)
+
+
 def _note_fail(ip: str) -> int:
     now = time.time()
     with _fail_lock:
+        if len(_fails) > FAIL_TRACK_LIMIT:
+            _prune_fails_locked(now)
         arr = [t for t in _fails.get(ip, []) if now - t < FAIL_WINDOW]
         arr.append(now)
         _fails[ip] = arr
@@ -857,10 +923,15 @@ def api_status(q):
         pass
     try:
         d["workflows"] = sorted(registry.load_all())
-        d["invalid_workflows"] = registry.load_errors()
+        errors = registry.load_errors()
+        if getattr(_req, "role", None) != "admin":
+            errors = [{"file": e.get("file", "?"), "error": "工作流描述加载失败（详情仅管理员可见）"}
+                      for e in errors]
+        d["invalid_workflows"] = errors
     except Exception as exc:  # noqa: BLE001 - 面板必须永远能开
         d["workflows"] = []
-        d["invalid_workflows"] = [{"file": "?", "error": str(exc)}]
+        d["invalid_workflows"] = [{"file": "?", "error": str(exc) if getattr(_req, "role", None) == "admin"
+                                   else "工作流描述加载失败（详情仅管理员可见）"}]
     return ok(d)
 
 
@@ -1120,6 +1191,7 @@ def api_logs_clear(q, body):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = f"agent-bridge/{__version__}"
+    protocol_version = "HTTP/1.1"
     token = ""                     # 兼容：单 token（视为 admin）
     tokens: dict[str, str] = {}    # {token: role}
     # None = 读 config.json 的 local_auto_login；测试可显式覆盖
@@ -1204,6 +1276,24 @@ class Handler(BaseHTTPRequestHandler):
             return False
         refs = headers.get_all('Referer', [])
         return not refs or (len(refs) == 1 and refs[0].startswith(origin + '/'))
+
+    def _api_auth_error(self, method: str, path: str, role: str | None) -> bool:
+        """返回 True 表示已发送错误响应并结束请求。"""
+        if role is None:
+            ip = self.client_address[0]
+            _note_fail(ip)
+            if _too_many(ip):
+                self._send(err("too_many_requests", "登录失败次数过多，请 1 分钟后再试", status=429))
+            else:
+                self._send(err("unauthorized", "缺少或错误的令牌：先访问 /login 或加 ?t=<token>", status=401))
+            return True
+        if method != "GET" and role != "admin" and path != "/api/logout":
+            self._send(err("forbidden", "只读账号不能执行写操作", status=403))
+            return True
+        if method == "GET" and path in ADMIN_ONLY_GET and role != "admin":
+            self._send(err("forbidden", "这个接口只允许管理员访问", status=403))
+            return True
+        return False
 
     def _guard(self, method: str) -> bool:
         """最前面的来源网段 / Host / Origin 校验；失败直接回 403。"""
@@ -1387,22 +1477,10 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path.startswith("/api/"):
-            ip = self.client_address[0]
             role = self._role()
             _req.role = role
             _req.token = self._given_token()
-            if role is None:
-                _note_fail(ip)
-                if _too_many(ip):
-                    self._send(err("too_many_requests", "登录失败次数过多，请 1 分钟后再试", status=429))
-                else:
-                    self._send(err("unauthorized", "缺少或错误的令牌：先访问 /login 或加 ?t=<token>", status=401))
-                return
-            if method != "GET" and role != "admin" and path != "/api/logout":
-                self._send(err("forbidden", "只读账号不能执行写操作", status=403))
-                return
-            if method == "GET" and path in ADMIN_ONLY_GET and role != "admin":
-                self._send(err("forbidden", "这个接口只允许管理员访问", status=403))
+            if self._api_auth_error(method, path, role):
                 return
 
         if (method, path) in (('GET', GALLERY_FILE), ('POST', GALLERY_TICKET)):
@@ -1498,6 +1576,8 @@ class Handler(BaseHTTPRequestHandler):
             pass
         merged = dict(SECURITY_HEADERS)
         merged.update(headers or {})
+        if getattr(self, "close_connection", False) and not any(k.lower() == "connection" for k in merged):
+            merged["Connection"] = "close"
         self.send_response(status)
         for k, v in merged.items():
             self.send_header(k, v)
@@ -1510,18 +1590,34 @@ class Handler(BaseHTTPRequestHandler):
 
         if isinstance(payload, FilePayload):
             try:
-                size = payload.path.stat().st_size
+                fh = payload.path.open("rb")
             except OSError:
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            self.send_header("Content-Length", str(size))
-            self.end_headers()
             try:
-                with payload.path.open("rb") as fh:
-                    shutil.copyfileobj(fh, self.wfile, 1 << 20)
-            except (BrokenPipeError, ConnectionResetError, OSError):
-                pass
+                actual = os.fstat(fh.fileno())
+                before = payload.path.lstat()
+                if (not stat.S_ISREG(actual.st_mode)
+                        or not os.path.samestat(actual, before)
+                        or payload.path.resolve(strict=True) != payload.path
+                        or (payload.root is not None and not _policy_within(payload.path, payload.root))):
+                    fh.close()
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self.send_header("Content-Length", str(actual.st_size))
+                self.end_headers()
+                try:
+                    while True:
+                        chunk = fh.read(1 << 20)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+            finally:
+                fh.close()
             return
 
         self.send_header("Content-Length", str(len(payload)))
@@ -1571,11 +1667,20 @@ class Handler(BaseHTTPRequestHandler):
             self._send(err("not_found", "文件不存在", status=404))
             return
 
+        try:
+            st = fp.stat()
+        except OSError:
+            self._send(err("not_found", "文件不存在", status=404))
+            return
         mime = mimetypes.guess_type(str(fp))[0] or "application/octet-stream"
-        headers = {"Content-Type": mime, "Cache-Control": "no-cache"}
+        etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+        headers = {"Content-Type": mime, "Cache-Control": "no-cache", "ETag": etag}
         if cookie_token:
             headers["Set-Cookie"] = _cookie_header(cookie_token)
-        self._send((200, headers, fp.read_bytes()))
+        if (self.headers.get("If-None-Match") or "").strip() == etag:
+            self._send((304, headers, b""))
+            return
+        self._send((200, headers, FilePayload(fp)))
 
     def _serve_login(self, error: str = "", status: int = 200) -> None:
         html = LOGIN_HTML.replace("__ERR__", f'<div class="err">{error}</div>' if error else "")
@@ -1666,18 +1771,22 @@ class Handler(BaseHTTPRequestHandler):
         _req.token = self._given_token()
         _req.role = self._role()
         if not self._guard("POST"):
+            self.close_connection = True
             return
         parsed = urllib.parse.urlparse(self.path)
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
+            self.close_connection = True
             self._send(err("bad_param", "Content-Length 不合法", status=400))
             return
         if length < 0:
+            self.close_connection = True
             self._send(err("bad_param", "Content-Length 不合法", status=400))
             return
         if parsed.path == "/login":
             if length > MAX_LOGIN_BODY:
+                self.close_connection = True
                 self._serve_login("请求过大", status=413)
                 return
             raw = self.rfile.read(length) if length else b""
@@ -1708,8 +1817,16 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._serve_login("token 不对", status=401)
             return
+        if parsed.path.startswith("/api/") and parsed.path != PAIR_EXCHANGE_PATH:
+            role = self._role()
+            _req.role = role
+            _req.token = self._given_token()
+            if self._api_auth_error("POST", parsed.path, role):
+                self.close_connection = True
+                return
         limit = SMALL_BODY_POST.get(parsed.path, MAX_BODY)
         if length > limit:
+            self.close_connection = True
             self._send(err("bad_param", f"请求体过大（上限 {limit // 1024 // 1024} MB）", status=413))
             return
         raw = self.rfile.read(length) if length > 0 else b""
@@ -1721,8 +1838,8 @@ class Handler(BaseHTTPRequestHandler):
             except UnicodeDecodeError:
                 text = raw.decode("gbk", errors="replace")
             try:
-                body = json.loads(text)
-            except json.JSONDecodeError:
+                body = json.loads(text, parse_constant=_reject_json_constant)
+            except (json.JSONDecodeError, ValueError):
                 self._send(err("bad_param", "请求体不是合法 JSON"))
                 return
             if not isinstance(body, dict):

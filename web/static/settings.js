@@ -4,7 +4,7 @@ async function loadExtras(){
     const p=await api('/api/plugins');
     const box=$('#pluginBox');
     box.replaceChildren();
-    for (const x of p.plugins){
+    for (const x of (Array.isArray(p.plugins) ? p.plugins : [])){
       const row=document.createElement('div');row.className='kv';
       const title=document.createElement('span'), info=document.createElement('span');
       title.textContent=x.name||x.id;
@@ -28,7 +28,7 @@ async function loadExtras(){
       }
       row.append(title,info);box.append(row);
     }
-    for (const failure of p.errors){
+    for (const failure of (Array.isArray(p.errors) ? p.errors : [])){
       const line=document.createElement('div');line.className='hint';line.style.color='var(--err)';
       line.textContent=`${failure.dir}：${failure.error}`;box.append(line);
     }
@@ -170,20 +170,34 @@ $('#freeVram').onclick = async ()=>{
 };
 $('#defWfSave').onclick = saveDefaultWf;
 $('#devToggle').onchange = async e => {
-  await api('/api/dev/toggle', {method:'POST', body: JSON.stringify({enabled: e.target.checked})});
-  toast(e.target.checked ? '开发者模式已开启' : '开发者模式已关闭');
-  loadDev();
+  const on = e.target.checked;
+  try{
+    await api('/api/dev/toggle', {method:'POST', body: JSON.stringify({enabled: on})});
+    toast(on ? '开发者模式已开启' : '开发者模式已关闭');
+    loadDev();
+  }catch(err){
+    e.target.checked = !on;
+    toast(err.message);
+  }
 };
 $('#logRefresh').onclick = loadLogs;
 $('#logClear').onclick = async () => {
   if(!window.confirm('清空所有日志？')) return;
-  await api('/api/logs/clear', {method:'POST'});
-  toast('日志已清空'); loadLogs(); loadDev();
+  try{
+    await api('/api/logs/clear', {method:'POST'});
+    toast('日志已清空'); loadLogs(); loadDev();
+  }catch(err){ toast(err.message); }
 };
 $('#lmToggle').onchange = async e => {
-  await api('/api/config', {method:'POST', body: JSON.stringify({lora_manager: e.target.checked})});
-  toast(e.target.checked ? '已接管 LoraManager' : '已切回文件扫描');
-  loadLm();
+  const on = e.target.checked;
+  try{
+    await api('/api/config', {method:'POST', body: JSON.stringify({lora_manager: on})});
+    toast(on ? '已接管 LoraManager' : '已切回文件扫描');
+    loadLm();
+  }catch(err){
+    e.target.checked = !on;
+    toast(err.message);
+  }
 };
 
 // ---------- 工作流字段编辑 ----------

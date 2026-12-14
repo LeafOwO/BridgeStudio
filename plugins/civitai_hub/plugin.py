@@ -328,15 +328,31 @@ class Hub:
         ticket = raw[0] if isinstance(raw, list) and raw else raw
         if not isinstance(ticket, str):
             raise CliError("bad_param", "预览票据无效。")
+        now = time.time()
         with self.lock:
             row = self.tickets.get(ticket)
-            if not row or row["expires"] <= time.time() or not row.get("url"):
+            if not row or row["expires"] <= now or not row.get("url"):
                 raise CliError("expired", "预览票据已过期或没有可用预览。")
             url = row["url"]
+            cache = getattr(self, "_preview_cache", None)
+            if cache is None:
+                cache = self._preview_cache = {}
+            cached = cache.get(url)
+            if cached and cached[0] > now:
+                return 200, {"Content-Type": "image/webp", "Cache-Control": "private, no-store",
+                             "X-Content-Type-Options": "nosniff"}, cached[1]
         try:
             data = media.preview(url)
         except media.ClientError as exc:
             raise CliError(exc.code, "预览获取失败，请稍后重试。") from None
+        with self.lock:
+            cache = getattr(self, "_preview_cache", None)
+            if cache is None:
+                cache = self._preview_cache = {}
+            if len(cache) >= 32:
+                for key in sorted(cache, key=lambda k: cache[k][0])[: len(cache) - 31]:
+                    cache.pop(key, None)
+            cache[url] = (now + 600, data)
         return 200, {"Content-Type": "image/webp", "Cache-Control": "private, no-store",
                      "X-Content-Type-Options": "nosniff"}, data
 

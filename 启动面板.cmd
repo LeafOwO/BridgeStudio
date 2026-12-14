@@ -7,7 +7,7 @@ set "AGENT_BRIDGE_HOME=%~dp0."
 set "AGENT_BRIDGE_ROOT=%~dp0."
 for %%V in (INTAKE_STATE INTAKE_VAULT INTAKE_REGISTRY INTAKE_SETTINGS EXTRACTOR_HOME) do set "%%V="
 if exist "%~dp0runtime\python.exe" (
-  "%~dp0runtime\python.exe" -I -B -X utf8 "%~dp0py\main.py" web --host 127.0.0.1 --open
+  "%~dp0runtime\python.exe" -I -B -X utf8 "%~dp0py\main.py" web --open
   if errorlevel 1 pause
   exit /b
 )
@@ -17,5 +17,5 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-python -I -B -X utf8 "%~dp0py\main.py" web --host 127.0.0.1 --open
+python -I -B -X utf8 "%~dp0py\main.py" web --open
 if errorlevel 1 pause

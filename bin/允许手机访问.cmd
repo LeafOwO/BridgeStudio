@@ -4,7 +4,8 @@ title allow phone access to agent-bridge panel
 net session >nul 2>&1
 if errorlevel 1 (
   echo Requesting administrator rights...
-  powershell -NoProfile -Command "Start-Process -Verb RunAs -FilePath '%~f0'"
+  set "AB_SELF=%~f0"
+  powershell -NoProfile -Command "Start-Process -Verb RunAs -FilePath $env:AB_SELF"
   exit /b
 )
 cd /d "%~dp0.."

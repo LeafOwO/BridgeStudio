@@ -47,9 +47,26 @@ _MEDIA_KIND = {
 # 这里按 (base_url, class) 做 60s TTL + 单飞，多个请求只打一次上游。
 OBJECT_INFO_TTL = 60.0
 OBJECT_INFO_MISS_TTL = 10.0
+OBJECT_INFO_CACHE_LIMIT = 256
 _obj_lock = threading.Lock()
 _obj_cache: dict[tuple[str, str], tuple[float, dict]] = {}
 _obj_class_locks: dict[tuple[str, str], threading.Lock] = {}
+
+
+def _prune_object_cache_locked(now: float) -> None:
+    """调用方须持有 _obj_lock：移除长期不用的节点类缓存与未被占用的类锁。"""
+    cutoff = now - max(OBJECT_INFO_TTL, OBJECT_INFO_MISS_TTL) * 4
+    for key, (ts, _data) in list(_obj_cache.items()):
+        if ts < cutoff:
+            _obj_cache.pop(key, None)
+    overflow = len(_obj_cache) - OBJECT_INFO_CACHE_LIMIT
+    if overflow > 0:
+        for _ts, key in sorted((ts, key) for key, (ts, _data) in _obj_cache.items())[:overflow]:
+            _obj_cache.pop(key, None)
+    if len(_obj_class_locks) > OBJECT_INFO_CACHE_LIMIT * 2:
+        for key in list(_obj_class_locks):
+            if key not in _obj_cache and not _obj_class_locks[key].locked():
+                _obj_class_locks.pop(key, None)
 
 # `/api/jobs` 探测结果按 base_url 共享：以前每个 ComfyClient 实例都探一次，
 # 面板每次请求 new 一个 client，等于每次白打一个 5s 超时的请求。
@@ -84,6 +101,14 @@ class ComfyClient:
         self.timeout = timeout
         self.client_id = cfg.get("client_id") or f"agent-bridge-{uuid.uuid4().hex[:8]}"
         self._session = _rq().Session()
+        # 本机回环上游不读取环境代理，避免工作流/提示词被系统代理转发。
+        try:
+            from urllib.parse import urlsplit
+            host = (urlsplit(self.base_url).hostname or "").lower()
+            if host in ("127.0.0.1", "localhost", "::1"):
+                self._session.trust_env = False
+        except Exception:
+            pass
         # `/api/jobs/*` 是 ComfyUI 0.3.x 之后的新接口，老版本没有：探测一次就记住
         self._jobs_api: bool | None = None
 
@@ -92,27 +117,36 @@ class ComfyClient:
 
     def get(self, path: str, **params) -> Any:
         try:
-            r = self._session.get(self._url(path), params=params or None, timeout=self.timeout)
+            r = self._session.get(
+                self._url(path), params=params or None, timeout=self.timeout, allow_redirects=False
+            )
         except _rq().ConnectionError:
             raise CliError(E_COMFY_DOWN, f"连不上 ComfyUI：{self.base_url}")
         except _rq().Timeout:
             raise CliError(E_COMFY_TIMEOUT, f"请求超时：{path}")
-        if r.status_code >= 400:
+        if r.status_code >= 300:
             raise CliError(
                 E_COMFY_HTTP,
                 f"ComfyUI {path} 返回 {r.status_code}",
                 data={"body": r.text[:800]},
             )
-        return r.json() if r.content else None
+        if not r.content:
+            return None
+        try:
+            return r.json()
+        except ValueError:
+            raise CliError(E_COMFY_HTTP, f"ComfyUI {path} 返回了非 JSON 响应")
 
     def post(self, path: str, payload: dict) -> Any:
         try:
-            r = self._session.post(self._url(path), json=payload, timeout=self.timeout)
+            r = self._session.post(
+                self._url(path), json=payload, timeout=self.timeout, allow_redirects=False
+            )
         except _rq().ConnectionError:
             raise CliError(E_COMFY_DOWN, f"连不上 ComfyUI：{self.base_url}")
         except _rq().Timeout:
             raise CliError(E_COMFY_TIMEOUT, f"请求超时：{path}")
-        if r.status_code >= 400:
+        if r.status_code >= 300:
             detail = r.text[:1200]
             hint = ""
             try:
@@ -131,7 +165,12 @@ class ComfyClient:
                 hint=hint or "",
                 data={"body": detail},
             )
-        return r.json() if r.content else None
+        if not r.content:
+            return None
+        try:
+            return r.json()
+        except ValueError:
+            raise CliError(E_COMFY_HTTP, f"ComfyUI {path} 返回了非 JSON 响应")
 
     def alive(self) -> bool:
         try:
@@ -174,6 +213,8 @@ class ComfyClient:
                 break
             key = (self.base_url, cls)
             with _obj_lock:
+                if len(_obj_cache) > OBJECT_INFO_CACHE_LIMIT or len(_obj_class_locks) > OBJECT_INFO_CACHE_LIMIT * 2:
+                    _prune_object_cache_locked(time.time())
                 hit = _obj_cache.get(key)
                 ttl = OBJECT_INFO_TTL if hit and hit[1] else OBJECT_INFO_MISS_TTL
                 if not refresh and hit and time.time() - hit[0] < ttl:

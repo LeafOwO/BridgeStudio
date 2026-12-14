@@ -1015,11 +1015,18 @@ def parse_a1111(text: str):
 # 入口
 # --------------------------------------------------------------------------- #
 
+MAX_IMAGE_BYTES = 64 * 1024 * 1024
+
+
 def parse_image(path) -> dict:
     """解析图片元数据，返回 标准结构。永不抛异常，失败返回 ok=False。"""
     result = _empty()
     try:
-        data = Path(path).read_bytes()
+        p = Path(path)
+        if p.stat().st_size > MAX_IMAGE_BYTES:
+            result["warnings"].append("too_large")
+            return result
+        data = p.read_bytes()
     except Exception as error:  # noqa: BLE001 - 对外契约要求绝不抛
         result["warnings"].append("read_failed:%s" % type(error).__name__)
         return result

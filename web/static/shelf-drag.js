@@ -74,7 +74,7 @@
   async function webFiles(rows, signal) {
     const files = [];
     // Bound the live File set; the desktop path never buffers media bytes.
-    if (rows.reduce((sum, row) => sum + row.size, 0) > 512 * 1024 * 1024) throw new Error('too large');
+    if (rows.reduce((sum, row) => sum + row.size, 0) > 128 * 1024 * 1024) throw new Error('too large');
     for (const {key, size, name, kind} of rows) {
       const response = await fetch('/api/gallery/file?' + new URLSearchParams(key), {
         signal, credentials:'same-origin', redirect:'error', cache:'no-store', mode:'same-origin'

@@ -23,6 +23,7 @@ from . import config
 from .output import CliError, E_BAD_PARAM, E_WF_INVALID, E_WF_NOT_FOUND
 
 BACKUP_KEEP = 20
+STAGING_KEEP = 20
 _TS_RE = re.compile(r"^\d{8}_\d{6}_\d{6}(?:__[A-Za-z0-9_.-]+)?$")
 _process_lock = threading.RLock()
 _tls = threading.local()
@@ -45,6 +46,18 @@ def _tmp_root() -> Path:
     d = _wf_root() / ".toolflow_tmp"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def _prune_tmp_locked() -> None:
+    """调用方须持有 lock()：只保留最近 STAGING_KEEP 个删除暂存目录。"""
+    root = _tmp_root()
+    try:
+        dirs = sorted((d for d in root.iterdir() if d.is_dir()), key=lambda p: p.name)
+    except OSError:
+        return
+    for d in dirs[:-STAGING_KEEP]:
+        with contextlib.suppress(OSError):
+            shutil.rmtree(d)
 
 
 def _lock_path() -> Path:
@@ -836,8 +849,10 @@ def restore(wf_id: str, ts: str, *, target_layer: str = "auto") -> dict:
         pre = _capture_paths_locked(wf_id, "pre_restore", capture_targets)
         try:
             for target in deletes:
-                with contextlib.suppress(OSError):
+                try:
                     target.unlink()
+                except FileNotFoundError:
+                    pass
             for target, src, expected in writes:
                 if expected and _sha256(src) != expected:
                     raise CliError("backup_corrupt", f"备份文件哈希不匹配：{src.name}")
@@ -924,6 +939,11 @@ def delete(wf_id: str, *, scope: str = "effective", force_refs: bool = False) ->
                     if src.is_file():
                         _atomic_replace(src, dst)
                         moved.append((src, dst))
+            cfg = config.load()
+            if str(cfg.get("default_workflow") or "") == wf_id:
+                raw = {k: v for k, v in cfg.items() if not k.startswith("_")}
+                raw["default_workflow"] = ""
+                config.save(raw)
         except Exception:
             for src, dst in reversed(moved):
                 with contextlib.suppress(OSError):
@@ -937,11 +957,6 @@ def delete(wf_id: str, *, scope: str = "effective", force_refs: bool = False) ->
             warning = "该 id 仍会从 builtin 出现"
         elif remaining:
             warning = "shadow 层会复活：" + "、".join(remaining)
-        cfg = config.load()
-        if str(cfg.get("default_workflow") or "") == wf_id:
-            raw = {k: v for k, v in cfg.items() if not k.startswith("_")}
-            raw["default_workflow"] = ""
-            config.save(raw)
         analysis = _analysis_path(wf_id)
         # 另一层还活着时保留 analysis；只有 scope=all 或删完无剩余层才清理。
         if analysis.is_file() and (scope == "all" or not remaining):
@@ -950,6 +965,7 @@ def delete(wf_id: str, *, scope: str = "effective", force_refs: bool = False) ->
             with contextlib.suppress(OSError):
                 _atomic_replace(analysis, dest / analysis.name)
         from . import registry
+        _prune_tmp_locked()
         registry.load_all(refresh=True)
         return {
             "deleted": True,
@@ -1010,16 +1026,16 @@ def rename(wf_id: str, new_id: str, *, scope: str = "effective", force_refs: boo
                 data["id"] = new_id
                 data["api_file"] = os.path.relpath(new_graph, spec.parent).replace("\\", "/")
                 _write_json(new_spec, data)
+            cfg = config.load()
+            if str(cfg.get("default_workflow") or "") == wf_id:
+                raw = {k: v for k, v in cfg.items() if not k.startswith("_")}
+                raw["default_workflow"] = new_id
+                config.save(raw)
         except Exception:
             for moved_to, moved_from in reversed(moved):
                 with contextlib.suppress(OSError):
                     _atomic_replace(moved_to, moved_from)
             raise
-        cfg = config.load()
-        if str(cfg.get("default_workflow") or "") == wf_id:
-            raw = {k: v for k, v in cfg.items() if not k.startswith("_")}
-            raw["default_workflow"] = new_id
-            config.save(raw)
         registry.load_all(refresh=True)
         # analysis 跟随改名（失败只记 warning）
         warnings = []

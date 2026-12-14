@@ -6,8 +6,15 @@
   function setText(node, text) { if (node) node.textContent = text == null ? '' : String(text); }
   function clear(node) { while (node && node.firstChild) node.removeChild(node.firstChild); }
 
+  // 令牌只用于服务端换取 HttpOnly cookie；页面不再保留或扩散 URL 里的 ?t=。
   var TOKEN = '';
-  try { TOKEN = new URLSearchParams(location.search).get('t') || ''; } catch (e) { TOKEN = ''; }
+  try {
+    var bootUrl = new URL(location.href);
+    if (bootUrl.searchParams.has('t')) {
+      bootUrl.searchParams.delete('t');
+      history.replaceState(history.state || null, '', bootUrl.pathname + (bootUrl.search || '') + bootUrl.hash);
+    }
+  } catch (e) { /* 忽略旧浏览器 */ }
 
   function withToken(url) {
     if (!url) return '';

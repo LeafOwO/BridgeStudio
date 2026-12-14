@@ -530,6 +530,11 @@ def _api_pin(query, body) -> dict:
 
 def _api_viewer(query, body) -> dict:
     # 面板默认用框架内置查看器；外部 8777 / viewer_exe 仍然优先
+    if _CTX is not None:
+        if not _CTX.can_write():
+            raise CliError("forbidden", "只读账号不能启动查看器。")
+        if not _CTX.is_loopback():
+            raise CliError("forbidden", "查看器只允许本机管理员启动。")
     return api.viewer(body, builtin_viewer="/plugin/viewer/")
 
 
@@ -561,6 +566,8 @@ def _api_edit(query, body) -> dict:
 
 def _api_export(query):
     """`?kind=md|json|image&path=` → `(200, headers, bytes)` 附件下载。"""
+    if _CTX is not None and not _CTX.can_write():
+        raise CliError("forbidden", "只读账号不能导出文件。")
     return api.export(_q(query, "kind"), _q(query, "path"))
 
 

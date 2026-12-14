@@ -29,10 +29,12 @@ async function loadGalleryLegacy(reset=false){
     }
     for(const item of d.items){
       const figure=document.createElement('figure');
-      const media=document.createElement(item.kind==='video'?'video':'img');media.src=item.url;
+      const mediaUrl=(typeof safeMediaURL==='function')?safeMediaURL(item.url):item.url;
+      if(!mediaUrl) continue;
+      const media=document.createElement(item.kind==='video'?'video':'img');media.src=mediaUrl;
       if(media.tagName==='IMG'){
         media.alt=item.name;media.loading='lazy';media.tabIndex=0;
-        media.onclick=()=>openViewer(item.url,item.name);media.onkeydown=e=>{if(e.key==='Enter')media.click();};
+        media.onclick=()=>openViewer(mediaUrl,item.name);media.onkeydown=e=>{if(e.key==='Enter')media.click();};
       }else{media.controls=true;media.preload='metadata';}
       const bar=document.createElement('figcaption');
       const label=document.createElement('span');label.textContent=item.name;label.title=item.relative;

@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import socket
+import ssl
 import struct
 import time
 import urllib.parse
@@ -26,26 +27,38 @@ class WSError(Exception):
 class WSClient:
     def __init__(self, url: str, timeout: float = 5.0):
         parsed = urllib.parse.urlparse(url)
-        if parsed.scheme != "ws":
-            raise WSError(f"只支持 ws://，收到 {parsed.scheme}")
+        if parsed.scheme not in ("ws", "wss"):
+            raise WSError(f"只支持 ws:// 或 wss://，收到 {parsed.scheme}")
+        self.secure = parsed.scheme == "wss"
         self.host = parsed.hostname or "127.0.0.1"
-        self.port = int(parsed.port or 80)
+        self.port = int(parsed.port or (443 if self.secure else 80))
         self.path = parsed.path or "/"
         if parsed.query:
             self.path += "?" + parsed.query
         self.timeout = timeout
         self.sock: socket.socket | None = None
-        self._buf = b""
+        self._buf = bytearray()
 
     # ---------- 握手 ----------
 
     def connect(self) -> None:
-        self.sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
+        raw = socket.create_connection((self.host, self.port), timeout=self.timeout)
+        if self.secure:
+            context = ssl.create_default_context()
+            try:
+                raw = context.wrap_socket(raw, server_hostname=self.host)
+            except Exception:
+                raw.close()
+                raise
+        self.sock = raw
         self.sock.settimeout(self.timeout)
         key = base64.b64encode(os.urandom(16)).decode()
+        host_header = f"[{self.host}]" if ":" in self.host else self.host
+        default_port = 443 if self.secure else 80
+        host_value = host_header if self.port == default_port else f"{host_header}:{self.port}"
         req = (
             f"GET {self.path} HTTP/1.1\r\n"
-            f"Host: {self.host}:{self.port}\r\n"
+            f"Host: {host_value}\r\n"
             "Upgrade: websocket\r\n"
             "Connection: Upgrade\r\n"
             f"Sec-WebSocket-Key: {key}\r\n"
@@ -54,18 +67,19 @@ class WSClient:
         )
         self.sock.sendall(req.encode())
 
-        head = b""
+        head = bytearray()
         while b"\r\n\r\n" not in head:
             chunk = self.sock.recv(4096)
             if not chunk:
                 raise WSError("握手时连接被关闭")
-            head += chunk
+            head.extend(chunk)
             if len(head) > 65536:
                 raise WSError("握手响应过大")
-        header, _, rest = head.partition(b"\r\n\r\n")
-        self._buf = rest
+        header, _, rest = bytes(head).partition(b"\r\n\r\n")
+        self._buf = bytearray(rest)
         lines = header.decode("latin-1").split("\r\n")
-        if not lines or "101" not in lines[0]:
+        status = lines[0].split() if lines else []
+        if len(status) < 2 or status[1] != "101":
             raise WSError(f"握手失败：{lines[0] if lines else '空响应'}")
         accept = ""
         for line in lines[1:]:
@@ -107,8 +121,9 @@ class WSClient:
             chunk = self.sock.recv(65536)
             if not chunk:
                 raise WSError("连接被关闭")
-            self._buf += chunk
-        out, self._buf = self._buf[:n], self._buf[n:]
+            self._buf.extend(chunk)
+        out = bytes(self._buf[:n])
+        del self._buf[:n]
         return out
 
     def recv(self, timeout: float = 1.0):

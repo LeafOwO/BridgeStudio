@@ -571,14 +571,9 @@ def import_image(src: Path, targets: list[str], opts: dict) -> dict:
 # --------------------------------------------------------------------------- #
 
 def _script_candidates(vault: Path) -> list[Path]:
-    """候选脚本：vault 与 vault 父目录里的 build-style-gallery.py，再退到两边 *.py。"""
+    """只允许固定脚本名的 legacy 总览脚本，不扫描任意 *.py 执行。"""
     vault = Path(vault)
     ordered: list[Path] = [vault / LEGACY_SCRIPT, vault.parent / LEGACY_SCRIPT]
-    for base in (vault, vault.parent):
-        try:
-            ordered.extend(sorted(base.glob("*.py"), key=lambda p: p.name.lower()))
-        except OSError:
-            continue
     unique: list[Path] = []
     seen: set[str] = set()
     for path in ordered:
@@ -586,7 +581,8 @@ def _script_candidates(vault: Path) -> list[Path]:
         if key in seen:
             continue
         seen.add(key)
-        unique.append(path)
+        if path.is_file() and not path.is_symlink():
+            unique.append(path)
     return unique
 
 

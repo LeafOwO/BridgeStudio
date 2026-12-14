@@ -14,17 +14,16 @@
   var GALLERY_PAGE = 48;
 
   function readToken() {
-    var fromQuery = '';
+    // 服务端已用 ?t= 换取 HttpOnly cookie；清除地址栏与旧 sessionStorage，不再扩散令牌。
     try {
-      fromQuery = new URLSearchParams(location.search).get('t') || '';
-    } catch (error) {
-      fromQuery = '';
-    }
-    if (fromQuery) {
-      try { sessionStorage.setItem(TOKEN_KEY, fromQuery); } catch (error) { /* 隐私模式忽略 */ }
-      return fromQuery;
-    }
-    try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (error) { return ''; }
+      var u = new URL(location.href);
+      if (u.searchParams.has('t')) {
+        u.searchParams.delete('t');
+        history.replaceState(history.state || null, '', u.pathname + (u.search || '') + u.hash);
+      }
+    } catch (error) { /* 忽略旧浏览器 */ }
+    try { sessionStorage.removeItem(TOKEN_KEY); } catch (error) { /* 隐私模式忽略 */ }
+    return '';
   }
 
   var TOKEN = readToken();

@@ -15,23 +15,30 @@ async function refreshStatus(){
   try{
     const d = await api('/api/status');
     const dot=$('#dot'), hdr=$('#hdr');
+    const running = Number(d.queue && d.queue.running) || 0;
+    const pending = Number(d.queue && d.queue.pending) || 0;
     dot.className='dot '+(d.comfy_up?'on':'off');
     hdr.innerHTML = d.comfy_up
-      ? `${d.queue.running} 运行 / ${d.queue.pending} 排队 <br>${esc(d.vram||'')}`
+      ? `${running} 运行 / ${pending} 排队 <br>${esc(d.vram||'')}`
       : 'ComfyUI 离线';
-    $('#jobCount').textContent = Number(d.queue.running)+Number(d.queue.pending);
+    $('#jobCount').textContent = running+pending;
     renderStat(d);
     renderLauncher(d);
     if(!launcher.busy && !launcher.online && launcher.link && (launcher.until || !launcher.initialized)) {
       launcher.initialized = true; checkLaunchProgress();
     }
-    const jobs = Number(d.queue.running) + Number(d.queue.pending);
+    const jobs = running + pending;
     if(jobs && !pollMon.active) refreshMonitor();
     if(!jobs){ pollMon.active=false; clearTimeout(pollMon.timer); $('#monitorCard').style.display='none'; }
     pollSt.fail = 0;
   }catch(e){
     renderLauncher(null);
-    $('#dot').className='dot off'; $('#hdr').textContent='连不上框架';
+    $('#dot').className='dot off';
+    if(e && e.status===401){
+      $('#hdr').innerHTML = '<a href="/login">登录已过期，请重新登录</a>';
+    }else{
+      $('#hdr').textContent = e && e.code==='timeout' ? '框架响应超时' : '连不上框架';
+    }
     pollSt.fail = Math.min(6, pollSt.fail + 1);
   }finally{
     pollSt.busy = false;
@@ -150,8 +157,10 @@ async function refreshMonitor(){
     $('#monitor').innerHTML = rows.map(([k,v]) =>
       `<div class="mon-row"><span class="mon-key">${esc(k)}</span><span class="mon-val">${esc(v)}</span></div>`).join('')
       + (prompt ? `<div class="hint" style="margin-top:8px;max-height:70px;overflow:auto">${esc(prompt.slice(0,300))}</div>` : '')
-      + `<div class="mon-imgs">${(d.latest||[]).map(i =>
-          `<img src="${esc(i.url)}" data-url="${esc(i.url)}" data-name="${esc(i.name)}" class="monimg">`).join('')}</div>`;
+      + `<div class="mon-imgs">${(d.latest||[]).map(i => {
+          const safe = (typeof safeMediaURL==='function') ? safeMediaURL(i.url) : i.url;
+          return safe ? `<img src="${esc(safe)}" data-url="${esc(safe)}" data-name="${esc(i.name)}" class="monimg" loading="lazy" alt="">` : '';
+        }).join('')}</div>`;
     $('#monitor').querySelectorAll('.monimg').forEach(el=>{
       el.onclick=()=>openViewer(el.dataset.url, el.dataset.name);
     });

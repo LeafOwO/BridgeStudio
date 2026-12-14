@@ -114,11 +114,7 @@ def data_root() -> Path:
 def _default_config_path() -> Path:
     # 配置跟着数据根走；显式 config.json 存在时优先用项目里那份（兼容旧部署）
     root = data_root()
-    if root != ROOT and (root / "config.json").exists():
-        return root / "config.json"
-    if root != ROOT:
-        return root / "config.json"
-    return ROOT / "config.json"
+    return root / "config.json"
 
 
 CONFIG_PATH = _default_config_path()
