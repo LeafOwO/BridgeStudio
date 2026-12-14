@@ -1,0 +1,44 @@
+/* Only linked into the same-origin panel document. Leave layout, touch sizes,
+   modal visibility, thumbnails, preview pixels and media controls to the plugin. */
+:root[data-bridge-panel] {
+  --text:var(--fg); --txt:var(--fg); --ink:var(--fg); --muted:var(--dim);
+  --rule:var(--line); --mint:var(--accent); --raised:var(--panel2); --deep:var(--accent-soft);
+  --on:var(--on-accent); --soft:var(--accent-soft); --amber:var(--warn); --bad:var(--err);
+  color:var(--fg); background:var(--bg); accent-color:var(--accent);
+}
+[data-bridge-panel] body { color:var(--fg); background:var(--bg); font-family:var(--ui-font); }
+[data-bridge-panel] :is(button,textarea,input,select) { font-family:var(--ui-font); }
+[data-bridge-panel] :focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+[data-bridge-panel] :is(header,.tabs,.topbar,.modal,.dropoverlay,.auth-banner,.card,.style-card,.dedupe-card,.prompt-row),
+[data-bridge-panel] dialog::backdrop { backdrop-filter:none; -webkit-backdrop-filter:none; }
+[data-bridge-panel] :is(.topbar,.tabs),
+:is([data-bridge-panel="style"],[data-bridge-panel="toolflow"]) header { background:var(--panel); }
+[data-bridge-panel] :is(input:not([type=checkbox],[type=radio],[type=range],[type=color]), textarea, select, select option),
+[data-bridge-panel] .modalbody :is(input[type=text],input[type=search],input[type=number],textarea,select),
+[data-bridge-panel] .toolbar :is(input[type=search],select) { color:var(--fg); background-color:var(--field); border-color:var(--line); }
+[data-bridge-panel] :is(input[type=text],input[type=search],textarea)::placeholder { color:var(--dim); }
+[data-bridge-panel] :is(.modal-card,.modalbox,.toast,dialog),
+[data-bridge-panel] :is(#mixBox,#toast) { background:var(--card); color:var(--fg); border-color:var(--line); }
+[data-bridge-panel] :is(.btn-primary,button.primary,.btn.primary),
+[data-bridge-panel="extractor"] .libbtn.active,
+[data-bridge-panel="intake"] .tab.active,
+[data-bridge-panel="viewer"] #sendStudio { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+[data-bridge-panel] :is(.btn-primary,button.primary,.btn.primary):hover:not(:disabled) { background:var(--accent2); border-color:var(--accent2); color:var(--on-accent); }
+[data-bridge-panel] :is(.notice,.auth-banner,.banner,.tag.warn,button.warn) { background:var(--panel2); color:var(--warn); border-color:var(--warn); }
+[data-bridge-panel] :is(.blockers,.status.bad,.btn-danger,.btn-danger:hover,#toast.bad) { background:var(--panel2); color:var(--err); border-color:var(--err); }
+[data-bridge-panel] :is(.output,.box,.restore-result,.prevtext,.block-text,.sendstatus,.advanced,.group,.result-row) { background:var(--field); }
+[data-bridge-panel] :is(.btn:not(.primary,.btn-primary,.btn-danger):hover,.entry:hover,.selection,.tag.neutral) { background:var(--panel2); color:var(--fg); border-color:var(--line); }
+[data-bridge-panel] :is(.model.selected,.segments button[aria-pressed=true],.accent,.chip.active,.tab.active,.item.active,.metatab.active,.entry[aria-current=true],.btn.active) {
+  background:var(--accent-soft); color:var(--accent); border-color:var(--accent);
+}
+[data-bridge-panel="lora_hub"] :is(.model:hover,button:not(.primary):hover:not(:disabled),.button:hover,.mark,dialog) { border-color:var(--line); }
+[data-bridge-panel="lora_hub"] :is(button:not(.primary):hover:not(:disabled),.button:hover,.empty) { background:var(--panel2); }
+[data-bridge-panel="lora_hub"] :is(.tag:not(.neutral,.warn),.empty svg,.drop),
+[data-bridge-panel="extractor"] .etag { color:var(--accent); background:var(--accent-soft); }
+[data-bridge-panel="style"] .card .meta b { color:var(--fg); }
+[data-bridge-panel="style"] .card.cur { border-color:var(--ok); }
+[data-bridge-panel="extractor"] :is(.composer,.entry:not([aria-current=true]),.block,.hitem),
+[data-bridge-panel="intake"] :is(.dropzone,.dedupe-block),
+[data-bridge-panel="viewer"] :is(.dropbox,#metaText,#findImage) { background:var(--card); border-color:var(--line); }
+[data-bridge-panel="intake"] .dropzone.over { background:var(--accent-soft); border-color:var(--accent); }
+[data-bridge-panel="viewer"] .stage { color:#f5f7ff; }

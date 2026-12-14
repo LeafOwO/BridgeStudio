@@ -1,0 +1,10 @@
+{
+  "id": "workflow",
+  "name": "工作流",
+  "version": "1.1.0",
+  "api": 2,
+  "description": "列工作流、看参数表、导入 UI 格式 json",
+  "author": "agent-bridge",
+  "entry": "plugin.py",
+  "min_framework_version": "0.9.0"
+}

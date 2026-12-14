@@ -1,0 +1,17 @@
+dialog.shelf-library {
+  width:min(1060px,94vw); max-height:86dvh; padding:clamp(14px,2.5vw,28px);
+  border:1px solid var(--line); border-radius:var(--r); color:var(--fg); background:var(--panel); box-shadow:var(--shadow);
+}
+dialog.shelf-library[open] { display:grid; grid-template-rows:auto auto minmax(80px,1fr) auto; gap:14px; }
+dialog.shelf-library::backdrop { background:#020910a8; backdrop-filter:blur(6px); }
+.shelf-library .row, #shelfExtraActions, #shelfLibraryTools, #shelfExtraActions>div { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.shelf-library .row h2 { flex:1; margin:0; }
+.shelf-library .row input { width:auto; min-width:10em; flex:1; }
+.shelf-library .row select, #shelfExtraActions select { width:auto; max-width:100%; }
+.shelf-library .library-grid { display:grid; overflow:auto; grid-template-columns:repeat(auto-fill,minmax(148px,1fr)); gap:10px; overscroll-behavior:contain; }
+.shelf-library .library-grid button { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; padding:5px 5px 9px; border:1px solid var(--line); background:var(--card); color:var(--fg); text-align:start; height:auto; }
+.shelf-library .library-grid button:hover { border-color:var(--accent); }
+.shelf-library .library-grid img { width:100%; aspect-ratio:4/3; object-fit:contain; background:var(--field); border-radius:var(--r-sm); }
+.shelf-library .library-grid span { padding-inline:5px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#shelfExtraActions small { color:var(--dim); line-height:1.6; }
+#shelfExtraActions :is(button,select), #shelfLibraryTools button { font-size:12px; padding:7px 10px; min-height:32px; }

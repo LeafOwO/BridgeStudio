@@ -1,0 +1,10 @@
+{
+  "id": "queue",
+  "name": "队列",
+  "version": "1.2.0",
+  "api": 2,
+  "description": "查看队列与单任务详情、移除指定等待任务、中断、清空等待",
+  "author": "agent-bridge",
+  "entry": "plugin.py",
+  "min_framework_version": "0.13.0"
+}

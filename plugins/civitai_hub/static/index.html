@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Civitai 中心</title>
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="./app.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <header class="mast">
+    <h1><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 29 9.5v13L16 30 3 22.5v-13Z M22 12l-6-3.5L9.5 12v8l6.5 3.5 6-3.5"/></svg>Civitai <span>中心</span></h1>
+    <nav aria-label="面板页面">
+      <button id="openExplore" aria-controls="explore" aria-current="page">作品发现</button>
+      <button id="openStyles" aria-controls="stylesPage">本地画风</button>
+      <button id="openBuzz" aria-controls="buzz">Blue Buzz</button>
+      <button id="openAccount" aria-controls="account">账号设置</button>
+    </nav>
+    <span class="badge" id="site">来源待确认</span>
+  </header>
+  <main>
+    <p id="notice" role="status" aria-live="polite" hidden></p>
+    <section id="explore" aria-label="作品发现">
+      <form id="searchForm" class="surface" autocomplete="off">
+        <div class="row search">
+          <label class="grow"><span class="sr">检索内容</span><input id="query" type="search" maxlength="128" placeholder="提示词或模型名" aria-describedby="searchHint"></label>
+          <button type="submit" class="primary" id="searchImages">查找图片</button>
+          <button type="button" id="searchModels">模型候选</button>
+        </div>
+        <p class="muted" id="searchHint">图片关键词只筛选当页提示词；查模型时按名称搜索。</p>
+        <div class="row filters">
+          <label class="check"><input type="checkbox" id="hasPrompt" checked>仅含提示词</label>
+          <label class="check"><input type="checkbox" id="allowMirror">搜索允许镜像 · civitai.red</label>
+          <label class="row">模型类型<select id="modelType">
+            <option value="">全部类型</option><option>Checkpoint</option><option>LORA</option><option>LoCon</option><option>DoRA</option>
+            <option>TextualInversion</option><option>Controlnet</option><option>VAE</option><option>Hypernetwork</option>
+            <option>AestheticGradient</option><option>Poses</option><option>Upscaler</option><option>MotionModule</option><option>Other</option>
+          </select></label>
+        </div>
+        <details>
+          <summary>图片筛选</summary>
+          <div class="fields">
+            <label>作者<input id="username" maxlength="100" placeholder="用户名"></label>
+            <label>模型 ID<input id="modelId" inputmode="numeric" maxlength="18" placeholder="不限"></label>
+            <label>版本 ID<input id="versionId" inputmode="numeric" maxlength="18" placeholder="不限"></label>
+            <label>排序<select id="sort"><option value="Newest">最新</option><option value="Most Reactions">最多反应</option><option value="Most Comments">最多评论</option></select></label>
+            <label>时段<select id="period"><option value="AllTime">全部</option><option value="Day">一天</option><option value="Week">一周</option><option value="Month">一月</option><option value="Year">一年</option></select></label>
+          </div>
+        </details>
+      </form>
+      <div class="row listHeader"><h2 id="resultTitle">作品</h2><span id="resultSource" class="muted"></span><button id="next" hidden>下一页</button></div>
+      <p id="searchNote" role="status" hidden></p>
+      <div class="workspace" id="workspace">
+        <div class="results">
+          <div id="empty" class="empty">
+            <svg viewBox="0 0 160 112" aria-hidden="true"><rect x="35" y="23" width="94" height="68" rx="8" transform="rotate(-13 82 57)"/><rect x="34" y="26" width="94" height="68" rx="8" transform="rotate(9 81 60)"/><rect x="29" y="23" width="94" height="68" rx="8"/><path d="m31 80 28-28 17 17 15-14 30 29"/><circle cx="90" cy="41" r="7"/></svg>
+            <h3>从一张作品开始</h3><p>查找图片后，选择作品查看提示词、模型与生成参数。</p>
+          </div>
+          <div id="cards" class="grid" aria-label="检索结果"></div>
+        </div>
+        <aside id="detail" class="surface" tabindex="-1" hidden>
+          <div class="row"><h2 class="grow">作品详情</h2><button id="quickPreview" disabled>预览跑图</button><button id="closeDetail" class="quiet">返回列表</button></div>
+          <p id="detailNote" role="status" hidden></p>
+          <div id="detailBody" hidden>
+            <div id="artwork"></div><div id="credit" class="row"></div>
+            <div id="metadata"></div>
+            <section class="block" aria-labelledby="generateHeading">
+              <h3 id="generateHeading">使用工作流生成</h3>
+              <div class="row"><select id="workflow" class="grow" aria-label="工作流"><option value="">请选择工作流</option></select><button id="loadWorkflows">刷新</button></div>
+              <label>生成模式<select id="mode">
+                <option value="prompt" selected>仅正向提示词</option>
+                <option value="full">完整参数 · 包含其余可用字段</option>
+              </select></label>
+              <p class="muted">完整模式需要工作流映射相应字段。缺少映射时将停止预览，不会自动降级。</p>
+              <div id="plan"></div>
+              <p id="generateNote" role="status">尚未排队</p>
+              <div class="row"><button id="preview">预览参数</button><button id="submitJob" class="primary" disabled>确认生成</button></div>
+            </section>
+            <section class="block" aria-labelledby="archiveHeading">
+              <h3 id="archiveHeading">将作品参数入库</h3>
+              <button id="loadLibraries">选择入库目标</button>
+              <fieldset id="archive" hidden>
+                <legend>目标库（可多选）</legend><div id="libraries"></div>
+                <label>画风名称<input id="slug" maxlength="120" placeholder="可选"></label>
+                <label>标签<input id="tags" maxlength="300" placeholder="用逗号分隔"></label>
+                <button id="contribute">确认入库</button>
+              </fieldset>
+              <p id="archiveNote" role="status" hidden></p>
+            </section>
+          </div>
+        </aside>
+      </div>
+    </section>
+    <section id="stylesPage" class="surface compact" aria-labelledby="styleHeading" hidden>
+      <h2 id="styleHeading">本地画风</h2>
+      <p class="muted">先在本地查看候选。只有点击“按名称查模型”才会发起站点检索，仅发送候选名称作为关键词。</p>
+      <form id="styleForm" class="row" autocomplete="off">
+        <input class="grow" id="styleQuery" maxlength="120" placeholder="本地画风关键词" aria-label="本地画风关键词">
+        <button type="submit" class="primary" id="listStyles">查询画风</button>
+      </form>
+      <p id="styleNote" role="status" hidden></p>
+      <div id="candidates" aria-live="polite"></div>
+      <div id="styles"></div>
+      <button id="nextStyles" hidden>下一页画风</button>
+    </section>
+    <section id="buzz" class="surface compact" hidden>
+      <div class="row"><h2 class="grow">Blue Buzz · 每日任务</h2><button class="primary" id="scan">扫描任务</button></div>
+      <p class="muted">扫描只读取任务。请逐项核对后勾选，确认后才会执行。取消不会撤销已完成的操作。</p>
+      <p id="buzzSource" class="muted"></p>
+      <details>
+        <summary>手选目标（可选，默认不指定图片或作者）</summary>
+        <fieldset id="targets">
+          <label>图片 ID<input id="targetImages" autocomplete="off" placeholder="正整数，用空格或逗号分隔" maxlength="1400"></label>
+          <label>作者 ID 与用户名<textarea id="targetAuthors" rows="3" autocomplete="off" maxlength="5600" placeholder="每行一位，格式：123 用户名"></textarea></label>
+          <p class="muted">最多 64 项，修改后需要重新扫描。填写目标不代表授权执行。</p>
+        </fieldset>
+      </details>
+      <div id="rewards"></div>
+      <div id="manual" hidden><p id="blockedReason" class="muted"></p><a href="https://civitai.com/" target="_blank" rel="noopener noreferrer">前往 Civitai 官方站手动处理 ↗</a></div>
+      <div id="tasks" role="group" aria-label="可选任务"></div>
+      <p id="buzzNote" role="status">尚未扫描</p>
+      <div class="row"><button id="execute" class="primary" disabled>确认执行（0）</button><button id="cancelBuzz" disabled>取消任务</button></div>
+      <div class="block">
+        <label for="runId">运行记录</label>
+        <div class="row"><input class="grow" id="runId" maxlength="160" autocomplete="off" placeholder="运行 ID"><button id="checkBuzz">查询状态 / 对账</button></div>
+        <div id="receipt" aria-live="polite"></div>
+      </div>
+    </section>
+    <section id="account" class="surface compact" hidden>
+      <div class="row"><h2 class="grow">账号设置</h2><button id="refreshAccount">刷新状态</button></div>
+      <div id="accountState"></div>
+      <p id="accountNote" role="status" hidden></p>
+      <fieldset id="credentials" disabled>
+        <p>API Key 仅用于官方站点 <strong>civitai.com</strong>，不用于镜像。</p>
+        <label>API Key<input type="password" id="accountKey" autocomplete="new-password" autocapitalize="none" spellcheck="false" maxlength="1024" placeholder="输入新的 API Key" aria-describedby="keyHint"></label>
+        <p id="keyHint" class="muted">仅在本机管理员面板提交给本机插件。提交时清空输入，不在浏览器中保存或回显。</p>
+        <label class="check"><input type="checkbox" id="remember">允许本机插件记住此 Key</label>
+        <div class="row"><button id="saveAccount" class="primary">保存并验证官方 Key</button><button id="clearAccount" class="danger">清除 Key</button></div>
+      </fieldset>
+      <section class="block" aria-labelledby="proxyHeading">
+        <h3 id="proxyHeading">连接代理</h3>
+        <p class="muted" id="proxyHint">默认直连（0）。如需代理，请填写本机 127.0.0.1 的 HTTP CONNECT 端口（1024–65535）。官方请求、镜像搜索和图片预览都使用此连接；镜像与 CDN 始终匿名。</p>
+        <fieldset>
+          <label>代理端口<input type="number" id="proxyPort" disabled autocomplete="off" min="0" max="65535" step="1" inputmode="numeric" value="0" aria-describedby="proxyHint"></label>
+          <div class="row"><button id="saveProxy" type="button" disabled>保存连接方式</button><span class="muted">无需 API Key，清除 Key 不影响代理设置。</span></div>
+        </fieldset>
+        <p id="proxyNote" role="status" hidden></p>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

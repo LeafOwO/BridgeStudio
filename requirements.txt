@@ -1,0 +1,15 @@
+# CLI 必需（访问 ComfyUI 的 HTTP 接口）
+requests==2.34.2
+
+# Web 面板只用标准库（http.server），不需要 aiohttp。
+# 采集箱图像检查、160px WebP 预览与完整离线回归需要 Pillow。
+# 可选：装了 segno 后，面板的手机配对二维码可用；没装也能用（接口会提示装）。
+# 版本查询、插件发现及纯词录入不依赖 Pillow。
+Pillow==12.3.0
+
+# 与便携版运行时锁一致的 Requests 依赖。
+urllib3==2.8.0
+charset-normalizer==3.5.1
+idna==3.20
+certifi==2026.10.19
+# segno>=1.6

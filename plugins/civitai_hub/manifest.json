@@ -1,0 +1,9 @@
+{
+  "id": "civitai_hub",
+  "name": "Civitai 中心",
+  "description": "Civitai 图片提示词、模型候选、工作流预览和明确确认联动",
+  "version": "1.0.0",
+  "api": 2,
+  "min_framework_version": "0.14.0",
+  "entry": "plugin.py"
+}

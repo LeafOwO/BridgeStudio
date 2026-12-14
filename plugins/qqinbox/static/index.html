@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>群聊采集箱 · Bridge Studio</title>
+<link rel="stylesheet" href="./app.css"><script defer src="./app.js"></script>
+</head><body><main>
+<header class="line"><h1>群聊采集箱</h1><span id="status" class="pill">检查中</span><span class="grow"></span>
+<button id="refresh">刷新</button><button id="configure" aria-expanded="false" aria-controls="connect">连接设置</button><button class="accent" disabled id="toggle">开启采集</button></header>
+<section id="connect" hidden>
+<div class="fields"><label>指定 QQ 群<input id="groups" placeholder="群号，多个用逗号隔开" autocomplete="off"></label>
+<label>本机端口<input id="port" type="number" min="1024" max="65535" value="18796"></label></div>
+<div class="line"><label class="grow">配对密钥<input id="secret" maxlength="64" type="password" autocomplete="off" placeholder="64 位小写十六进制 · 非 Studio 令牌"></label><button id="generate">生成</button><button id="copy">复制</button></div>
+<p>同机 AstrBot 安装配套插件，填入相同的群号、端口和密钥后，在这里开启。只接收新消息，不回捞历史。开启后清除输入框，重启 Studio 后需重新配对或填入原密钥。</p>
+</section>
+<p id="stats"></p><div id="notice" role="status" aria-live="polite"></div>
+<div class="layout"><section class="inbox">
+<div class="line"><h2>待审 <span id="count">0</span></h2><span class="grow"></span><button id="clear" disabled>清空</button><button class="soft" id="new">＋ 手动新建</button></div>
+<input type="search" id="search" aria-label="搜索候选" placeholder="搜索摘要、群号或命中原因">
+<div class="line filters"><select id="filterGroup" aria-label="筛选群号"><option value="">全部群</option></select><select id="filterKind" aria-label="筛选类型"><option value="">全部类型</option><option value="text">文字</option><option value="image">元数据图</option><option value="style">含 LoRA</option></select></div>
+<div id="rows"></div><div class="line pager" id="pager" hidden><button id="prev">上一页</button><span id="pages"></span><button id="next">下一页</button></div>
+<p>待审内容仅在内存中。停止后仍可复核，关闭 Studio 或重载插件会清空。</p>
+</section>
+<section class="review">
+<div id="welcome"><div class="mark" aria-hidden="true">▤</div><h2>先挑选，再入库</h2><p>选择左侧候选，或手动新建一段提示词。<br>不需要开启采集，也可以添加例图。</p><button class="accent" id="create">新建提示词</button></div>
+<fieldset id="editor" hidden>
+<div class="line"><h2 id="title">手动新建</h2><span class="grow"></span><button id="discard">忽略此条</button></div><p id="origin"></p>
+<div class="media"><button id="drop"><img id="thumb" alt="例图预览" hidden><span id="dropText">拖入或选择例图</span></button><input id="file" hidden type="file" accept="image/png,image/jpeg,image/webp">
+<div><strong id="mediaHint"></strong><p id="mediaHelp"></p><label class="check" id="keepWrap" hidden><input type="checkbox" id="keep">同时保存原图</label><button id="remove" hidden>移除例图</button></div></div>
+<label>正向提示词<textarea id="positive" maxlength="16384" rows="4" placeholder="输入正文或带 LoRA 标签的提示词"></textarea></label>
+<label>负向提示词<textarea id="negative" maxlength="16384" rows="2"></textarea></label>
+<div class="line"><h3>LoRA · <span id="loracount">0</span></h3><span class="grow"></span><button id="parse">从正向词提取</button><button id="add">＋ 添加</button></div>
+<div id="loras"></div><p id="params"></p>
+<div class="pair"><label>画风名<input id="slug" maxlength="256" placeholder="可选"></label><label>模型<input id="model" maxlength="256" placeholder="可选"></label></div>
+<label>标签<input id="tags" placeholder="多个用逗号隔开"></label>
+<div class="line"><h3>目标库</h3><span class="grow"></span><button id="reloadLibs">刷新库</button></div><div id="targets" class="line"></div>
+<footer class="line"><small class="grow">只写统一索引，不写旧 JSON / Markdown。</small><button class="accent" id="approve" disabled>确认入库</button></footer>
+</fieldset></section></div>
+</main></body></html>

@@ -1,0 +1,9 @@
+{
+  "id": "hello",
+  "name": "Hello 示例插件",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "演示插件四件套：CLI 命令 / Web 路由 / 静态资源 / 持久化存储。删掉这个目录不影响框架。",
+  "author": "agent-bridge",
+  "entry": "plugin.py"
+}

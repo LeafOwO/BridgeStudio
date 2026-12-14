@@ -1,0 +1,146 @@
+/* The action strip is a grid row, never a fixed overlay on the editor. */
+.workstrip { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.workstrip h2 { font-size:clamp(21px,1.6vw,29px); line-height:1.45; margin:0 auto 0 0; font-weight:700; }
+#activeName { border-left:1px solid var(--line); padding-left:14px; margin-left:4px; min-width:0; flex:1; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:14px; }
+.workstrip button { padding:8px 13px; }
+#jobCount { color:var(--accent); background:var(--accent-soft); font-variant-numeric:tabular-nums; padding:0 6px; border-radius:6px; }
+.flowCard { display:grid; grid-template-columns:minmax(200px,auto) minmax(0,1fr); align-items:center; column-gap:18px; padding-block:12px; }
+.flowCard .chips, .flowCard .hint { grid-column:1/-1; }
+.flowCard .chips { margin-top:4px; max-height:112px; }
+.flowCard .row { flex-wrap:nowrap; }
+#workflowSearch { max-width:360px; justify-self:end; }
+.editor, .options { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--gap); }
+#positive { min-height:clamp(146px,21vh,320px); margin-top:10px; font-size:16px; }
+#negative { min-height:74px; }
+#undoDraft, #clearDraft, #resetFields, #dimensions button { font-size:14px; min-height:34px; padding:6px 9px; }
+#dimensions { margin-top:12px; }
+.grid2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 14px; }
+#params > * { min-width:0; }
+#params .wide { grid-column:1/-1; }
+.seedRow, .imgpick { display:flex; gap:6px; }
+.seedRow button, .imgpick button { flex:none; }
+.seedRow button { font-size:20px; padding:5px 15px; }
+.imgpick .pick { border-color:var(--line); }
+#params input, .runOptions input { font-variant-numeric:tabular-nums; }
+#resultCard { display:flex; flex-direction:column; gap:12px; }
+#renderState { color:var(--dim); font-size:14px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+#result {
+  display:grid; grid-template-columns:minmax(0,1fr); align-items:center; justify-items:center; min-width:0;
+  min-height:260px; max-height:60vh; overflow:auto; gap:12px; white-space:pre-wrap; overflow-wrap:anywhere;
+  background-color:var(--field); background-image:radial-gradient(var(--grid) .85px,transparent 1px);
+  background-size:18px 18px; background-position:center; border:1px solid var(--line); border-radius:var(--r-sm); padding:12px;
+}
+#result :is(img, video) { display:block; max-width:100%; max-height:54vh; object-fit:contain; margin:0!important; }
+#result pre { justify-self:stretch; margin:0; }
+.idleArt { width:100%; display:grid; gap:7px; justify-items:center; text-align:center; color:var(--dim); font-size:14px; padding:10px 0 30px; white-space:normal; }
+.idleArt svg { width:min(88%,440px); max-height:27vh; margin-bottom:8px; }
+.idleArt strong { font-size:clamp(17px,1.24vw,22px); color:var(--fg); font-weight:640; }
+.tracking { display:grid; gap:12px; width:min(80%,480px); text-align:center; }
+progress { width:100%; height:9px; accent-color:var(--accent); }
+.progress { overflow:hidden; height:6px; background:var(--panel2); border-radius:5px; margin-top:10px; }
+.progress i { display:block; height:100%; width:30%; background:linear-gradient(90deg,var(--accent),var(--accent2)); }
+.progress.det i { transition:width var(--motion-normal); }
+#validation { white-space:pre-wrap; padding:12px; border-radius:var(--r-sm); background:var(--field); font-size:14px; }
+#validation.good { color:var(--ok); }
+#validation.bad { color:var(--err); }
+#recentJobs, #jobActions, .taskLine, .runOptions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+#recentJobs { max-height:112px; overflow:auto; padding:4px; }
+#recentJobs:empty, #jobActions:empty { display:none; }
+.taskLine { border-top:1px solid var(--line); padding:10px 0; }
+.taskLine > span { min-width:80px; color:var(--accent); }
+.taskLine img { display:block; height:52px; max-width:100px; object-fit:cover; }
+.mon-row { display:flex; gap:10px; align-items:baseline; padding:5px 0; font-size:14px; }
+.mon-key { color:var(--dim); flex:0 0 68px; }
+.mon-val { min-width:0; overflow-wrap:anywhere; }
+.mon-imgs { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; margin-top:10px; }
+.mon-imgs img { width:100%; aspect-ratio:1; object-fit:cover; cursor:pointer; border-radius:var(--r-sm); background:var(--field); }
+#genbar {
+  grid-area:actions; display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+  padding:12px max(var(--edge),calc((100% - var(--canvas)) / 2)); background:var(--panel); border-top:1px solid var(--line);
+}
+#genbar button { min-height:44px; padding:9px 16px; }
+#go { flex:1; max-width:420px; font-size:17px; }
+#stop { color:var(--err); background:transparent; }
+.runOptions { margin-right:auto; flex-wrap:nowrap; color:var(--dim); font-size:14px; }
+.runOptions input { width:68px; }
+.runOptions select { width:126px; }
+.filters { margin-top:10px; }
+.filters input { flex:1 1 150px; }
+.filters select { width:120px; }
+.gal { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr)); align-items:start; gap:var(--gap); }
+.gal figure { min-width:0; margin:0; background:var(--card); padding:8px; border:1px solid var(--line); border-radius:var(--r); }
+.gal img, .gal video { display:block; width:100%; aspect-ratio:1; object-fit:contain; background:var(--field); border-radius:var(--r-sm); }
+.gal img { cursor:pointer; }
+.gal figcaption { display:flex; flex-wrap:wrap; gap:4px; align-items:center; padding:6px 0 2px; }
+.gal figcaption span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; }
+.gal figcaption button { font-size:13px; padding:6px 8px; color:var(--accent); }
+#viewer { z-index:20; background:#080b10; color:#fff; }
+#viewer img { display:block; height:100%; width:100%; max-width:none; object-fit:contain; transition:transform var(--motion-fast); }
+#viewer .bar { position:fixed; inset:0 0 auto; z-index:1; display:flex; gap:10px; align-items:center; padding:12px; background:linear-gradient(#040812dc,transparent); }
+#vname { flex:1; font-size:14px; overflow-wrap:anywhere; }
+@media (min-width:1020px) {
+  #tab-gen.active { grid-template-columns:minmax(360px,.93fr) minmax(0,1.07fr); }
+  #tab-gen > :is(.workstrip,.flowCard) { grid-column:1/-1; }
+  #tab-gen > .editor { grid-area:3/1; }
+  #tab-gen > .options { grid-area:4/1; }
+  #tab-gen > #monitorCard { grid-area:5/1/auto/-1; }
+  #tab-gen > #resultCard { grid-area:3/2/5/3; position:sticky; top:0; }
+  #result { min-height:clamp(300px,44vh,720px); }
+}
+@media (min-width:1600px) {
+  #tab-gen.active { grid-template-columns:minmax(0, .87fr) minmax(0,1.13fr); }
+  #positive { font-size:17px; }
+  #result { min-height:min(51vh,800px); }
+  .idleArt svg { width:min(73%,530px); max-height:32vh; }
+}
+@media (min-width:1980px) {
+  #tab-gen.active { grid-template-columns:minmax(0,1fr) minmax(0,.84fr) minmax(0,1.48fr); }
+  #tab-gen > .options { grid-area:3/2; }
+  #tab-gen > #resultCard { grid-area:3/3; }
+  #tab-gen > #monitorCard { grid-area:4/1/auto/-1; }
+  #positive { min-height:min(38vh,580px); }
+}
+@media (max-width:1020px), (max-height:700px) {
+  #genbar { padding-block:8px; gap:6px; }
+  #genbar button { padding:8px 10px; }
+  .runOptions { gap:6px; }
+  .runOptions select { width:116px; }
+  .runOptions label { display:none; }
+  #go { max-width:none; }
+  .idleArt { padding-bottom:12px; }
+}
+@media (max-width:760px) {
+  .workstrip { gap:6px; }
+  .workstrip button { padding:7px 9px; }
+  #activeName { display:none; }
+  .flowCard { display:block; }
+  #workflowSearch { margin-top:8px; max-width:100%; }
+  .idleArt svg { width:min(80%,300px); }
+  #genbar { padding:7px 10px; }
+  #genbar button { min-height:42px; }
+  #go { min-width:76px; }
+  .runOptions input, .runOptions select { padding:6px 8px; }
+  .runOptions input { width:56px; }
+  #stop .ico { display:none; }
+}
+@media (max-width:555px) {
+  .runOptions { flex:1 0 100%; }
+  .runOptions label { display:inline; }
+  .runOptions select { flex:1; }
+  #genbar button { padding-inline:8px; }
+  #positive { min-height:124px; }
+  #result { min-height:200px; }
+  .grid2 { column-gap:9px; }
+  .workstrip h2 { font-size:19px; }
+  .workstrip button .ico, #undoDraft .ico { display:none; }
+  #dimensions button { padding:6px; }
+}
+@media (max-width:370px) {
+  .workstrip h2 { flex-basis:100%; }
+  .workstrip button { flex:auto; }
+  #stop { font-size:13px; }
+}
+@media (max-height:540px) {
+  #result { min-height:180px; }
+  #genbar button { min-height:34px; padding-block:5px; }
+}

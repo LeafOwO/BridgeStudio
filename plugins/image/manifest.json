@@ -1,0 +1,10 @@
+{
+  "id": "image",
+  "name": "图片素材",
+  "version": "1.1.0",
+  "api": 2,
+  "description": "上传本地图片到 ComfyUI 的 input 目录（img2img / inpaint / 参考图）",
+  "author": "agent-bridge",
+  "entry": "plugin.py",
+  "min_framework_version": "0.9.0"
+}

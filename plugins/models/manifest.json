@@ -1,0 +1,10 @@
+{
+  "id": "models",
+  "name": "模型枚举",
+  "version": "1.1.0",
+  "api": 2,
+  "description": "列出底模 / LoRA / 采样器 / 调度器",
+  "author": "agent-bridge",
+  "entry": "plugin.py",
+  "min_framework_version": "0.9.0"
+}

@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0d12">
+<title>图片入库 · intake</title>
+<link rel="stylesheet" href="/plugin/intake/app.css">
+<link rel="stylesheet" href="/plugin/annotations/annotations.css">
+</head>
+<body>
+<div id="intake-root">
+  <header class="topbar">
+    <div class="topbar-row">
+      <div class="brand">
+        <span class="dot" id="conn-dot" aria-hidden="true"></span>
+        <h1>图片入库</h1>
+      </div>
+      <div class="lib-meta" id="lib-meta">连接中…</div>
+    </div>
+    <div class="viewer-bar">
+      <button type="button" class="btn viewer-btn" id="viewer-open">打开图库查看器</button>
+      <span class="viewer-state" id="viewer-state" role="status" aria-live="polite">查看器：检测中…</span>
+    </div>
+  </header>
+
+  <div class="auth-banner" id="auth-banner" hidden>
+    <div class="auth-title">需要 token</div>
+    <p class="auth-text" id="auth-text"></p>
+    <div class="row">
+      <button type="button" class="btn" id="auth-copy">复制地址</button>
+      <button type="button" class="btn ghost" id="auth-close">收起</button>
+    </div>
+  </div>
+
+  <nav class="tabs" role="tablist" aria-label="功能分区">
+    <button type="button" class="tab active" role="tab" id="tab-ingest" aria-selected="true" aria-controls="panel-ingest" data-tab="ingest">入库</button>
+    <button type="button" class="tab" role="tab" id="tab-assets" aria-selected="false" aria-controls="panel-assets" data-tab="assets">资源库</button>
+    <button type="button" class="tab" role="tab" id="tab-styles" aria-selected="false" aria-controls="panel-styles" data-tab="styles">画风</button>
+    <button type="button" class="tab" role="tab" id="tab-prompts" aria-selected="false" aria-controls="panel-prompts" data-tab="prompts">提示词</button>
+    <button type="button" class="tab" role="tab" id="tab-gen" aria-selected="false" aria-controls="panel-gen" data-tab="gen">生图</button>
+    <button type="button" class="tab" role="tab" id="tab-gal" aria-selected="false" aria-controls="panel-gal" data-tab="gal">图库</button>
+    <button type="button" class="tab" role="tab" id="tab-settings" aria-selected="false" aria-controls="panel-settings" data-tab="settings">设置</button>
+  </nav>
+
+  <main class="main">
+    <section class="panel active" id="panel-ingest" role="tabpanel" aria-labelledby="tab-ingest">
+      <div class="card">
+        <h2>拖拽 / 选择图片</h2>
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="拖拽图片到这里，或按回车选择文件">
+          <div class="drop-icon" aria-hidden="true">＋</div>
+          <div class="drop-title">把图片拖到这里</div>
+          <div class="drop-sub">支持 PNG / JPG / WebP · 单文件 ≤ 11 MiB</div>
+          <button type="button" class="btn primary" id="pick-btn">选择文件</button>
+          <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden>
+        </div>
+
+        <div class="path-block">
+          <label class="field-label" for="path-input">或使用图库 / 输出目录内的绝对路径</label>
+          <div class="row">
+            <input type="text" id="path-input" placeholder="例如 图库/images/xxx.png" autocomplete="off" spellcheck="false">
+            <button type="button" class="btn" id="path-btn">按路径解析</button>
+          </div>
+          <p class="hint">超过 11 MiB 的图片不会被上传：先复制到图库目录，再用这里的绝对路径。</p>
+        </div>
+
+        <div class="status" id="ingest-status" role="status" aria-live="polite"></div>
+      </div>
+
+      <div class="card" id="scan-card" hidden>
+        <div class="card-head">
+          <h2>解析结果</h2>
+          <span class="pill" id="scan-source"></span>
+        </div>
+        <div id="scan-body"></div>
+      </div>
+
+      <div class="card" id="import-card" hidden>
+        <h2>入库</h2>
+        <label class="field-label" for="target-prompt-lib">提示词库分类</label>
+        <select id="target-prompt-lib"></select>
+        <label class="field-label" for="target-style-lib">画风库分类</label>
+        <select id="target-style-lib"></select>
+        <div class="row target-mode">
+          <span class="hint" id="target-mode"></span>
+          <button type="button" class="btn tiny" id="follow-defaults">两项跟随默认</button>
+        </div>
+        <label class="field-label" for="slug-input">slug（可选，画风档案用）</label>
+        <input type="text" id="slug-input" placeholder="留空则用文件名" autocomplete="off" spellcheck="false">
+        <label class="field-label" for="asset-tags">资源标签（逗号分隔）</label>
+        <input type="text" id="asset-tags" placeholder="例如：夜景，水彩">
+        <div class="row actions import-actions">
+          <button type="button" class="btn" id="import-prompt-btn">提示词入库</button>
+          <button type="button" class="btn" id="import-style-btn">画风入库</button>
+          <button type="button" class="btn primary" id="import-both-btn">两个都入库</button>
+        </div>
+        <div class="results" id="import-results"></div>
+      </div>
+    </section>
+
+    <section class="panel" id="panel-assets" role="tabpanel" aria-labelledby="tab-assets">
+      <div class="card">
+        <h2>资源库</h2>
+        <form id="asset-search" class="row asset-filters">
+          <input id="asset-query" type="search" placeholder="搜索提示词、画风或模型" aria-label="关键词">
+          <input id="asset-tag" type="text" placeholder="标签" aria-label="标签">
+          <select id="asset-collection" aria-label="集合"><option value="">全部集合</option></select>
+          <label><input type="checkbox" id="asset-trash"> 回收站</label>
+          <button class="btn primary" type="submit">检索</button>
+        </form>
+        <div class="status" id="asset-status" role="status"></div>
+        <div class="asset-list" id="asset-list"></div>
+        <div class="row"><button type="button" class="btn" id="asset-prev">上一页</button>
+          <button type="button" class="btn" id="asset-next">下一页</button></div>
+      </div>
+      <dialog class="asset-info" id="asset-info" aria-label="资源详情">
+        <form method="dialog" class="row"><strong id="asset-title"></strong><button class="btn tiny">关闭</button></form>
+        <div id="asset-body"></div>
+        <div class="status" id="asset-feedback" role="status"></div>
+      </dialog>
+    </section>
+
+    <section class="panel" id="panel-styles" role="tabpanel" aria-labelledby="tab-styles">
+      <div class="card toolbar-card">
+        <div class="row">
+          <input type="search" id="style-search" placeholder="搜索标题 / 底模 / 提示词" autocomplete="off" spellcheck="false">
+          <button type="button" class="btn" id="style-refresh">刷新</button>
+        </div>
+        <div class="row style-mode-row">
+          <button type="button" class="btn" id="style-dedupe" data-dedupe="toggle" aria-pressed="false">去重</button>
+          <button type="button" class="btn ghost" id="style-normal" data-dedupe="toggle" aria-pressed="true">普通列表</button>
+          <span class="pill" id="dedupe-count" data-dedupe="summary" hidden></span>
+        </div>
+        <div class="status" id="styles-status" role="status" aria-live="polite"></div>
+      </div>
+      <div class="style-list" id="style-list"></div>
+      <div class="dedupe-list" id="dedupe-list" data-dedupe="list" hidden></div>
+      <div class="empty" id="styles-empty" hidden>还没有画风档案。先入库一张带元数据的图。</div>
+    </section>
+
+    <section class="panel" id="panel-prompts" role="tabpanel" aria-labelledby="tab-prompts">
+      <div class="card toolbar-card">
+        <div class="row">
+          <select id="prompt-lib-select" aria-label="提示词库分类"></select>
+          <input type="search" id="prompt-search" placeholder="搜索提示词 / 反向" autocomplete="off" spellcheck="false">
+          <button type="button" class="btn" id="prompt-refresh">刷新</button>
+        </div>
+        <div class="status" id="prompts-status" role="status" aria-live="polite"></div>
+      </div>
+      <div class="prompt-list" id="prompt-list"></div>
+      <div class="empty" id="prompts-empty" hidden>提示词库为空，或还没有配置提示词库。</div>
+    </section>
+
+    <section class="panel" id="panel-gen" role="tabpanel" aria-labelledby="tab-gen">
+      <div class="card toolbar-card">
+        <div class="row">
+          <select id="gen-workflow" aria-label="工作流"></select>
+          <button type="button" class="btn" id="gen-refresh">刷新</button>
+        </div>
+        <div class="status" id="gen-status" role="status" aria-live="polite"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>参数</h2>
+          <span class="pill" id="gen-workflow-pill"></span>
+        </div>
+        <div class="gen-form" id="gen-form"></div>
+        <div class="row actions gen-actions">
+          <button type="button" class="btn ghost" id="gen-from-style">从画风载入</button>
+          <button type="button" class="btn ghost" id="gen-reset">还原默认</button>
+          <button type="button" class="btn primary" id="gen-run">生成</button>
+        </div>
+        <div class="row gen-style-row">
+          <select id="gen-style-select" aria-label="画风档案" hidden></select>
+          <button type="button" class="btn" id="gen-style-apply" hidden>载入选中画风</button>
+        </div>
+      </div>
+
+      <div class="card" id="gen-result">
+        <div class="card-head">
+          <h2>生成结果</h2>
+          <span class="pill" id="gen-result-status">待生成</span>
+        </div>
+        <div class="progress-wrap" id="gen-progress-wrap" hidden>
+          <div class="progress-track"><div class="progress-bar" id="gen-progress"></div></div>
+          <div class="progress-text" id="gen-progress-text">0%</div>
+        </div>
+        <div class="gen-result-body" id="gen-result-body"></div>
+      </div>
+    </section>
+
+    <section class="panel" id="panel-gal" role="tabpanel" aria-labelledby="tab-gal">
+      <div class="card toolbar-card">
+        <div class="row">
+          <span class="hint" id="gal-source">图库来源：检测中…</span>
+          <button type="button" class="btn" id="gal-refresh">刷新</button>
+        </div>
+        <div class="status" id="gal-status" role="status" aria-live="polite"></div>
+      </div>
+
+      <div class="card" id="gal-detail" hidden>
+        <div class="card-head">
+          <h2>选中的图</h2>
+          <span class="pill" id="gal-detail-name"></span>
+        </div>
+        <div id="gal-detail-body"></div>
+      </div>
+
+      <div class="gallery-grid" id="gal-grid"></div>
+      <div class="empty" id="gal-empty" hidden>图库为空：输出目录 / vault 里还没有图片。</div>
+      <div class="row actions">
+        <button type="button" class="btn" id="gal-more" hidden>加载更多</button>
+      </div>
+    </section>
+    <section class="panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings">
+      <div class="card">
+        <div class="card-head">
+          <h2>库管理 · 多库分类</h2>
+          <span class="pill" id="library-count">0</span>
+        </div>
+        <p class="hint">添加文件夹并命名；入库时可选目标库。停用/删除只改登记，不动磁盘上的库文件。默认库用于「提示词入库 / 画风入库 / → 节点」未指定库时的落点。</p>
+        <div id="library-list" class="library-list"></div>
+        <details class="advanced" id="library-add-box">
+          <summary>＋ 添加库</summary>
+          <label class="field-label" for="library-name">库名称</label>
+          <input type="text" id="library-name" placeholder="例如：人物提示词 / 群友画风" autocomplete="off" spellcheck="false">
+          <label class="field-label" for="library-type">库类型</label>
+          <select id="library-type">
+            <option value="prompt-json">提示词库（JSON）</option>
+            <option value="style-md">画风库（Markdown）</option>
+          </select>
+          <label class="field-label" for="library-path">文件夹 / 文件路径</label>
+          <input type="text" id="library-path" placeholder="绝对路径优先；相对路径按 vault 展开" autocomplete="off" spellcheck="false">
+          <div class="row actions">
+            <button type="button" class="btn primary" id="library-add">添加库</button>
+          </div>
+        </details>
+        <label class="check">
+          <input type="checkbox" id="settings-cross-dedupe">
+          <span>跨库完全一致去重（提示词正文 / 画风正文 / 源图）</span>
+        </label>
+        <div class="status" id="library-status" role="status" aria-live="polite"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>存储设置</h2>
+          <span class="pill">框架用户数据</span>
+        </div>
+        <p class="hint">相对路径按插件状态目录解析。下方显示安装默认值和已保存的有效位置。改路径只切换位置，不自动迁移或删除旧文件。</p>
+
+        <h2>统一资源存储</h2>
+        <p class="hint">索引、原图、预览留空时跟随资源根；指定过的路径不随根变化。换索引会切换资源库。已有资源时不能只换原图或预览目录。回收不删除兼容导出件。</p>
+        <label class="field-label" for="asset-root">资源根目录</label><input type="text" id="asset-root"><div class="hint" id="asset-root-default"></div>
+        <label class="field-label" for="asset-db">索引文件（.sqlite3）</label><input type="text" id="asset-db"><div class="hint" id="asset-db-default"></div>
+        <label class="field-label" for="asset-mini">微型预览目录 · WebP / 最长边 160px</label>
+        <input type="text" id="asset-mini"><div class="hint" id="asset-mini-default"></div>
+        <label class="field-label" for="settings-original-dir">原图保存目录</label>
+        <input type="text" id="settings-original-dir" autocomplete="off" spellcheck="false">
+        <div class="hint" id="settings-original-default"></div>
+
+        <h2>兼容导出</h2>
+        <p class="hint">修改目录后保存，会将该目录设为对应类型的默认库。清空已填目录可切回内置目录。手动选库优先；在入库页点「两项跟随默认」可取消手选。跨库去重仍生效。</p>
+        <label class="field-label"><input type="checkbox" id="asset-legacy" checked> 同时写入兼容库（JSON / Markdown）</label>
+        <p class="hint">下方旧目录会增加候选库。请在入库时选择该库，或在库管理中设置默认库。</p>
+        <label class="field-label" for="settings-prompt-dir">提示词兼容库目录或 JSON 文件</label>
+        <input type="text" id="settings-prompt-dir" autocomplete="off" spellcheck="false" placeholder="默认：<state>/libraries/prompts">
+        <div class="hint" id="settings-prompt-default"></div>
+
+        <label class="field-label" for="settings-style-dir">画风兼容库目录</label>
+        <input type="text" id="settings-style-dir" autocomplete="off" spellcheck="false" placeholder="默认：<state>/libraries/styles">
+        <div class="hint" id="settings-style-default"></div>
+
+        <div class="hint" id="settings-selection"></div>
+
+        <details class="advanced">
+          <summary>高级</summary>
+          <label class="field-label" for="settings-vault">vault 根目录</label>
+          <input type="text" id="settings-vault" autocomplete="off" spellcheck="false" placeholder="留空使用插件状态目录（启动参数优先）">
+          <label class="field-label" for="settings-viewer-exe">外部查看器 exe</label>
+          <input type="text" id="settings-viewer-exe" autocomplete="off" spellcheck="false" placeholder="留空 = 用内置 /plugin/viewer/">
+          <label class="check"><input type="checkbox" id="settings-register-legacy"><span>style 导入后重跑旧总览脚本</span></label>
+        </details>
+
+        <div class="row actions">
+          <button type="button" class="btn" id="settings-refresh">刷新</button>
+          <button type="button" class="btn" id="settings-fill-defaults">填入默认路径</button>
+          <button type="button" class="btn primary" id="settings-save">保存设置</button>
+        </div>
+        <div class="status" id="settings-status" role="status" aria-live="polite"></div>
+      </div>
+    </section>
+  </main>
+
+  <div class="modal" id="edit-modal" hidden role="dialog" aria-modal="true" aria-labelledby="edit-heading">
+    <div class="modal-card">
+      <div class="card-head">
+        <h2 id="edit-heading">编辑画风</h2>
+        <span class="pill" id="edit-file"></span>
+      </div>
+      <label class="field-label" for="edit-title">标题</label>
+      <input type="text" id="edit-title" autocomplete="off" spellcheck="false">
+      <label class="field-label" for="edit-trigger">触发词</label>
+      <input type="text" id="edit-trigger" autocomplete="off" spellcheck="false">
+      <label class="check"><input type="checkbox" id="edit-pinned"><span>置顶</span></label>
+      <label class="field-label" for="edit-note">备注</label>
+      <input type="text" id="edit-note" autocomplete="off" spellcheck="false">
+      <p class="hint">本轮只改标题 / 触发词 / 置顶 / 备注；LoRA 权重与提示词正文不在编辑范围。</p>
+      <div class="status" id="edit-status" role="status" aria-live="polite"></div>
+      <div class="row actions">
+        <button type="button" class="btn primary" id="edit-save">保存</button>
+        <button type="button" class="btn ghost" id="edit-cancel">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="style-check-modal" hidden role="dialog" aria-modal="true" aria-labelledby="style-check-heading">
+    <div class="modal-card style-check-card">
+      <div class="card-head">
+        <h2 id="style-check-heading">画风缺少本地资源</h2>
+        <span class="pill" id="style-check-file"></span>
+      </div>
+      <p class="hint" id="style-check-intro"></p>
+      <div class="style-check-list" id="style-check-body"></div>
+      <div class="status" id="style-check-status" role="status" aria-live="polite"></div>
+      <div class="row actions">
+        <button type="button" class="btn primary" id="style-check-apply">应用替换</button>
+        <button type="button" class="btn ghost" id="style-check-skip">不使用该画风</button>
+        <button type="button" class="btn ghost" id="style-check-cancel">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</div>
+<script src="/plugin/annotations/annotations.js"></script>
+<script src="/plugin/intake/logic.js"></script>
+<script src="/plugin/intake/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,711 @@
+"""ComfyUI HTTP 客户端：提交 / 等待 / 队列 / 历史 / 上传 / 任务诊断 / 输出。
+
+只依赖 `requests`，不碰 ComfyUI 进程。所有网络异常都翻译成本项目的错误码，
+这样上层（CLI / Web）不用再判断 `requests` 的异常类型。
+
+两个版本面：`/api/jobs/*` 是 ComfyUI 0.3.x 之后才有的（节点级失败信息、原子取消），
+老版本会自动回落到 `/history` + `/interrupt`，调用方不用关心。
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Iterator
+
+from . import config, pathsafe
+from .output import (
+    CliError,
+    E_BAD_PARAM,
+    E_COMFY_DOWN,
+    E_COMFY_HTTP,
+    E_COMFY_TIMEOUT,
+    E_EXECUTION_FAILED,
+    E_IMAGE_MISSING,
+    E_INTERRUPTED,
+    E_INTERNAL,
+    E_NOT_FOUND,
+    E_UPLOAD_FAILED,
+)
+
+# 输出节点用的键名 → 给调用方看的类别。ComfyUI 官方前端也按这套分。
+_MEDIA_KIND = {
+    "images": "image",
+    "gifs": "video",      # VHS / AnimateDiff / 动图都落在这里
+    "video": "video",
+    "audio": "audio",
+    "3d": "3d",
+    "text": "text",
+}
+
+# ---------- 进程内共享缓存（2026-11 性能修复）----------
+# `/object_info/<class>` 是面板枚举模型/采样器的唯一来源。真实环境里一次
+# 全量 `/object_info` 几十 MB，按类拉已经小很多，但轮询仍会重复拉同一份；
+# 这里按 (base_url, class) 做 60s TTL + 单飞，多个请求只打一次上游。
+OBJECT_INFO_TTL = 60.0
+OBJECT_INFO_MISS_TTL = 10.0
+_obj_lock = threading.Lock()
+_obj_cache: dict[tuple[str, str], tuple[float, dict]] = {}
+_obj_class_locks: dict[tuple[str, str], threading.Lock] = {}
+
+# `/api/jobs` 探测结果按 base_url 共享：以前每个 ComfyClient 实例都探一次，
+# 面板每次请求 new 一个 client，等于每次白打一个 5s 超时的请求。
+JOBS_API_TTL = 60.0
+_jobs_lock = threading.Lock()
+_jobs_cache: dict[str, tuple[float, bool]] = {}
+
+_QUEUE_RUNNING = {"running", "in_progress", "executing", "started", "processing"}
+_QUEUE_PENDING = {"pending", "queued", "waiting", "created"}
+_QUEUE_DONE = {
+    "completed", "complete", "done", "success", "succeeded",
+    "failed", "error", "cancelled", "canceled",
+}
+
+
+def _rq():
+    """延迟加载 requests：纯 import（能力查询 / 离线面板）不该被缺依赖卡住。"""
+    try:
+        import requests
+    except ImportError as exc:
+        raise CliError(
+            E_INTERNAL,
+            "缺少依赖 requests：先 `pip install -r requirements.txt` 再启动 Web 面板。",
+        ) from exc
+    return requests
+
+
+class ComfyClient:
+    def __init__(self, base_url: str | None = None, timeout: float = 20.0):
+        cfg = config.load()
+        self.base_url = (base_url or cfg["comfy_url"]).rstrip("/")
+        self.timeout = timeout
+        self.client_id = cfg.get("client_id") or f"agent-bridge-{uuid.uuid4().hex[:8]}"
+        self._session = _rq().Session()
+        # `/api/jobs/*` 是 ComfyUI 0.3.x 之后的新接口，老版本没有：探测一次就记住
+        self._jobs_api: bool | None = None
+
+    def _url(self, path: str) -> str:
+        return f"{self.base_url}{path}" if path.startswith("/") else f"{self.base_url}/{path}"
+
+    def get(self, path: str, **params) -> Any:
+        try:
+            r = self._session.get(self._url(path), params=params or None, timeout=self.timeout)
+        except _rq().ConnectionError:
+            raise CliError(E_COMFY_DOWN, f"连不上 ComfyUI：{self.base_url}")
+        except _rq().Timeout:
+            raise CliError(E_COMFY_TIMEOUT, f"请求超时：{path}")
+        if r.status_code >= 400:
+            raise CliError(
+                E_COMFY_HTTP,
+                f"ComfyUI {path} 返回 {r.status_code}",
+                data={"body": r.text[:800]},
+            )
+        return r.json() if r.content else None
+
+    def post(self, path: str, payload: dict) -> Any:
+        try:
+            r = self._session.post(self._url(path), json=payload, timeout=self.timeout)
+        except _rq().ConnectionError:
+            raise CliError(E_COMFY_DOWN, f"连不上 ComfyUI：{self.base_url}")
+        except _rq().Timeout:
+            raise CliError(E_COMFY_TIMEOUT, f"请求超时：{path}")
+        if r.status_code >= 400:
+            detail = r.text[:1200]
+            hint = ""
+            try:
+                body = r.json()
+                err = body.get("error") or {}
+                if err.get("message"):
+                    hint = str(err["message"])
+                node_errors = body.get("node_errors")
+                if node_errors:
+                    hint += f" | node_errors={json.dumps(node_errors, ensure_ascii=False)[:600]}"
+            except Exception:
+                pass
+            raise CliError(
+                E_COMFY_HTTP,
+                f"ComfyUI {path} 返回 {r.status_code}",
+                hint=hint or "",
+                data={"body": detail},
+            )
+        return r.json() if r.content else None
+
+    def alive(self) -> bool:
+        try:
+            return self._session.get(self._url("/system_stats"), timeout=2.5).status_code < 400
+        except Exception:
+            return False
+
+    def probe(self, timeout: float = 2.5) -> dict | None:
+        """一次 `/system_stats` 同时回答「在不在」和显存/版本，失败返回 None。
+
+        旧写法先 `alive()` 再 `system_stats()`，每个面板轮询要打两次上游；
+        这里合并成一次，超时也收紧到 2.5s。
+        """
+        try:
+            r = self._session.get(self._url("/system_stats"), timeout=timeout)
+            if r.status_code >= 400:
+                return None
+            data = r.json() if r.content else {}
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return None
+
+    def system_stats(self) -> dict:
+        return self.get("/system_stats") or {}
+
+    def object_info(self) -> dict:
+        return self.get("/object_info") or {}
+
+    def object_info_for(self, classes: list[str] | tuple[str, ...], *, refresh: bool = False) -> dict:
+        """只拉需要的节点定义（`/object_info/<class>`），按类 60s 缓存。
+
+        完整的 `/object_info` 在真实环境里几十 MB，为了几个枚举值拉全量太重；
+        逐类拉取再叠加进程内 TTL + 单飞，面板轮询和设置向导共用同一份结果。
+        确认随机批次时用 refresh 跳过旧清单，仍保留每类请求锁并更新缓存。
+        """
+        out: dict = {}
+        failed = False
+        for cls in dict.fromkeys(str(x) for x in classes):
+            if failed:
+                break
+            key = (self.base_url, cls)
+            with _obj_lock:
+                hit = _obj_cache.get(key)
+                ttl = OBJECT_INFO_TTL if hit and hit[1] else OBJECT_INFO_MISS_TTL
+                if not refresh and hit and time.time() - hit[0] < ttl:
+                    data = hit[1]
+                    lock = None
+                else:
+                    data = None
+                    lock = _obj_class_locks.setdefault(key, threading.Lock())
+            if lock is None:
+                if data:
+                    out.update(data)
+                continue
+            with lock:
+                now = time.time()
+                with _obj_lock:
+                    hit = _obj_cache.get(key)
+                    ttl = OBJECT_INFO_TTL if hit and hit[1] else OBJECT_INFO_MISS_TTL
+                    if not refresh and hit and now - hit[0] < ttl:
+                        data = hit[1]
+                    else:
+                        data = None
+                if data is None:
+                    try:
+                        raw = self.get(f"/object_info/{cls}") or {}
+                    except CliError as exc:
+                        raw = {}
+                        # 连不上 / 超时：后面的 class 也不用再等，一次失败就收手
+                        if exc.code in (E_COMFY_DOWN, E_COMFY_TIMEOUT):
+                            failed = True
+                    data = raw if isinstance(raw, dict) else {}
+                    with _obj_lock:
+                        _obj_cache[key] = (time.time(), data)
+            if data:
+                out.update(data)
+        return out
+
+    def queue(self) -> dict:
+        return self.get("/queue") or {}
+
+    def history(self, prompt_id: str) -> dict:
+        data = self.get(f"/history/{prompt_id}") or {}
+        return data.get(prompt_id) or {}
+
+    def history_all(self, limit: int = 20) -> dict:
+        return self.get("/history", max_items=limit) or {}
+
+    def submit(self, prompt: dict, extra_data: dict | None = None) -> str:
+        payload = {"prompt": prompt, "client_id": self.client_id}
+        if extra_data:
+            payload["extra_data"] = extra_data
+        res = self.post("/prompt", payload) or {}
+        pid = res.get("prompt_id")
+        if not pid:
+            raise CliError(E_COMFY_HTTP, "ComfyUI 没有返回 prompt_id", data=res)
+        return str(pid)
+
+    def interrupt(self) -> None:
+        self.post("/interrupt", {})
+
+    def free_memory(self, unload_models: bool = True, free_memory: bool = True) -> None:
+        self.post("/free", {"unload_models": unload_models, "free_memory": free_memory})
+
+    # ---------- 上传（img2img / inpaint / 参考图）----------
+
+    def upload(
+        self,
+        path: str | Path,
+        *,
+        endpoint: str = "/upload/image",
+        field: str = "image",
+        subfolder: str = "",
+        overwrite: bool = True,
+        filename: str | None = None,
+        extra: dict | None = None,
+    ) -> dict:
+        """把本地文件传进 ComfyUI 的 input 目录，返回 {name, subfolder, type, ref}。
+
+        `ref` 就是能直接写进 `LoadImage.image` / `LoadImageMask.image` 的字符串
+        （有 subfolder 时是 `子目录/文件名`）。同名文件默认覆盖，保证重复提交
+        拿到的是同一份素材，而不是 `foo (1).png` 越堆越多。
+
+        `filename` 只在需要「本地临时文件名 ≠ 目标文件名」时传（Web 的 base64 上传）。
+        """
+        fp = Path(path)
+        if not fp.is_file():
+            raise CliError(E_NOT_FOUND, f"要上传的文件不存在：{fp}")
+
+        send_name = str(filename or fp.name)
+        data: dict[str, str] = {"overwrite": "true" if overwrite else "false"}
+        if subfolder:
+            data["subfolder"] = subfolder
+        if extra:
+            data.update({k: str(v) for k, v in extra.items()})
+
+        try:
+            with fp.open("rb") as fh:
+                r = self._session.post(
+                    self._url(endpoint),
+                    files={field: (send_name, fh, "application/octet-stream")},
+                    data=data,
+                    timeout=max(self.timeout, 120.0),
+                )
+        except _rq().ConnectionError:
+            raise CliError(E_COMFY_DOWN, f"连不上 ComfyUI：{self.base_url}")
+        except _rq().Timeout:
+            raise CliError(E_COMFY_TIMEOUT, f"上传超时：{send_name}")
+        except OSError as exc:      # 权限 / 文件被占用（requests 的异常不在这一支）
+            raise CliError(E_UPLOAD_FAILED, f"读不到文件：{exc}", data={"file": str(fp)})
+
+        if r.status_code >= 400:
+            raise CliError(
+                E_UPLOAD_FAILED,
+                f"ComfyUI 拒绝上传（{r.status_code}）",
+                hint=r.text[:400],
+                data={"file": str(fp), "status": r.status_code},
+            )
+        body = r.json() if r.content else {}
+        if not isinstance(body, dict):
+            body = {}
+        name = str(body.get("name") or send_name)
+        sub = str(body.get("subfolder") or "")
+        return {
+            "name": name,
+            "subfolder": sub,
+            "type": str(body.get("type") or "input"),
+            "ref": f"{sub}/{name}" if sub else name,
+            "source": str(fp),
+        }
+
+    def upload_image(self, path: str | Path, **kw) -> dict:
+        return self.upload(path, endpoint="/upload/image", field="image", **kw)
+
+    # ---------- 任务接口（/api/jobs，比 /history 信息全）----------
+
+    def has_jobs_api(self, timeout: float = 2.5) -> bool:
+        """ComfyUI 有没有 `/api/jobs`（0.3.x 起）。结果按 base_url 缓存 60s。
+
+        面板每次请求都会新建 ComfyClient；如果只靠实例字段，这个探测会跟着
+        每个请求重打一次上游（还是 5s 超时），空闲时也会把线程占住。
+        """
+        if self._jobs_api is not None:
+            return self._jobs_api
+
+        now = time.time()
+        with _jobs_lock:
+            hit = _jobs_cache.get(self.base_url)
+            ttl = JOBS_API_TTL if hit and hit[1] else 15.0
+            if hit and now - hit[0] < ttl:
+                self._jobs_api = hit[1]
+                return hit[1]
+
+        ok = False
+        try:
+            r = self._session.get(
+                self._url("/api/jobs"), params={"limit": 1}, timeout=timeout
+            )
+            if r.status_code == 200:
+                data = r.json()
+                ok = isinstance(data, dict) and "jobs" in data
+        except Exception:
+            ok = False
+        self._jobs_api = ok
+        with _jobs_lock:
+            _jobs_cache[self.base_url] = (time.time(), ok)
+        return ok
+
+    def jobs(self, **filters) -> dict:
+        params = {k: v for k, v in filters.items() if v not in (None, "")}
+        data = self.get("/api/jobs", **params) or {}
+        return data if isinstance(data, dict) else {}
+
+    def queue_counts(self) -> dict | None:
+        """只要队列计数时优先 `/api/jobs`（小响应，不带 graph）。
+
+        返回 None 表示「这个版本没有 jobs 接口 / 响应形状不认识」，调用方
+        再回落 `/queue`。老版本 ComfyUI 没有 `/api/jobs`，不会因此变坏。
+        """
+        if not self.has_jobs_api():
+            return None
+        try:
+            data = self.jobs(limit=200)
+        except CliError:
+            return None
+        jobs = data.get("jobs")
+        if not isinstance(jobs, list):
+            return None
+        running = pending = 0
+        for job in jobs:
+            if not isinstance(job, dict):
+                return None
+            state = str(job.get("status") or job.get("state") or "").strip().lower()
+            if state in _QUEUE_RUNNING:
+                running += 1
+            elif state in _QUEUE_PENDING:
+                pending += 1
+            elif state in _QUEUE_DONE:
+                continue
+            else:
+                # 状态字段缺失或出现未知值：计数不可靠，走 /queue 的准确路径
+                return None
+        return {"running": running, "pending": pending, "source": "jobs"}
+
+
+    def job(self, prompt_id: str) -> dict | None:
+        try:
+            data = self.get(f"/api/jobs/{prompt_id}")
+        except CliError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    def cancel_job(self, prompt_id: str) -> bool:
+        """原子取消：排队中移除、运行中只中断「这一个」，已完成/不存在是 no-op。"""
+        try:
+            res = self.post(f"/api/jobs/{prompt_id}/cancel", {}) or {}
+        except CliError as exc:
+            # 接口存在但这次请求被拒（异常 id / 别的版本差异）：交给调用方走回落逻辑
+            if exc.code == E_COMFY_HTTP:
+                return False
+            raise
+        return bool(res.get("cancelled"))
+
+    def delete_queued(self, prompt_ids: list[str]) -> None:
+        self.post("/queue", {"delete": list(prompt_ids)})
+
+    @staticmethod
+    def history_status(hist: dict) -> tuple[str, str]:
+        """把 history 归一成 (state, detail)。state ∈ success / error / cancelled / running。
+
+        旧版 ComfyUI 只给 `status_str`；新版还会带 `completed`。执行报错时
+        `status_str == "error"`，messages 里能拿到具体节点和异常。
+        `execution_interrupted` 也算 error，但那是被取消/被杀，不该当成代码问题。
+        """
+        status = hist.get("status") or {}
+        raw = str(status.get("status_str") or "").lower()
+        if raw == "error":
+            msgs = status.get("messages") or []
+            for entry in msgs:
+                if isinstance(entry, (list, tuple)) and entry and entry[0] == "execution_interrupted":
+                    return "cancelled", "任务被中断"
+            return "error", json.dumps(msgs, ensure_ascii=False)[:800]
+        return "success", ""
+
+    def failure_verdict(self, prompt_id: str, hist: dict | None = None) -> dict:
+        """把一次失败归一成 AI 能直接照着改的结构。
+
+        优先用 `/api/jobs/<id>` 的 `execution_error`（节点 id / 节点类型 / 异常类型 /
+        堆栈尾），老版本 ComfyUI 没有这个接口时退回解析 history 的 messages。
+        空字段会被剔除，所以返回值可能是 `{}`（例如 ComfyUI 自己没记下原因）。
+        """
+        err: dict = {}
+        job: dict = {}
+        if self.has_jobs_api():
+            job = self.job(prompt_id) or {}
+            if isinstance(job.get("execution_error"), dict):
+                err = job["execution_error"]
+        if not err:
+            err = _execution_error_from_history(hist or {})
+
+        out: dict = {
+            "node_id": err.get("node_id"),
+            "node_type": err.get("node_type"),
+            "type": err.get("exception_type"),
+            "message": err.get("exception_message"),
+        }
+        tb = err.get("traceback")
+        if tb:
+            lines = tb if isinstance(tb, list) else str(tb).splitlines()
+            tail = "\n".join(str(x).rstrip() for x in lines[-15:])
+            if tail:
+                out["traceback_tail"] = tail[-2000:]
+        for key in ("execution_start_time", "execution_end_time", "status"):
+            if job.get(key):
+                out[key] = job[key]
+        return {k: v for k, v in out.items() if v not in (None, "", [], {})}
+
+    def wait(
+        self,
+        prompt_id: str,
+        timeout: float | None = None,
+        interval: float | None = None,
+        on_tick=None,
+    ) -> dict:
+        """轮询直到出图 / 报错 / 超时。返回 {prompt_id, images, elapsed, status}。"""
+        cfg = config.load()
+        timeout = timeout if timeout is not None else float(cfg["timeout_sec"])
+        interval = interval if interval is not None else float(cfg["poll_interval_sec"])
+        grace = float(cfg.get("image_grace_sec") or 10)
+        started = time.time()
+        last_state = "queued"
+        last_queue_poll = 0.0
+        ids: list[str] = []
+
+        while True:
+            elapsed = time.time() - started
+
+            hist = self.history(prompt_id)
+            if hist:
+                state, detail = self.history_status(hist)
+                if state == "cancelled":
+                    raise CliError(
+                        E_INTERRUPTED,
+                        "任务被中断",
+                        data={"prompt_id": prompt_id, "outputs": self.extract_outputs(hist)},
+                    )
+                if state == "error":
+                    verdict = self.failure_verdict(prompt_id, hist)
+                    raise CliError(
+                        E_EXECUTION_FAILED,
+                        "ComfyUI 执行失败",
+                        hint=verdict_hint(verdict) or detail,
+                        data={"prompt_id": prompt_id, "failure": verdict},
+                    )
+                outputs = self.extract_outputs(hist)
+                if outputs:
+                    return {
+                        "prompt_id": prompt_id,
+                        "images": [o for o in outputs if o["kind"] == "image"],
+                        "outputs": outputs,
+                        "elapsed": round(time.time() - started, 2),
+                        "status": "done",
+                    }
+                # 历史里已经有记录却没图：给一个宽限期（慢机器 / 大图落盘慢）
+                if elapsed > grace:
+                    raise CliError(
+                        E_IMAGE_MISSING,
+                        f"执行完成但 {grace:.0f} 秒内没有输出图片",
+                        data={"outputs": hist.get("outputs")},
+                    )
+
+            # /queue 会回传每个任务的完整 graph，队列长时很重；最多 5 秒查一次
+            if elapsed - last_queue_poll >= 5 or not ids:
+                last_queue_poll = elapsed
+                q = self.queue()
+                running = q.get("queue_running") or []
+                pending = q.get("queue_pending") or []
+                ids = [str(item[1]) for item in running + pending if len(item) > 1]
+                if prompt_id in ids:
+                    last_state = "running" if any(
+                        str(i[1]) == prompt_id for i in running if len(i) > 1
+                    ) else "queued"
+                    if on_tick:
+                        on_tick(elapsed, ids.index(prompt_id))
+                elif last_state == "queued" and elapsed > 5:
+                    last_state = "unknown"
+
+            if elapsed > timeout:
+                raise CliError(
+                    E_COMFY_TIMEOUT,
+                    f"等待超过 {timeout:.0f}s（当前状态：{last_state}）",
+                    data={"prompt_id": prompt_id, "elapsed": round(elapsed, 2)},
+                )
+
+            time.sleep(interval)
+
+    def iter_events(self, prompt_id: str, timeout: float | None = None, interval: float = 1.0) -> Iterator[dict]:
+        """NDJSON 事件流：running / queued / done / error / timeout。"""
+        cfg = config.load()
+        timeout = timeout if timeout is not None else float(cfg["timeout_sec"])
+        started = time.time()
+        while True:
+            elapsed = round(time.time() - started, 2)
+            hist = self.history(prompt_id)
+            if hist:
+                state, detail = self.history_status(hist)
+                outputs = self.extract_outputs(hist)
+                if state == "cancelled":
+                    yield {
+                        "event": "cancelled",
+                        "elapsed": elapsed,
+                        "prompt_id": prompt_id,
+                        "outputs": outputs,
+                    }
+                    return
+                if state == "error":
+                    verdict = self.failure_verdict(prompt_id, hist)
+                    yield {
+                        "event": "error",
+                        "elapsed": elapsed,
+                        "status": "error",
+                        "detail": detail,
+                        "failure": verdict,
+                        "hint": verdict_hint(verdict),
+                    }
+                    return
+                yield {
+                    "event": "done",
+                    "elapsed": elapsed,
+                    "status": "success",
+                    "images": [o for o in outputs if o["kind"] == "image"],
+                    "outputs": outputs,
+                }
+                return
+            q = self.queue()
+            running = [str(i[1]) for i in (q.get("queue_running") or []) if len(i) > 1]
+            pending = [str(i[1]) for i in (q.get("queue_pending") or []) if len(i) > 1]
+            if prompt_id in running:
+                yield {"event": "running", "elapsed": elapsed, "queue_pos": 0}
+            elif prompt_id in pending:
+                yield {"event": "queued", "elapsed": elapsed, "queue_pos": pending.index(prompt_id)}
+            if elapsed > timeout:
+                yield {"event": "timeout", "elapsed": elapsed, "prompt_id": prompt_id}
+                return
+            time.sleep(interval)
+
+    def extract_outputs(self, hist: dict) -> list[dict]:
+        """把 `history.outputs` 摊平成统一列表，图 / 视频 / 音频 / 3D / 文本都认。
+
+        以前只读 `images` 键，视频工作流（VHS / AnimateDiff 的 `gifs`、SaveVideo 的
+        `video`）会被当成「执行完成但没有图片」。文件类输出只留 `type == "output"`：
+        temp 目录里的是预览帧，不该交给用户。
+        """
+        out: list[dict] = []
+        root = config.output_dir()
+        for node_id, node_out in (hist.get("outputs") or {}).items():
+            if not isinstance(node_out, dict):
+                continue
+            for media_type, items in node_out.items():
+                if media_type == "animated" or not isinstance(items, list):
+                    continue
+                kind = _MEDIA_KIND.get(media_type, "file")
+                for item in items:
+                    if isinstance(item, str):
+                        out.append(
+                            {
+                                "kind": "text",
+                                "media_type": media_type,
+                                "node": str(node_id),
+                                "content": item,
+                            }
+                        )
+                        continue
+                    if not isinstance(item, dict):
+                        continue
+                    fn = item.get("filename")
+                    if not fn or item.get("type") not in (None, "output"):
+                        continue
+                    sub = item.get("subfolder", "") or ""
+                    # 自定义节点可以让 filename 带 `..`；只认落在输出目录里的路径，
+                    # 否则既不返回也不探测（否则会变成「任意文件是否存在」的探针）
+                    rel = f"{sub}/{fn}".lstrip("/") if sub else fn
+                    target = pathsafe.resolve_within(root, rel)
+                    if target is None:
+                        continue
+                    out.append(
+                        {
+                            "kind": kind,
+                            "media_type": media_type,
+                            "filename": fn,
+                            "subfolder": sub,
+                            "node": str(node_id),
+                            "path": str(target),
+                            "url": self.view_url(fn, sub, "output"),
+                        }
+                    )
+        return out
+
+    def extract_images(self, hist: dict) -> list[dict]:
+        """只要图片（老调用方继续用这个）。"""
+        return [o for o in self.extract_outputs(hist) if o.get("kind") == "image"]
+
+    def view_url(self, filename: str, subfolder: str = "", type_: str = "output") -> str:
+        from urllib.parse import urlencode
+
+        qs = urlencode({"filename": filename, "subfolder": subfolder, "type": type_})
+        return f"{self.base_url}/view?{qs}"
+
+
+def list_options(object_info: dict, class_type: str, input_name: str) -> list:
+    """从 /object_info 里取某个节点的下拉候选值。"""
+    spec = ((object_info.get(class_type) or {}).get("input") or {}).get("required") or {}
+    if input_name not in spec:
+        return []
+    val = spec[input_name]
+    if isinstance(val, list) and val and isinstance(val[0], list):
+        return list(val[0])
+    return []
+
+
+def _execution_error_from_history(hist: dict) -> dict:
+    """老版本没有 /api/jobs 时，从 history.status.messages 里挖执行错误。"""
+    msgs = (hist.get("status") or {}).get("messages") or []
+    for entry in msgs:
+        if isinstance(entry, (list, tuple)) and len(entry) >= 2 and entry[0] == "execution_error":
+            data = entry[1]
+            return data if isinstance(data, dict) else {"exception_message": str(data)}
+    return {}
+
+
+def verdict_hint(v: dict) -> str:
+    """把结构化失败判决压成一句给 AI 的下一步动作。"""
+    if not v:
+        return ""
+    head = ""
+    if v.get("node_id"):
+        head = f"节点 {v['node_id']}"
+        if v.get("node_type"):
+            head += f"（{v['node_type']}）"
+        head += " "
+    typ = v.get("type") or ""
+    msg = v.get("message") or ""
+    detail = f"{typ}: {msg}" if typ and msg else (typ or msg)
+    hint = f"{head}{str(detail)[:300]}".strip()
+    tail = (
+        "先 `comfyctl wf validate <id>` 核对节点和参数；"
+        "模型 / LoRA 名字不对就 `comfyctl models` / `comfyctl lora list` 查。"
+    )
+    return f"{hint}。{tail}" if hint else tail
+
+
+def stage_image(raw: str, client: "ComfyClient | None" = None) -> str:
+    """把「本地图片路径」变成 ComfyUI 能引用的名字。
+
+    返回的字符串可以直接写进 `LoadImage.image` / `LoadImageMask.image`：
+
+      · 本地存在的文件 → 上传到 ComfyUI 的 input 目录，返回 `子目录/文件名`；
+      · 相对路径（不带盘符）→ 认为它已经是 input 目录里的引用，原样返回
+        —— 这样 `image upload --subfolder refs` 得到的 `refs/x.png` 能直接复用；
+      · 带盘符的绝对路径但文件不存在 → bad_param：拼错的路径不该被静默塞进图里，
+        让 ComfyUI 报一句看不懂的错。
+    """
+    text = str(raw or "").strip()
+    if not text:
+        return text
+    fp = Path(text)
+    if fp.is_file():
+        c = client or ComfyClient()
+        res = c.upload_image(fp)
+        return str(res["ref"])
+    if not fp.is_absolute() and ":" not in text:
+        return text
+    raise CliError(
+        E_BAD_PARAM,
+        f"图片路径不存在：{text}",
+        hint="传本地文件的绝对路径；或先 `comfyctl image upload <文件>` 再传它返回的 ref。",
+    )

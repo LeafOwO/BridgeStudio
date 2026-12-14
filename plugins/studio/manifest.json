@@ -1,0 +1,5 @@
+{
+  "id": "studio", "name": "创作工作台", "api": 2, "version": "1.0.0",
+  "min_framework_version": "0.7.0", "entry": "plugin.py",
+  "description": "工作流字段、预检、队列、历史与参考图"
+}

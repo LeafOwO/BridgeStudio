@@ -1,0 +1,253 @@
+// ---------- LoRA ----------
+async function loadStack(wf){
+  state.loraWf = wf;
+  $('#stack').replaceChildren();
+  await writes;
+  if(wf!==state.loraWf) return;
+  document.querySelectorAll('#loraWfChips .chip').forEach(c=>c.classList.toggle('active', c.dataset.id===wf));
+  let d;
+  try{
+    d = await api('/api/lora?wf=' + encodeURIComponent(wf));
+  }catch(e){
+    if(wf!==state.loraWf) return;
+    state.stack = [];
+    $('#stackCount').textContent = '—';
+    $('#stack').innerHTML = '<div class="hint">这个工作流没有 LoRA 字段：' + esc(e.message) + '</div>';
+    loadPresets('lora', wf);
+    return;
+  }
+  if(wf!==state.loraWf) return;
+  state.stack = (d.items||[]).map(x => ({
+    name: x.name,
+    strength: parseFloat(x.strength) || 0,
+    active: x.active !== false
+  }));
+  renderStack();
+  loadPresets('lora', wf);
+}
+
+function renderStack(){
+  const host = $('#stack');
+  $('#stackCount').textContent = state.stack.length + ' 个';
+  if(!state.stack.length){ host.innerHTML = '<div class="hint">空栈</div>'; return; }
+  host.innerHTML = state.stack.map((it,i) =>
+    `<div class="loraitem" draggable="true" data-i="${i}">
+       <span class="drag" style="cursor:grab;color:var(--dim);padding:0 2px">⠿</span>
+       <input type="checkbox" data-role="active" ${it.active?'checked':''} style="width:auto">
+       <span class="nm" title="${esc(it.name)}" style="${it.active?'':'opacity:.45'}">${esc(it.name)}</span>
+       <input type="number" data-role="strength" value="${it.strength}" step="0.05" style="width:68px">
+       <button class="x" data-role="del">✕</button>
+     </div>`).join('');
+  host.querySelectorAll('.loraitem').forEach(el => {
+    const i = +el.dataset.i;
+    el.querySelector('[data-role=active]').onchange = e => {
+      state.stack[i].active = e.target.checked; renderStack(); saveStack();
+    };
+    el.querySelector('[data-role=strength]').onchange = e => {
+      state.stack[i].strength = parseFloat(e.target.value) || 0; saveStack();
+    };
+    el.querySelector('[data-role=del]').onclick = () => {
+      state.stack.splice(i,1); renderStack(); saveStack();
+    };
+    el.ondragstart = e => { e.dataTransfer.setData('text/plain', String(i)); e.dataTransfer.effectAllowed='move'; };
+    el.ondragover = e => { e.preventDefault(); el.style.borderColor='var(--accent)'; };
+    el.ondragleave = () => { el.style.borderColor='transparent'; };
+    el.ondrop = e => {
+      e.preventDefault(); el.style.borderColor='transparent';
+      const from = +e.dataTransfer.getData('text/plain');
+      if(isNaN(from) || from===i) return;
+      const moved = state.stack.splice(from,1)[0];
+      state.stack.splice(i,0,moved);
+      renderStack(); saveStack();
+    };
+  });
+}
+
+let writes = Promise.resolve();
+function saveStack(){
+  const workflow = state.loraWf;
+  if(!workflow) return;
+  const body = JSON.stringify({workflow, action:'stack', items:state.stack});
+  $('#savedState').textContent = '保存中…';
+  const pending = writes.then(()=>api('/api/lora', {method:'POST', body}));
+  const settled = pending.then(()=>{
+    if(writes!==settled) return;
+    $('#savedState').textContent = '已保存';
+    if(workflow===state.wf && !state.loraDirty) refreshWfDetail();
+  }, error=>{
+    if(writes===settled) $('#savedState').textContent = '未保存';
+    toast(error.message);
+  });
+  writes = settled;
+  return settled;
+}
+
+async function searchLora(){
+  const g = $('#loraSearch').value.trim();
+  const d = await api('/api/lora-list?grep=' + encodeURIComponent(g));
+  const inStack = new Set((state.stack||[]).map(x => x.name.toLowerCase()));
+  const items = (d.items||[]).slice(0, 80);
+  $('#loraResults').innerHTML = items.map(i => {
+    const has = inStack.has(i.name.toLowerCase());
+    return `<div class="loraitem">
+      <span class="nm">${esc(i.name)}<div class="hint">${esc(i.dir||'')}</div></span>
+      <button data-name="${esc(i.name)}" ${has?'disabled':''}>${has?'已在栈':'添加'}</button>
+    </div>`;
+  }).join('') || '<div class="hint">没找到</div>';
+  $('#loraResults').querySelectorAll('button[data-name]').forEach(b => {
+    b.onclick = async () => {
+      state.stack.push({name: b.dataset.name, strength: 0.7, active: true});
+      renderStack(); await saveStack(); await searchLora();
+      toast('已添加 ' + b.dataset.name);
+    };
+  });
+}
+
+// ---------- 预设 ----------
+// Use the saved entry, never apply the preset just to see its translation.
+let promptPresetRequest=0;
+let promptJumpHandled=false;
+function attachPromptTools(items){
+  const A=window.BridgeAnnotations, select=$('#promptPresetSel');
+  if(!A || !select)return;
+  let host=$('#promptNotes');
+  if(!host){
+    host=document.createElement('div');host.id='promptNotes';
+    select.parentElement.after(host);
+  }
+  const render=()=>{
+    // The option value is still the name for the native apply/delete APIs.
+    const preset=items[select.selectedIndex];
+    host.replaceChildren();host.hidden=!preset;
+    if(!preset)return;
+    const slot=document.createElement('div');host.append(slot);
+    A.mount(slot,{
+      type:'preset',id:A.key(preset.workflow||'',preset.name),title:preset.name,
+      getText:async()=>{
+        const d=await api('/api/presets?type=prompt&name='+encodeURIComponent(preset.name));
+        if((d.preset?.workflow||'')!==(preset.workflow||''))throw new Error('预设已更新，请重新选择');
+        return [d.preset.positive,d.preset.negative].filter(Boolean).join('\n');
+      },onJump:()=>select.focus()
+    });
+  };
+  select.onchange=render;
+  // Resolve against the loaded records before mounting any tools, not by name in the DOM.
+  const jump=!promptJumpHandled && A.target?.();
+  if(jump?.type==='preset'){
+    promptJumpHandled=true;
+    const index=items.findIndex(p=>A.key(p.workflow||'',p.name)===jump.id);
+    select.selectedIndex=index;
+    if(index<0) toast('原预设已删除或所属工作流已变更，请重新选择');
+    else {
+      const details=select.closest('details');
+      if(details) details.open=true;
+      select.scrollIntoView({block:'center'});select.focus();
+    }
+  }
+  render();
+}
+
+async function loadPresets(kind, wf){
+  const requestId=kind==='prompt' ? ++promptPresetRequest : null;
+  const sel = kind === 'lora' ? '#loraPresetSel' : '#promptPresetSel';
+  try{
+    const d = await api('/api/presets?type=' + kind + (wf && kind==='lora' ? '&wf=' + encodeURIComponent(wf) : ''));
+    if(kind==='prompt' && requestId!==promptPresetRequest)return;
+    const items = d.items || [];
+    $(sel).innerHTML = items.length
+      ? items.map(p => `<option value="${esc(p.name)}">${esc(p.name)}${p.workflow?' · '+esc(p.workflow):''}</option>`).join('')
+      : '<option value="">（没有预设）</option>';
+    if(kind==='prompt') attachPromptTools(items);
+  }catch(e){
+    if(kind==='prompt' && requestId!==promptPresetRequest)return;
+    $(sel).innerHTML = '<option value="">（加载失败）</option>';
+    if(kind==='prompt' && $('#promptNotes')) $('#promptNotes').replaceChildren();
+  }
+}
+
+function currentWf(kind){ return kind === 'lora' ? state.loraWf : state.wf; }
+
+async function savePreset(kind){
+  const wf = currentWf(kind);
+  if(!wf) return toast('先选工作流');
+  const name = window.prompt(kind === 'lora' ? 'LoRA 预设名：' : '提示词预设名：');
+  if(!name) return;
+  const body = {type: kind, action: 'save', name, workflow: wf};
+  if(kind === 'prompt'){
+    body.positive = $('#positive').value;
+    body.negative = $('#negative').value;
+    const p = collectParams();
+    const slot = state.detail && state.detail.prompt_slot;
+    if(slot) delete p[slot];
+    delete p.negative;
+    body.params = p;
+  }
+  await api('/api/presets', {method:'POST', body: JSON.stringify(body)});
+  toast('已保存预设 ' + name);
+  loadPresets(kind, null);
+}
+
+async function applyPreset(kind){
+  const sel = kind === 'lora' ? '#loraPresetSel' : '#promptPresetSel';
+  const name = $(sel).value;
+  if(!name) return toast('没有可用的预设');
+  const wf = currentWf(kind);
+  const r = await api('/api/presets', {method:'POST', body: JSON.stringify({type:kind, action:'apply', name, workflow:wf})});
+  if(kind === 'lora'){
+    await loadStack(wf);
+  }else if(r.preset){
+    $('#positive').value = r.preset.positive || '';
+    $('#negative').value = r.preset.negative || '';
+    Object.entries(r.preset.params || {}).forEach(([k,v]) => {
+      const el = fieldFor(k);
+      if(el) setField(el,v);
+    });
+  }
+  toast('已应用 ' + name);
+}
+
+async function deletePreset(kind){
+  const sel = kind === 'lora' ? '#loraPresetSel' : '#promptPresetSel';
+  const name = $(sel).value;
+  if(!name) return toast('没有可删的预设');
+  if(!window.confirm('删除预设「' + name + '」？')) return;
+  await api('/api/presets', {method:'POST', body: JSON.stringify({type:kind, action:'delete', name})});
+  toast('已删除');
+  loadPresets(kind, currentWf(kind));
+}
+
+async function exportPreset(kind){
+  const d = await api('/api/presets/export?type=' + kind);
+  const blob = new Blob([JSON.stringify(d, null, 2)], {type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = kind + '-presets-' + new Date().toISOString().slice(0,10) + '.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast('已导出');
+}
+
+function importPreset(kind){
+  const input = kind === 'lora' ? '#loraPresetFile' : '#promptPresetFile';
+  const file = $(input).files[0];
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try{
+      const parsed = JSON.parse(reader.result);
+      const r = await api('/api/presets', {method:'POST', body: JSON.stringify({type:kind, action:'import', presets: parsed})});
+      toast('导入 ' + (r.added||[]).length + ' 个');
+      loadPresets(kind, currentWf(kind));
+    }catch(e){ toast('导入失败：' + e.message); }
+    $(input).value = '';
+  };
+  reader.readAsText(file);
+}
+async function refreshWfDetail(){
+  if(!state.wf) return;
+  const id=state.wf;
+  const d=await api('/api/workflows?id='+encodeURIComponent(id));
+  if(state.wf!==id || state.loraDirty) return;
+  state.detail=d; renderLoraMini(d);
+}
+

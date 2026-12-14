@@ -1,0 +1,263 @@
+// ---------- 插件 / 网络 ----------
+async function loadExtras(){
+  try{
+    const p=await api('/api/plugins');
+    const box=$('#pluginBox');
+    box.replaceChildren();
+    for (const x of p.plugins){
+      const row=document.createElement('div');row.className='kv';
+      const title=document.createElement('span'), info=document.createElement('span');
+      title.textContent=x.name||x.id;
+      info.textContent=`v${x.version} · ${x.commands} 命令`;
+      const w=x.worker;
+      if(w){
+        info.textContent+=` · 独立进程 · ${w.disabled?'已停用':`占用 ${w.active}/${w.max_concurrency}`} · 连续失败 ${w.failures} 次`;
+        if(p.can_reset_workers){
+          const reset=document.createElement('button');reset.className='link';reset.textContent='重置进程';
+          reset.disabled=!!w.active;
+          reset.onclick=async()=>{
+            reset.disabled=true;
+            try{
+              await api('/api/meta/restart-worker',{method:'POST',body:JSON.stringify({plugin:x.id})});
+              toast('已重置，下次调用将重新启动该插件');
+            }catch(e){ toast(e.message); }
+            finally{ await loadExtras(); }
+          };
+          info.append(' ',reset);
+        }
+      }
+      row.append(title,info);box.append(row);
+    }
+    for (const failure of p.errors){
+      const line=document.createElement('div');line.className='hint';line.style.color='var(--err)';
+      line.textContent=`${failure.dir}：${failure.error}`;box.append(line);
+    }
+    if(!box.childElementCount)box.textContent='没有插件';
+  }catch(e){ $('#pluginBox').textContent=`读取插件信息失败：${e.message}`; }
+  try{
+    const n=await api('/api/net');
+    $('#netBox').innerHTML=`<div class="kv"><span>手机地址</span><span>${esc(n.url)}</span></div>
+      <div class="hint">点右上角 📱 出二维码，手机扫码直接进（一次性配对，2 分钟有效）。</div>`;
+  }catch(e){}
+}
+
+// ---------- 分享到手机 ----------
+async function openShare(){
+  const box=$('#share'), body=$('#shareBody');
+  box.classList.add('on'); document.body.style.overflow='hidden';
+  body.innerHTML='<div class="hint">加载中…</div>';
+  try{
+    const q=await api('/api/qr');
+    const img = q.png
+      ? `<img src="${q.png}" alt="手机访问二维码">`
+      : `<div class="hint" style="color:var(--warn)">${esc(q.hint||'二维码不可用')}</div>`;
+    body.innerHTML = img +
+      `<div class="share-url"><input value="${esc(q.lan_url)}" readonly id="shareUrl">
+         <button id="shareCopy">复制</button></div>
+       <div class="hint">手机连同一个 WiFi，扫码或打开上面的地址即可。这是${q.expires_in||120} 秒内有效的一次性配对链接，用过即失效，别发到公开场合。</div>`;
+    const btn=$('#shareCopy');
+    if(btn) btn.onclick=async()=>{
+      const v=$('#shareUrl').value;
+      try{ await navigator.clipboard.writeText(v); toast('已复制'); }
+      catch(e){ $('#shareUrl').select(); toast('已选中，按 Ctrl+C'); }
+    };
+  }catch(e){
+    body.innerHTML=`<div class="hint" style="color:var(--err)">${esc(e.message)}</div>`;
+  }
+}
+$('#shareBtn').onclick=openShare;
+$('#logoutBtn').onclick=async()=>{
+  try{ await api('/api/logout', {method:'POST'}); }catch(e){}
+  location.href='/login';
+};
+$('#shareClose').onclick=()=>{ $('#share').classList.remove('on'); document.body.style.overflow=''; };
+$('#share').onclick=(e)=>{ if(e.target.id==='share'){ $('#share').classList.remove('on'); document.body.style.overflow=''; } };
+
+// ---------- 设置页 ----------
+// 等宿主完成面板注册；只用本机权限信号，不查询插件的账号接口。
+function renderPanelSettings(panels, localAdmin){
+  const card=$('#civitaiAccountCard'), open=$('#openCivitaiAccount');
+  card.hidden=!panels.some(p=>p.id==='civitai_hub');
+  const local=location.protocol==='http:' && ['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+  open.hidden=card.hidden || !local || !localAdmin;
+  open.onclick=open.hidden ? null : ()=>sendToPanel('civitai_hub','openAccount',{type:'bridge.civitai.account'});
+}
+
+async function loadDev(){
+  try{
+    const d = await api('/api/dev/status');
+    $('#devToggle').checked = !!d.enabled;
+    $('#devStats').textContent = d.enabled
+      ? `${(d.total_bytes/1024).toFixed(1)} KB · ${d.dir}`
+      : '关闭中（不会写任何日志）';
+    if(d.enabled) loadLogs();
+  }catch(e){}
+}
+async function loadLogs(){
+  try{
+    const d = await api('/api/logs?tail=80');
+    $('#logBox').textContent = (d.items||[]).map(i => `${i.ts} ${String(i.level).padEnd(5)} [${i.src}] ${i.msg}${i.ctx?(' '+JSON.stringify(i.ctx)):''}`).join(String.fromCharCode(10)) || '(没有日志)';
+  }catch(e){ $('#logBox').textContent = '读取失败: ' + e.message; }
+}
+async function loadLm(){
+  try{
+    const d = await api('/api/lora-list?grep=__none__');
+    const on = d.manager;
+    $('#lmToggle').checked = !!on;
+    $('#lmStats').textContent = on
+      ? '已检测到 ComfyUI-Lora-Manager，开启后可用封面 / 标签 / 收藏'
+      : '没检测到 LoraManager（装好节点后重开本页会自动识别）';
+  }catch(e){}
+}
+async function loadConfig(){
+  try{
+    const s = await api('/api/setup/status');
+    $('#cfgBox').innerHTML = [
+      ['ComfyUI 目录', s.comfy_dir || '（未设置）'],
+      ['ComfyUI 状态', s.comfy_up ? '在线' : '离线'],
+      ['已注册工作流', s.workflows + ' 个'],
+      ['默认工作流', s.default_workflow || '（未设置）']
+    ].map(([k,v]) => `<div class="kv"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join('');
+    // 默认工作流下拉：内置四张 + 用户自己的
+    const r = await api('/api/workflows');
+    const sel = $('#defWfSel');
+    const cur = s.default_workflow || '';
+    sel.innerHTML = '<option value="">（不设默认）</option>' + (r.workflows || [])
+      .filter(w => w.prompt_slot)
+      .map(w => `<option value="${esc(w.id)}"${w.id === cur ? ' selected' : ''}>`
+        + `${esc(w.name || w.id)}${w.source === 'builtin' ? ' · 内置' : ' · ' + (SRC_LABEL[w.source] || w.source)}`
+        + `</option>`).join('');
+    $('#defWfHint').innerHTML = cur
+      ? `当前默认：<b>${esc(cur)}</b>。内置四张 AI 专用图放在 <code>workflows/_builtin/</code>，`
+        + `想改就复制到 <code>workflows/custom/</code> 用同名覆盖（优先级最高）。`
+      : `打开面板时默认选它。内置四张 AI 专用图放在 <code>workflows/_builtin/</code>，`
+        + `想改就复制到 <code>workflows/custom/</code> 用同名覆盖（优先级最高）。`;
+  }catch(e){}
+}
+
+async function saveDefaultWf(){
+  const v = $('#defWfSel').value;
+  try{
+    await api('/api/config', {method:'POST', body: JSON.stringify({default_workflow: v})});
+    state.wf = v || state.wf;
+    toast(v ? `默认工作流已设为 ${v}` : '已取消默认工作流');
+    await loadConfig();
+    await loadWorkflows();
+  }catch(e){ toast(e.message); }
+}
+
+$('#saveSetup').onclick = saveSetup;
+$('#skipSetup').onclick = () => $('#setup').classList.remove('on');
+$('#rescan').onclick = () => scanSetup(setupState.picked || '');
+$('#selAll').onclick = () => { visibleWfs().forEach(w => setupState.selected.add(w.path)); renderWfList(); };
+$('#selNone').onclick = () => { setupState.selected = new Set(); setupState.defaultPath=''; setupState.defaultId=''; renderWfList(); renderDefaultWf(); };
+$('#wfSearch').oninput = renderWfList;
+$('#wfFolder').onchange = renderWfList;
+$('#wfOnlyNew').onchange = renderWfList;
+$('#wfImport').onclick = importWfPath;
+$('#defaultWf').onchange = () => {
+  const v = $('#defaultWf').value || '';
+  if(v.startsWith('path:')){ setupState.defaultPath = v.slice(5); setupState.defaultId = ''; }
+  else { setupState.defaultId = v; setupState.defaultPath = ''; }
+  renderWfList();
+};
+$('#rerunSetup').onclick = openSetup;
+$('#freeVram').onclick = async ()=>{
+  const b=$('#freeVram'); b.disabled=true; b.textContent='释放中…';
+  try{ await api('/api/free',{method:'POST'}); toast('已请求释放显存'); await refreshStatus(); }
+  catch(e){ toast(e.message); }
+  finally{ b.disabled=false; b.textContent='释放显存（卸载模型）'; }
+};
+$('#defWfSave').onclick = saveDefaultWf;
+$('#devToggle').onchange = async e => {
+  await api('/api/dev/toggle', {method:'POST', body: JSON.stringify({enabled: e.target.checked})});
+  toast(e.target.checked ? '开发者模式已开启' : '开发者模式已关闭');
+  loadDev();
+};
+$('#logRefresh').onclick = loadLogs;
+$('#logClear').onclick = async () => {
+  if(!window.confirm('清空所有日志？')) return;
+  await api('/api/logs/clear', {method:'POST'});
+  toast('日志已清空'); loadLogs(); loadDev();
+};
+$('#lmToggle').onchange = async e => {
+  await api('/api/config', {method:'POST', body: JSON.stringify({lora_manager: e.target.checked})});
+  toast(e.target.checked ? '已接管 LoraManager' : '已切回文件扫描');
+  loadLm();
+};
+
+// ---------- 工作流字段编辑 ----------
+const FE_TYPES = ['text','textarea','int','float','bool','select','seed','loras','image'];
+let feFields = [];
+let feSlot = null;
+
+async function feLoadWfList(){
+  try{
+    const list = await api('/api/workflows');
+    const sel = $('#feWf');
+    const cur = sel.value;
+    sel.innerHTML = list.map(w=>`<option value="${esc(w.id)}">${esc(w.name||w.id)}</option>`).join('');
+    if(cur) sel.value = cur;
+  }catch(e){}
+}
+
+async function feLoad(){
+  const wf = $('#feWf').value;
+  if(!wf) return;
+  try{
+    const d = await api('/api/workflow/fields?id='+encodeURIComponent(wf));
+    feFields = (d.fields||[]).map(f=>({...f}));
+    feSlot = d.prompt_slot || null;
+    feRender();
+    $('#feMsg').textContent = `${feFields.length} 个字段；prompt_slot = ${feSlot||'（未设置）'}`;
+  }catch(e){ $('#feMsg').textContent = '载入失败：'+e.message; }
+}
+
+function feRender(){
+  const host = $('#feRows');
+  if(!feFields.length){ host.innerHTML = '<div class="hint">这个工作流还没有字段，点“添加字段”。</div>'; return; }
+  host.innerHTML = feFields.map((f,i)=>`
+    <div class="loraitem" data-i="${i}" style="align-items:flex-start;flex-wrap:wrap">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;flex:1;min-width:0">
+        <input data-f="key"  value="${esc(f.key||'')}"  placeholder="key">
+        <input data-f="label" value="${esc(f.label||'')}" placeholder="显示名">
+        <input data-f="node" value="${esc(f.node||'')}" placeholder="节点 id">
+        <input data-f="input" value="${esc(f.input||'')}" placeholder="输入名">
+        <select data-f="type">${FE_TYPES.map(t=>`<option ${t===f.type?'selected':''}>${t}</option>`).join('')}</select>
+        <input data-f="min" type="number" value="${f.min!==undefined?esc(f.min):''}" placeholder="min（可选）">
+        <input data-f="max" type="number" value="${f.max!==undefined?esc(f.max):''}" placeholder="max（可选）">
+        <input data-f="step" type="number" value="${f.step!==undefined?esc(f.step):''}" placeholder="step（可选）">
+      </div>
+      <button class="x" data-role="del">✕</button>
+    </div>`).join('');
+  host.querySelectorAll('.loraitem').forEach(el=>{
+    const i = +el.dataset.i;
+    el.querySelectorAll('[data-f]').forEach(inp=>{
+      inp.oninput = () => {
+        const k = inp.dataset.f;
+        if(inp.value === '') delete feFields[i][k];
+        else feFields[i][k] = (inp.type==='number') ? Number(inp.value) : inp.value;
+      };
+    });
+    el.querySelector('[data-role=del]').onclick = () => { feFields.splice(i,1); feRender(); };
+  });
+}
+
+async function feSave(){
+  const wf = $('#feWf').value;
+  if(!wf) return toast('先选工作流');
+  const fields = feFields.filter(f => (f.key||'').trim());
+  try{
+    await api('/api/workflow/fields', {method:'POST', body: JSON.stringify({
+      workflow: wf, fields, prompt_slot: feSlot
+    })});
+    toast('字段已保存');
+    $('#feMsg').textContent = `已保存 ${fields.length} 个字段`;
+    await loadWorkflows();
+  }catch(e){ $('#feMsg').textContent = '保存失败：'+e.message; toast(e.message); }
+}
+
+$('#feLoad').onclick = feLoad;
+$('#feAdd').onclick = () => { feFields.push({key:'', type:'text', node:'', input:''}); feRender(); };
+$('#feSave').onclick = feSave;
+

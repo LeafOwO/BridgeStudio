@@ -1,0 +1,27 @@
+{
+  "allowed_groups": {
+    "type": "list",
+    "description": "允许的 QQ 群号",
+    "hint": "1–64 项，每项填写一个完整的十进制群号，无前导零或通配符。空列表或格式错误时停用。Studio 端也须单独设置。",
+    "default": []
+  },
+  "secret": {
+    "type": "string",
+    "description": "Studio 专用配对密钥",
+    "hint": "粘贴 Studio 生成的 64 位小写十六进制随机密钥。留空时停用，不要使用管理员令牌。",
+    "secret": true,
+    "default": ""
+  },
+  "cache_root": {
+    "type": "string",
+    "description": "AstrBot 图片缓存根目录（可选）",
+    "hint": "只填本机专用缓存目录的绝对路径，不可含链接。留空仅接受内存图片和内嵌 base64。",
+    "default": ""
+  },
+  "port": {
+    "type": "int",
+    "description": "本机 Studio 采集端口",
+    "hint": "与 Studio 端一致，1024 到 65535。地址固定为 127.0.0.1。",
+    "default": 18796
+  }
+}

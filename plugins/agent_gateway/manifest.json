@@ -1,0 +1,10 @@
+{
+  "id": "agent_gateway",
+  "name": "Agent 命令入口",
+  "version": "1.0.0",
+  "api": 2,
+  "min_framework_version": "0.13.0",
+  "execution": "inprocess",
+  "entry": "plugin.py",
+  "description": "bin/agent.cmd · 一次 JSON / 标准流 JSONL，不启动网络服务"
+}

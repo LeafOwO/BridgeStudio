@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<title>图库查看器</title>
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="/plugin/annotations/annotations.css">
+</head>
+<body>
+<div id="app" class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">◉</span>
+      <h1>图库查看器</h1>
+      <span id="countBadge" class="badge">加载中</span>
+    </div>
+    <div class="topactions">
+      <select id="sourceFilter" aria-label="来源">
+        <option value="all">全部来源</option>
+        <option value="output">出图输出</option>
+        <option value="vault">画风库</option>
+        <option value="upload">上传图</option>
+      </select>
+      <button type="button" class="btn" id="btnPick">导入图片</button>
+      <input type="file" id="filePick" accept="image/png,image/jpeg,image/webp" multiple hidden>
+      <button type="button" class="btn" id="btnRefresh">刷新</button>
+      <button type="button" class="btn" id="btnMeta">元数据</button>
+      <button type="button" class="btn" id="btnFullscreen">全屏</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar" aria-label="图片列表">
+      <input id="findImage" type="search" placeholder="筛选已加载图片…" aria-label="筛选已加载图片">
+      <div id="list" class="list"></div>
+      <div id="empty" class="empty" hidden>没有可显示的图片</div>
+    </aside>
+
+    <section class="stagewrap" aria-label="预览">
+      <div id="stage" class="stage fit">
+        <img id="photo" alt="" hidden>
+        <div id="stageEmpty" class="stage-empty">选择左侧图片，或把图片拖进来</div>
+      </div>
+      <div class="infobar">
+        <div class="meta">
+          <strong id="fileName">-</strong>
+          <span id="fileInfo" class="muted"></span>
+        </div>
+        <div class="nav">
+          <button type="button" class="btn" id="btnPrev" title="上一张 (←)">‹</button>
+          <span id="posLabel" class="pos">0 / 0</span>
+          <button type="button" class="btn" id="btnNext" title="下一张 (→)">›</button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <button type="button" class="btn" id="btnFit" title="适应窗口 (F)">适应</button>
+        <button type="button" class="btn" id="btnActual" title="原始大小">1:1</button>
+        <button type="button" class="btn" id="btnZoomOut" title="缩小 (-)">−</button>
+        <span id="zoomLabel" class="muted">100%</span>
+        <button type="button" class="btn" id="btnZoomIn" title="放大 (+)">+</button>
+        <button type="button" class="btn" id="btnRotate" title="旋转 (R)">旋转</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="btnOpen">查看原图</button>
+        <a class="btn" id="btnDownload" download>下载</a>
+        <button type="button" class="btn" id="btnCopyPath">复制路径</button>
+      </div>
+      <div id="status" class="status" role="status" aria-live="polite"></div>
+    </section>
+
+    <aside id="metaPanel" class="metapanel" aria-label="图片元数据" hidden>
+      <div class="metahead">
+        <h2>元数据</h2>
+        <button type="button" class="btn btn-icon" id="btnMetaClose" aria-label="关闭元数据">✕</button>
+      </div>
+      <div class="metatabs" role="tablist" aria-label="元数据分类">
+        <button type="button" class="metatab active" data-metatab="overview" role="tab">概览</button>
+        <button type="button" class="metatab" data-metatab="positive" role="tab">正向</button>
+        <button type="button" class="metatab" data-metatab="negative" role="tab">负向</button>
+        <button type="button" class="metatab" data-metatab="lora" role="tab">LoRA</button>
+        <button type="button" class="metatab" data-metatab="params" role="tab">参数</button>
+        <button type="button" class="metatab" data-metatab="json" role="tab">元数据</button>
+      </div>
+      <div class="metabody">
+        <pre id="metaText" tabindex="0">打开元数据后自动解析当前图片。</pre>
+        <div id="metaHint" class="hint" role="status" aria-live="polite"></div>
+      </div>
+      <div class="metaactions">
+        <div class="row">
+          <button type="button" class="btn primary" id="btnMetaCopy">复制当前</button>
+          <button type="button" class="btn" id="sendStudio">送回创作台</button>
+          <button type="button" class="btn" id="btnPushNode">→ 节点</button>
+        </div>
+        <div class="row">
+          <select id="promptLibSelect" class="libselect" aria-label="提示词目标库"></select>
+          <button type="button" class="btn" id="btnImportPrompt">导入提示词库</button>
+        </div>
+        <div class="row">
+          <select id="styleLibSelect" class="libselect" aria-label="画风目标库"></select>
+          <button type="button" class="btn" id="btnImportStyle">导入画风库</button>
+          <button type="button" class="btn primary" id="btnImportBoth">同时归档原图、预览、提示词和画风</button>
+        </div>
+        <div class="row">
+          <button type="button" class="btn" id="btnExportJson">导出 JSON</button>
+          <button type="button" class="btn" id="btnExportTxt">导出提示词</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <div id="dropOverlay" class="dropoverlay" hidden>
+    <div class="dropbox">
+      <strong>松开导入图片</strong>
+      <span>自动解析元数据，可直接入提示词库 / 画风库</span>
+    </div>
+  </div>
+</div>
+<script src="/plugin/annotations/annotations.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

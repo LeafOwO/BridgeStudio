@@ -1,0 +1,162 @@
+"""Build the public source profile without walking runtime or content trees."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PLUGINS = ('agent_gateway annotations batch civitai_hub extractor gallery hello image intake lora lora_hub meta models preset prompt '
+           'qqinbox queue run setup status studio style toolflow viewer web workflow').split()
+GROUPS = {
+    '': '.gitignore .gitattributes LICENSE README.md CHANGELOG.md FOR_AI.md SECURITY.md THIRD_PARTY.md requirements.txt pyproject.toml 启动面板.cmd',
+    'bin': 'agent.cmd comfyctl.cmd comfyctl-web.cmd galleryctl.cmd promptctl.cmd upgrade.cmd 允许手机访问.cmd',
+    'docs': 'README.md quickstart.md user.md agent-gateway.md plugin-dev.md workers.md release.md upgrade.md',
+    'py': 'main.py',
+    'py/agentbridge': '__init__.py capabilities_builtin.py cli.py comfy.py config.py output.py pathsafe.py plugins.py worker.py worker_child.py registry.py workflow_store.py ws.py',
+    'py/agentbridge/services': '__init__.py applog.py batch.py gallery.py image.py lora.py meta.py models.py nodes.py presets.py progress.py prompt.py queue.py run.py run_api.py setup.py status.py studio.py web.py workflow.py',
+    'web': 'server.py',
+    'web/static': 'index.html theme.css theme-panel.css theme.js jobs.css studio.css desk.css desk.js panel.css panel.js core.js app.js gallery.js jobs.js presets-lora.js settings.js setup.js status.js workflow.js media-shelf.js media-shelf.css shelf-reroll.js shelf-reroll.css shelf-library.js shelf-library.css shelf-drag.js',
+    'companions/desktop': 'Desktop.cs Service.cs Removal.cs RemovalFiles.cs RemovalPlan.cs build_removal.py app.manifest app.config build.py desktop_host.py README.md',
+    'plugins/annotations': 'store.py translate.py',
+    'plugins/annotations/static': 'index.html annotations.js annotations.css',
+    'plugins/workflow': 'web_api.py',
+    'plugins/run': 'web_api.py',
+    'plugins/queue': 'web_api.py',
+    'plugins/gallery': 'web_api.py shelf.py folders.py metadata.py reroll.py reroll_map.py',
+    'plugins/image': 'web_api.py',
+    'plugins/models': 'web_api.py',
+    'plugins/preset': 'web_api.py',
+    'plugins/lora': 'web_api.py',
+    'plugins/lora_hub': 'catalog.py files.py manager.py sites.py styles.py README.md',
+    'plugins/lora_hub/static': 'index.html app.css app.js logic.js',
+    'plugins/civitai_hub': 'assets.py buzz.py client.py daily.py generate.py generate_mapping.py generate_preflight.py media.py normalize.py plugin.py README.md',
+    'plugins/civitai_hub/static': 'index.html app.css app.js',
+    'plugins/setup': 'web_api.py',
+    'plugins/status': 'launcher.py',
+    'plugins/hello': 'README.md',
+    'plugins/hello/wordstats': 'manifest.json plugin.py',
+    'plugins/qqinbox': 'inbox.py receiver.py README.md',
+    'plugins/qqinbox/static': 'index.html app.css app.js',
+    'companions/astrbot_plugin_studio_inbox': 'main.py bridge.py _conf_schema.json metadata.yaml README.md',
+    'plugins/intake': 'capabilities.py standalone.py README.md',
+    'plugins/intake/intake_core': '__init__.py api.py assets.py contribution.py inspect_media.py availability.py errors.py importer.py libraries.py metadata.py node_push.py resources.py thumbs.py',
+    'plugins/extractor': 'mix.py',
+    'plugins/extractor/terminal_core': '__init__.py errors.py importers.py jsonio.py normalize.py render.py scan.py store.py',
+    'plugins/toolflow/toolflow_core': '__init__.py analyzer.py api.py assets.py bridge.py cli.py editor.py errors.py format.py importer.py recipes.py runner.py store.py uiconvert.py',
+    'plugins/style': 'service.py README.md',
+    'plugins/toolflow': 'README.md',
+    'plugins/style/static': 'index.html',
+    'plugins/intake/static': 'index.html app.css app.js logic.js',
+    'plugins/extractor/static': 'index.html app.css app.js core.js',
+    'plugins/toolflow/static': 'index.html app.css app.js',
+    'plugins/viewer': 'README.md',
+    'plugins/viewer/static': 'index.html app.css app.js',
+    'tools': 'source_release.py plugin_package.py portable.py runtime-win64.json upgrade.py launch.py ui2api.py harden_firewall.ps1 verify_release.py',
+    'companions/ComfyUI-Image-Meta-Inspector': '__init__.py nodes.py parsers.py web/image_meta_inspector.js README.md',
+    'tests': 'maintenance_smoke.py civitai_ui.test.cjs test_desktop_host_integration.py theme.test.cjs test_lorahub.py test_lorahub_catalog.py test_lorahub_files.py test_lorahub_manager.py test_lorahub_draft.py lorahub.test.cjs lorahub_draft.test.cjs run_release.py test_source.py test_studio.py test_assets.py test_rebuild.py test_workers.py test_plugin_package.py test_host.py test_intake_paths.py test_mix.py test_launcher.py test_inspector.py test_qqinbox.py test_qqreceiver.py test_astrbridge.py test_contribution.py test_inspect_media.py studio.test.cjs qqinbox.test.cjs test_agent_gateway.py test_jobs.py jobs.test.cjs test_annotations.py annotations.test.cjs test_desktop_lifecycle.py test_reroll_http.py test_reroll_mapping.py test_reroll_queue.py test_reroll_drafts.py reroll.test.cjs test_gallery_shelf.py test_gallery_folders.py test_gallery_metadata.py test_gallery_drag.py media-shelf.test.cjs shelf-library.test.cjs test_merged_host.py offline.py',
+    'plugins/civitai_hub/tests': 'test_assets_link.py test_buzz.py test_client.py test_daily.py test_generate.py test_http.py test_media.py test_proxy.py',
+}
+
+
+def collect() -> dict[str, bytes]:
+    groups = {**GROUPS, **{f'plugins/{p}': 'manifest.json plugin.py ' + GROUPS.get(f'plugins/{p}', '') for p in PLUGINS}}
+    files = {}
+    for folder, names in groups.items():
+        for name in names.split():
+            path = ROOT / folder / name
+            rel = path.relative_to(ROOT).as_posix()
+            if (path.resolve() != path or not path.is_file() or not path.is_relative_to(ROOT)
+                    or '..' in path.parts or path.is_symlink()):
+                raise ValueError(f'linked source: {rel}')
+            data = path.read_bytes()
+            if name.endswith('.cmd'):
+                data = data.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+            files[rel] = data
+    return files
+
+
+PRIVATE = {
+    'drive': r'(?i)(?<![\w])(?:[a-z]:[\\/])',
+    'home': r'(?i)/(?:home|users)/[\w.-]+/',
+    'lan': r'(?<![\d.])(?:192\.168|10\.\d+|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+(?![\d/])',
+    'key': r'(?i)-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|github_pat_[a-z0-9_]{20,}|\bgh[ousr]_[a-z0-9_]{25,}',
+    'secret': r'(?i)\b(?:sk-[a-z0-9_-]{20,}|ghp_\w{24,}|bearer\s+[a-z0-9._-]{24,}|[\w.+-]+@[\w.-]+\.[a-z]{2,})',
+}
+
+
+def audit(files):
+    issues = []
+    for rel, data in files.items():
+        text = data.decode('utf-8-sig')
+        if rel.endswith('.py'):
+            compile(text, rel, 'exec')
+        if rel.endswith('.json'):
+            json.loads(text)
+        for label, pattern in PRIVATE.items():
+            for match in re.finditer(pattern, text):
+                issues.append(f'{rel}:{text.count(chr(10), 0, match.start()) + 1} [{label}]')
+    if issues:
+        raise SystemExit('\n'.join(issues))
+
+
+def public_contract(files, version):
+    from posixpath import normpath, dirname, join
+    from urllib.parse import unquote
+    if len(PLUGINS) != len(set(PLUGINS)):
+        raise ValueError('Duplicate plugin')
+    for key in ('README.md', 'CHANGELOG.md', 'docs/README.md'):
+        if version not in files[key].decode('utf8'):
+            raise ValueError('Document version mismatch: ' + key)
+    for plugin in PLUGINS:
+        meta = json.loads(files[f'plugins/{plugin}/manifest.json'])
+        if meta['id'] != plugin or not meta['version']:
+            raise ValueError('Invalid plugin: ' + plugin)
+    for name, data in files.items():
+        if not name.endswith('.md'):
+            continue
+        for dest in re.findall(r'\]\(([^)]+)\)', data.decode('utf8')):
+            if dest.startswith(('https://', '#')):
+                continue
+            target = normpath(join(dirname(name), unquote(dest.split('#')[0])))
+            if target not in files:
+                raise ValueError(f'Broken link: {name} -> {target}')
+
+
+def checked_source():
+    files = collect()
+    audit(files)
+    version = re.search(r'__version__ = "([^"]+)"', files['py/agentbridge/__init__.py'].decode())[1]
+    if f'version = "{version}"' not in files['pyproject.toml'].decode():
+        raise ValueError('version mismatch')
+    for name, expected in (('Service.cs', f'const string Version = "{version}";'),
+                           ('Desktop.cs', f'AssemblyVersion("{version}.0")')):
+        if expected not in files['companions/desktop/' + name].decode('utf-8-sig'):
+            raise ValueError('desktop version mismatch: ' + name)
+    public_contract(files, version)
+    return version, files
+
+
+def build(out=None):
+    version, files = checked_source()
+    manifest = dict(version=version, profile='source', files={k: hashlib.sha256(v).hexdigest() for k, v in files.items()})
+    print(f'v{version}: {len(files)} files, {len(PLUGINS)} plugins, audit OK')
+    if out:
+        files['MANIFEST.json'] = json.dumps(manifest, sort_keys=True, indent=2).encode()
+        with zipfile.ZipFile(out, 'x') as z:
+            for key, value in sorted(files.items()):
+                info = zipfile.ZipInfo('agent-bridge/' + key)
+                info.create_system = 3
+                info.external_attr = 0o100644 << 16
+                z.writestr(info, value, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+        print(hashlib.sha256(Path(out).read_bytes()).hexdigest())
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check', action='store_true', help='validate the source file list')
+    parser.add_argument('--out', type=Path, help='write a new zip after validation')
+    build(parser.parse_args().out)

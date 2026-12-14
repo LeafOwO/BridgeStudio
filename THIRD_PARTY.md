@@ -1,0 +1,23 @@
+# 第三方组件与再分发
+
+[MIT](LICENSE) 适用于项目自身代码。保留原版权声明、许可正文与免责声明。依赖不因与本项目打包而改为 MIT。源码分发提供依赖声明、锁定摘要和构建脚本，不包含解释器或 SDK 二进制。
+
+## Windows 包使用条件
+
+**使用或再分发前，请阅读并同意包内 `runtime/LICENSE.txt` 中关于 Microsoft Distributable Code 的条件；若不同意，不要使用或转发该便携运行库。** 微软运行库仅随本应用面向受支持的微软平台提供。不得移除或改变版权、商标或专利声明，不得暗示微软背书，不得将其纳入恶意、欺骗性或非法程序。再分发者须要求下游分发者与最终使用者接受保护程度不低于原文的条件。此段仅适用于相关微软代码，不限制本项目的 MIT 权利。
+
+| 组件 | 便携版中必须一起保留的材料 |
+|---|---|
+| CPython 3.14.7 x64 及其原生依赖 | `runtime/LICENSE.txt`：PSF License v2、历史许可、微软运行库说明和随附库声明；标准库文件内的专有声明也保留。运行时是按文件选择的子集，导入路径由 `python314._pth` 限定。 |
+| Microsoft.Web.WebView2 SDK 1.0.4370.26 | `desktop/LICENSE.txt` 与 `desktop/NOTICE.txt`；保留 Microsoft 版权、三条款及第三方声明，不使用贡献者名义背书。仅附 Core、WinForms 与 x64 Loader，不附 Evergreen 浏览器运行时。 |
+| Pillow 12.3.0 | MIT-CMU；保留完整 `licenses/LICENSE`，其中包括图像编解码器、字体、色彩等原生组件的独立许可与声明。 |
+| Requests 2.34.2 | Apache-2.0；保留 `licenses/LICENSE` **及** `licenses/NOTICE`。 |
+| urllib3 2.8.0 · charset-normalizer 3.5.1 | 各自 MIT，分别保留 `licenses/LICENSE.txt` 和 `licenses/LICENSE`。 |
+| idna 3.20 | BSD-3-Clause，保留 `licenses/LICENSE.md`。 |
+| certifi 2026.10.19 | MPL-2.0；保留 `licenses/LICENSE` 和 `certifi/cacert.pem`。公开 CA 集不是个人私钥。 |
+
+Python 包的许可路径相对 `runtime/packages/package-name-version.dist-info/`，同目录含 `METADATA`。certifi 的 Python 源文件和 CA 集随包以可读形式提供，另见[对应版本及源码分发](https://pypi.org/project/certifi/2026.10.19/)与 [MPL 2.0 正文](https://www.mozilla.org/MPL/2.0/)。修改受 MPL 约束的文件再分发时应按该许可提供对应源码及通知。对 Apache 许可文件的修改须醒目标明。升级任何依赖都应重查分发条件及新增的原生库。
+
+[运行时锁](tools/runtime-win64.json)和[桌面构建器](companions/desktop/build.py)固定具体文件摘要，不替代来源认证。Node.js、构建工具、可选二维码库、ComfyUI、模型、AstrBot、第三方服务及作品不随包分发，分别适用各自的许可或使用条款。
+
+源码的 `requirements.txt` 固定了上表六个 Python 运行依赖的版本。可选二维码组件不在这份锁定清单中；跨平台的二进制文件不保证相同。

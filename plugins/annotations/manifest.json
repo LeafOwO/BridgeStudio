@@ -1,0 +1,10 @@
+{
+  "id": "annotations",
+  "name": "收藏与标记",
+  "version": "1.1.0",
+  "api": 2,
+  "min_framework_version": "0.14.0",
+  "entry": "plugin.py",
+  "description": "跨库标记、收藏、定位与按需翻译；原生收藏仍由来源管理。",
+  "author": "agent-bridge"
+}

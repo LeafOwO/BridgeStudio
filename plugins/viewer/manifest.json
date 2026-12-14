@@ -1,0 +1,10 @@
+{
+  "id": "viewer",
+  "name": "图库查看器",
+  "version": "1.5.0",
+  "api": 2,
+  "min_framework_version": "0.7.0",
+  "description": "内置网页图库查看器：拖图解析元数据/快捷入库（可选目标库）/原图/元数据六分类/一键复制/推送节点/导入导出",
+  "author": "agent-bridge",
+  "entry": "plugin.py"
+}

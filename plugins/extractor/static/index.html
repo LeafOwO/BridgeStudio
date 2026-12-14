@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<title>抽取器终端</title>
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="/plugin/annotations/annotations.css">
+</head>
+<body>
+<div id="app" class="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <span id="connDot" class="dot" aria-hidden="true"></span>
+      <h1>抽取器终端</h1>
+    </div>
+    <div class="topactions">
+      <span id="modeBadge" class="badge" title="运行模式">连接中</span>
+      <span id="comfyBadge" class="badge badge-quiet" title="ComfyUI 状态">ComfyUI ?</span>
+      <button type="button" class="btn" data-act="toggle-compose" id="btnCompose">新增</button>
+      <button type="button" class="btn btn-primary" hidden id="mixOpen">随机跑图</button>
+      <button type="button" class="btn" data-act="open-history">历史</button>
+      <button type="button" class="btn" data-act="open-settings">设置</button>
+    </div>
+  </header>
+
+  <div id="libBar" class="libbar" aria-label="库切换"></div>
+
+  <div class="layout" id="layout">
+    <section class="col-list" aria-label="条目列表">
+      <form id="composer" class="composer" hidden autocomplete="off">
+        <label class="fieldlabel" for="composeText">新增条目</label>
+        <textarea id="composeText" rows="4" placeholder="写一条内容，保存后立即出现在列表里"></textarea>
+        <div class="composerbar">
+          <span id="composeCount" class="muted">0 字</span>
+          <span class="spacer"></span>
+          <button type="button" class="btn" data-act="cancel-compose">取消</button>
+          <button type="submit" class="btn btn-primary" id="composeSave">保存</button>
+        </div>
+        <div id="composeMsg" class="hint" aria-live="polite"></div>
+      </form>
+
+      <div class="toolbar">
+        <input id="filter" type="search" placeholder="筛选 id / 名称 / 标签 / 卷" autocomplete="off" aria-label="筛选">
+        <select id="scope" aria-label="范围">
+          <option value="all">全部</option>
+          <option value="favorites">收藏</option>
+        </select>
+        <button type="button" class="btn" data-act="open-import">导入</button>
+        <button type="button" class="btn" data-act="export">导出</button>
+      </div>
+
+      <div id="listMeta" class="listmeta" aria-live="polite"></div>
+      <ul id="entryList" class="entries"></ul>
+      <div id="listState" class="state" hidden></div>
+      <div class="listfoot">
+        <button type="button" class="btn" id="btnMore" data-act="more" hidden>加载更多</button>
+      </div>
+    </section>
+
+    <aside id="preview" class="col-preview" aria-label="预览与发送" aria-hidden="true">
+      <div class="prevhead">
+        <div class="prevtitle">
+          <span id="prevId" class="eid"></span>
+          <span id="prevTag" class="etag"></span>
+        </div>
+        <button type="button" class="btn btn-icon" data-act="close-preview" aria-label="关闭预览">✕</button>
+      </div>
+      <div id="prevMeta" class="prevmeta"></div>
+      <pre id="prevText" class="prevtext" tabindex="0"></pre>
+      <div class="prevactions">
+        <button type="button" class="btn" data-act="copy" id="btnCopy">复制</button>
+        <button type="button" class="btn" data-act="studio" id="btnStudio" hidden>送回创作台</button>
+        <button type="button" class="btn" data-act="favorite" id="btnFav">收藏</button>
+      </div>
+
+      <form id="sendForm" class="params" autocomplete="off">
+        <div id="paramRows" class="paramrows"></div>
+        <details id="advancedBox" class="advanced" hidden>
+          <summary>高级参数</summary>
+          <div id="advancedRows" class="paramrows"></div>
+        </details>
+        <div id="sendHint" class="hint"></div>
+        <button type="submit" class="btn btn-primary btn-send" id="btnSend" disabled>发送到 ComfyUI</button>
+        <div id="sendStatus" class="sendstatus" aria-live="polite" hidden></div>
+      </form>
+    </aside>
+  </div>
+
+  <footer class="statusbar">
+    <span id="statusText" class="muted">准备中…</span>
+    <span class="spacer"></span>
+    <span id="countBadge" class="muted"></span>
+  </footer>
+</div>
+
+<dialog id="mixBox" aria-labelledby="mixTitle">
+  <form method="dialog" class="rowline"><h2 id="mixTitle">随机跑图</h2><button class="btn">关闭</button></form>
+  <p class="hint">从统一资源库抽取，每批最多 50 张。预览不查上游；确认后核验整批节点、模型和 LoRA，全部通过才开始排队。</p>
+  <form id="mixForm">
+    <label>工作流<select id="mixWf" required></select></label>
+    <div class="mix-grid">
+      <label>提示词来源<select id="mixPrompt"></select></label><label>画风来源<select id="mixStyle"></select></label>
+      <label>提示词标签<input id="mixPt" placeholder="不限"></label><label>画风标签<input id="mixSt" placeholder="不限"></label>
+      <label>张数<input id="mixCount" type="number" min="1" max="50" required value="1"></label>
+      <label>组合种子<input id="mixSeed" placeholder="留空自动生成"></label>
+    </div>
+    <label><input type="checkbox" id="mixUnique" checked> 本批组合不重复</label>
+    <label><input type="checkbox" id="mixText" checked> 合并画风正向文字（取消后仅用画风 LoRA、负向和参数）</label>
+    <div class="rowline"><button id="mixPreview" type="submit" class="btn">预览组合</button>
+    <button id="mixSubmit" type="button" class="btn btn-primary" disabled>确认提交</button></div>
+  </form>
+  <p id="mixStatus" role="status"></p><div id="mixJobs"></div>
+  <section class="mix-history" aria-labelledby="mixHistoryTitle">
+    <div class="rowline">
+      <h3 id="mixHistoryTitle">随机批次历史</h3>
+      <button type="button" class="btn" id="mixRefresh">刷新历史</button>
+    </div>
+    <p class="hint">仅管理员可见。确认后记录来源、提示词和参数；已排队不代表出图成功。</p>
+    <p id="mixHistoryStatus" role="status" class="hint"></p>
+    <div id="mixHistory"></div>
+  </section>
+</dialog>
+<div id="drawerMask" class="drawer-mask" hidden></div>
+
+<div id="modalSettings" class="modal" hidden>
+  <div class="modalbox" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modalhead">
+      <h2 id="settingsTitle">设置</h2>
+      <button type="button" class="btn btn-icon" data-act="close-settings" aria-label="关闭">✕</button>
+    </div>
+    <div class="modalbody">
+      <section class="block">
+        <h3>保存目录（数据根）</h3>
+        <div id="dataRootBox" class="muted"></div>
+        <div class="hint">保存目录 = 数据根：新库、分卷、索引、设置都写在这里。</div>
+        <label class="fieldlabel" for="dataRootInput">切换到别处（绝对路径，留空不改）</label>
+        <input id="dataRootInput" type="text" placeholder="例如 /data/extractor（绝对路径）">
+        <div class="rowline" style="margin-top:8px">
+          <button type="button" class="btn" data-act="save-data-root">保存数据根</button>
+          <button type="button" class="btn" data-act="open-import">从文件导入</button>
+        </div>
+      </section>
+      <section class="block">
+        <h3>偏好</h3>
+        <div id="settingsRows" class="paramrows"></div>
+        <label class="checkrow">
+          <input type="checkbox" id="demoToggle">
+          <span>离线时显示合成示例库</span>
+        </label>
+        <div class="hint">合成示例只用于验证界面与数据流，可随时关闭。</div>
+      </section>
+      <section class="block">
+        <h3>旧数据迁移</h3>
+        <div class="hint">先预演再应用；源文件不会被删除。路径仅本机可用。</div>
+        <label class="fieldlabel" for="migratePath">旧手动卷目录</label>
+        <input id="migratePath" type="text" placeholder="例如 /data/old-volumes">
+        <button type="button" class="btn" data-act="migrate">预演迁移</button>
+      </section>
+      <div id="settingsMsg" class="hint" aria-live="polite"></div>
+    </div>
+    <div class="modalfoot">
+      <button type="button" class="btn" data-act="close-settings">关闭</button>
+      <button type="button" class="btn btn-primary" data-act="save-settings">保存设置</button>
+    </div>
+  </div>
+</div>
+
+<div id="modalHistory" class="modal" hidden>
+  <div class="modalbox" role="dialog" aria-modal="true" aria-labelledby="historyTitle">
+    <div class="modalhead">
+      <h2 id="historyTitle">提交历史</h2>
+      <button type="button" class="btn btn-icon" data-act="close-history" aria-label="关闭">✕</button>
+    </div>
+    <div class="modalbody">
+      <div class="rowline">
+        <button type="button" class="btn" data-act="history-refresh">刷新</button>
+        <span class="muted">普通提交只存元数据；随机批次请到「随机跑图」查看</span>
+      </div>
+      <ul id="historyList" class="historylist"></ul>
+      <div id="historyState" class="state" hidden></div>
+    </div>
+    <div class="modalfoot">
+      <button type="button" class="btn" data-act="close-history">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="modalImport" class="modal" hidden>
+  <div class="modalbox" role="dialog" aria-modal="true" aria-labelledby="importTitle">
+    <div class="modalhead">
+      <h2 id="importTitle">导入</h2>
+      <button type="button" class="btn btn-icon" data-act="close-import" aria-label="关闭">✕</button>
+    </div>
+    <div class="modalbody">
+      <label class="fieldlabel" for="importLibrary">目标库</label>
+      <select id="importLibrary"></select>
+      <section class="block" id="scanBlock">
+        <h3>扫描提示词库目录</h3>
+        <div class="hint" id="scanHint">默认扫描提示词库目录 + intake 多库目录 + 设置里的扫描目录。</div>
+        <input id="scanFilter" type="search" placeholder="筛选文件名 / 路径" autocomplete="off" spellcheck="false">
+        <div class="rowline"><button type="button" class="btn" data-act="scan-dirs">重新扫描</button></div>
+        <ul id="scanList" class="scanlist"></ul>
+      </section>
+      <label class="fieldlabel" for="importFile">选择文件（JSON / 文本 / HTML 数据块）</label>
+      <input id="importFile" type="file" accept=".json,.txt,.html,.jsonl">
+      <label class="fieldlabel" for="importText">或直接粘贴</label>
+      <textarea id="importText" rows="6" placeholder="JSON 数组 / 空行分隔文本"></textarea>
+      <label class="checkrow">
+        <input type="checkbox" id="importDry" checked>
+        <span>先预演（只统计，不写入）</span>
+      </label>
+      <div id="importMsg" class="hint" aria-live="polite"></div>
+    </div>
+    <div class="modalfoot">
+      <button type="button" class="btn" data-act="close-import">关闭</button>
+      <button type="button" class="btn btn-primary" data-act="import-submit">开始导入</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<div id="boot" class="boot">正在连接服务…</div>
+
+<script src="/plugin/annotations/annotations.js"></script>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

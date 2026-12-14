@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101c23">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Bridge Studio · 创作工作台</title>
+<script>
+/* 登录令牌只在服务端换取 HttpOnly cookie：页面一拿到就把地址栏里的 ?t= 抹掉，
+   其余参数（tab/setup）原样保留。这一步必须在任何请求之前完成。 */
+try{
+  var _u = new URL(location.href);
+  if(_u.searchParams.has('t')){
+    _u.searchParams.delete('t');
+    history.replaceState(history.state || null, '', _u.pathname + (_u.search || '') + _u.hash);
+  }
+}catch(e){}
+</script>
+<script src="/static/theme.js"></script>
+<link rel="stylesheet" href="/static/theme.css">
+<link rel="stylesheet" href="/static/studio.css">
+<link rel="stylesheet" href="/static/panel.css">
+<link rel="stylesheet" href="/static/desk.css">
+<link rel="stylesheet" href="/static/jobs.css">
+<link rel="stylesheet" href="/static/media-shelf.css">
+<link rel="stylesheet" href="/static/shelf-library.css">
+<link rel="stylesheet" href="/static/shelf-reroll.css">
+<link rel="stylesheet" href="/plugin/annotations/annotations.css">
+</head>
+<body>
+<svg class="symbolBank" width="0" height="0" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="bi-gen" viewBox="0 0 24 24"><path d="M4 19l1-4L16 4a2.8 2.8 0 0 1 4 4L9 19l-5 1Zm10-13 4 4M4 5h5M6.5 2.5v5M13 20h7"/></symbol>
+  <symbol id="bi-queue" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h7M3 6l1 1 2-2m-3 7 1 1 2-2m-3 7 1 1 2-2"/></symbol>
+  <symbol id="bi-gal" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2Zm-2 12 5-5 5 5 3-3 5 5M15 8a1 1 0 1 0 2 0 1 1 0 1 0-2 0"/></symbol>
+  <symbol id="bi-lora" viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4"/></symbol>
+  <symbol id="bi-stat" viewBox="0 0 24 24"><path d="M2 13h5l3-9 4 16 3-10 2 3h3"/></symbol>
+  <symbol id="bi-set" viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 12h11m4 0h3M3 18h4m4 0h10M7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0Zm7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0Zm-7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0Z"/></symbol>
+  <symbol id="bi-theme" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18c3 0 1-3 3-5s6 2 6-4a9 9 0 0 0-9-9ZM7 12v.4M10 8v.4M15 8v.4M17 12v.4"/></symbol>
+  <symbol id="bi-share" viewBox="0 0 24 24"><path d="M6 2h12v20H6zM10 18h4M11 5h2"/></symbol>
+  <symbol id="bi-logout" viewBox="0 0 24 24"><path d="M10 4H4v16h6M9 12h12m-4-4 4 4-4 4"/></symbol>
+  <symbol id="bi-toolflow" viewBox="0 0 24 24"><path d="M3 4h6v6H3zM15 14h6v6h-6zM9 7h6q3 0 3 3v4M15 17H9q-3 0-3-3v-4"/></symbol>
+  <symbol id="bi-intake" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 13v7h16v-7"/></symbol>
+  <symbol id="bi-extractor" viewBox="0 0 24 24"><path d="m3 4 7 9v7l4-2v-5l7-9H3Z"/></symbol>
+  <symbol id="bi-style" viewBox="0 0 24 24"><path d="M6 13 16 3l4 4-10 10M6 13q-3 0-3 7 7 0 7-3z"/></symbol>
+  <symbol id="bi-viewer" viewBox="0 0 24 24"><path d="M3 11q9-14 18 0-9 14-18 0Zm6 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0"/></symbol>
+  <symbol id="bi-llm" viewBox="0 0 24 24"><path d="M8 18H4V4h16v14h-7l-5 4zM8 9h8m-8 4h5"/></symbol>
+  <symbol id="bi-qqinbox" viewBox="0 0 24 24"><path d="M6 4h12l3 10v6H3v-6zM3 14h6l1 2h4l1-2h6"/></symbol>
+  <symbol id="bi-panel" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 9h18M10 9v11"/></symbol>
+  <symbol id="bi-arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M7 5h12v12"/></symbol>
+  <symbol id="bi-preview" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5M9 12h6m-3-3v6"/></symbol>
+  <symbol id="bi-undo" viewBox="0 0 24 24"><path d="M9 5 3 11l6 6M3 11h12q6 0 6 7"/></symbol>
+  <symbol id="bi-check" viewBox="0 0 24 24"><path d="m4 12 5 5 11-11"/></symbol>
+  <symbol id="bi-stop" viewBox="0 0 24 24"><path d="M5 5h14v14H5z"/></symbol>
+</svg>
+<div id="app">
+  <header>
+    <h1 class="brand">
+      <svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true">
+        <path fill="var(--accent)" d="M2 30V16L18 5l7 5-15 11v14z"/>
+        <path fill="var(--accent2)" d="M15 35V21l15-11 8 5-15 11v9z"/>
+        <path fill="var(--accent)" d="M26 29c4-1 8-4 12-8v14H26z"/>
+      </svg>
+      <span>Bridge <b>Studio</b></span>
+    </h1>
+    <div class="connection"><div class="dot" id="dot"></div><div class="meta" id="hdr">连接中…</div></div>
+    <button id="comfyAction" class="hbtn" hidden type="button">启动 ComfyUI</button>
+    <label class="themeControl" title="切换界面主题"><svg class="ico" aria-hidden="true"><use href="#bi-theme"/></svg>
+      <select id="toolbarTheme" aria-label="界面主题">
+        <option value="system">跟随系统</option><option value="ink">冷墨</option><option value="porcelain">瓷白</option><option value="dusk">暮色</option>
+      </select>
+    </label>
+    <button id="shareBtn" class="hbtn" title="在手机上打开（一次性二维码）" aria-label="配对"><svg class="ico" aria-hidden="true"><use href="#bi-share"/></svg><span>配对</span></button>
+    <button id="logoutBtn" class="hbtn" title="退出登录" aria-label="退出登录"><svg class="ico" aria-hidden="true"><use href="#bi-logout"/></svg><span>退出</span></button>
+  </header>
+  <div id="mobilePanels" role="navigation" aria-label="插件面板"></div>
+
+  <main>
+    <!-- 出图 -->
+    <section id="tab-gen" class="active">
+      <div class="workstrip"><h2>创作台</h2><span id="activeName">还未选择工作流</span>
+        <button id="toolEdit"><svg class="ico" aria-hidden="true"><use href="#bi-toolflow"/></svg>工作流工具台</button><button id="openQueue"><svg class="ico" aria-hidden="true"><use href="#bi-queue"/></svg>任务中心 <b id="jobCount">0</b></button>
+      </div>
+      <div class="card" id="monitorCard" style="display:none">
+        <h2>当前任务 <span class="state-badge" id="monState"></span></h2>
+        <div id="monitor"></div>
+      </div>
+
+      <div class="card flowCard">
+        <div class="row"><h2>工作流</h2><button class="link" id="chooseSetup">配置工作流<svg class="ico" aria-hidden="true"><use href="#bi-arrow"/></svg></button></div>
+        <input id="workflowSearch" type="search" hidden placeholder="按名称或 ID 筛选" aria-label="筛选工作流">
+        <div class="chips" id="wfChips"></div>
+        <div class="hint" id="wfDesc"></div>
+        <div class="hint" id="wfHint"></div>
+      </div>
+
+      <div class="editor">
+      <div class="card">
+        <div class="row"><h2><label for="positive">画面描述</label></h2><button class="link" id="undoDraft"><svg class="ico" aria-hidden="true"><use href="#bi-undo"/></svg>撤回填入</button><button id="clearDraft">清空</button></div>
+        <textarea aria-label="画面描述" id="positive" placeholder="描述你想要的画面…"></textarea>
+        <label class="f" id="negativeLabel" for="negative">反向 · 可选</label>
+        <textarea aria-label="反向" id="negative" placeholder="留空则用工作流默认"></textarea>
+      </div>
+
+      <div class="card">
+        <details><summary>预设管理</summary>
+        <div class="row"><select id="promptPresetSel" style="flex:1"></select></div>
+        <div class="row" style="margin-top:8px">
+          <button id="promptPresetApply" class="primary">应用</button>
+          <button id="promptPresetSave">保存当前</button>
+          <button id="promptPresetDel" class="danger">删除</button>
+          <button id="promptPresetExport">导出</button>
+          <button id="promptPresetImport">导入</button>
+          <input type="file" id="promptPresetFile" accept=".json" style="display:none">
+        </div>
+        </details>
+      </div>
+
+      </div>
+      <div class="options">
+      <div class="card">
+        <div class="row"><h2>生成参数</h2><button class="link" id="resetFields">还原默认</button></div>
+        <div class="row" id="dimensions"><button data-ratio="1:1">1:1</button><button data-ratio="3:4">3:4</button><button data-ratio="16:9">16:9</button><button id="swapSize">宽高互换</button></div>
+        <div id="params" class="grid2"></div>
+      </div>
+
+      <div class="card" id="loraCard" style="display:none">
+        <h2>LoRA 权重 <span class="pill" id="loraCount"></span></h2>
+        <div id="loraMini"></div>
+        <div class="row" style="margin-top:8px">
+          <input id="loraAddSearch" placeholder="加一个：搜名字 / 标签">
+          <button id="loraAddBtn">搜索</button>
+        </div>
+        <div id="loraAddResults"></div>
+        <div class="hint">这里的勾选和权重作用于<b>当前页面接下来的出图</b>，不改工作流默认；要永久改去「LoRA」页保存。</div>
+      </div>
+
+      </div>
+      <div class="card" id="resultCard">
+        <div class="row"><h2><svg class="ico" aria-hidden="true"><use href="#bi-preview"/></svg>预览</h2><span id="renderState" role="status">等待提交</span><button id="showOutputs" class="link">全部作品<svg class="ico" aria-hidden="true"><use href="#bi-arrow"/></svg></button></div>
+        <div id="result"><div class="idleArt">
+          <svg viewBox="0 0 420 232" aria-hidden="true" focusable="false" fill="none">
+            <defs>
+              <linearGradient id="colorArc" x1="0" y1="0" x2="1" y2=".4">
+                <stop stop-color="var(--accent2)"/><stop offset="1" stop-color="var(--accent)"/>
+              </linearGradient>
+              <linearGradient id="mist" x1="0" y1="0" x2="0" y2="1">
+                <stop stop-color="var(--accent2)" stop-opacity=".36"/><stop offset="1" stop-color="var(--accent2)" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <g stroke="currentColor" stroke-linecap="round" opacity=".58">
+              <path d="M24 56V36h20m332 0h20v20M24 177v20h20m332 0h20v-20"/>
+              <path d="M211 17v9m0 177v9M8 116h10m384 0h10"/>
+            </g>
+            <circle cx="263" cy="94" r="60" stroke="var(--accent)" stroke-dasharray="2 6" opacity=".55"/>
+            <circle cx="263" cy="94" r="40" fill="var(--sun)"/>
+            <path d="M50 144 117 79l24 17 47-44 35 35 18-10 99 72Z" fill="url(#mist)"/>
+            <path d="m80 113 37-34 24 17 47-44 35 35 18-10 42 31" stroke="var(--accent2)" stroke-width="1.4" stroke-linejoin="round"/>
+            <path d="M42 151c39-9 56-44 87-42s49 20 70 19 84-36 109-35q25 0 69 36v29H42Z" fill="var(--field)"/>
+            <path d="M42 151c39-9 56-44 87-42s49 20 70 19 84-36 109-35q25 0 69 36" stroke="url(#colorArc)" stroke-width="2"/>
+            <g stroke="var(--accent)" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M75 150c65 0 80-49 134-49s69 49 134 49" stroke-width="4"/>
+              <path d="M84 141c57 0 70-49 125-49s67 49 125 49M123 132v9m27-26v9m28-26v10m31-16v10m31-4v10m28 7v9m27 8v9" stroke-width="1.4"/>
+              <path d="M136 134v19m145-19v19m-128-30v30m111-30v30M116 154h53m78 0h53"/>
+            </g>
+            <g stroke="url(#colorArc)" stroke-width="1.5" stroke-linecap="round">
+              <path id="wave" d="M59 164q37-4 88 0t108 0 100 0"/>
+              <use href="#wave" transform="translate(56 11) scale(.74 1)" opacity=".74"/>
+              <use href="#wave" transform="translate(113 22) scale(.46 1)" opacity=".5"/>
+              <path d="m93 58 8 4 7-6m11-8 6 3 6-5m194 27 9 4 7-8"/>
+            </g>
+          </svg>
+          <strong>作品将在这里显示</strong>
+          <span>选择工作流，写下画面描述，再点击生成</span>
+        </div></div>
+        <div id="jobActions"></div><div id="recentJobs" aria-label="本页任务"></div>
+        <div id="validation" role="status" hidden></div>
+      </div>
+    </section>
+    <section id="tab-queue">
+      <div class="workstrip"><h2>任务中心</h2><button id="refreshQueue">刷新</button><button id="clearQueue" class="danger">清空等待队列</button></div>
+      <div class="card" id="queueRerolls" hidden>
+        <h2>本页重抽回执</h2>
+        <div id="queueRerollReceipts" aria-live="polite"></div>
+      </div>
+      <div class="card"><h2>正在运行与等待中</h2><div id="liveJobs"></div></div>
+      <div class="card"><h2>最近 20 条执行记录</h2><div id="pastJobs"></div>
+      </div>
+    </section>
+
+    <!-- 图库 -->
+    <section id="tab-gal" aria-label="图库">
+      <div class="card ms-tools">
+        <fieldset id="shelfFilters" aria-label="作品筛选">
+          <div class="ms-line ms-heading">
+            <h2><svg class="ico" aria-hidden="true"><use href="#bi-gal"/></svg>图库</h2>
+            <span id="galMeta" role="status"></span>
+            <label class="ms-only ms-density">大小<input id="shelfDensity" type="range" min="132" max="320" step="4" value="196" aria-label="缩略图大小"></label>
+            <button id="galRefresh" type="button">刷新</button>
+            <button id="shelfTrash" type="button" class="ms-only" aria-pressed="false">回收站</button>
+          </div>
+          <div class="ms-line ms-only">
+            <select id="shelfSource" aria-label="媒体目录"></select>
+            <button id="shelfSourceAdd" aria-controls="shelfFolderForm">添加目录</button>
+            <button id="shelfSourceRemove" title="仅移除登记，不删除文件" disabled>移除登记</button>
+            <button id="shelfSelectAll" disabled>全选已加载</button>
+          </div>
+          <form class="ms-line ms-only" id="shelfFolderForm" hidden autocomplete="off">
+            <input id="shelfPath" required placeholder="输入本机媒体文件夹完整路径" aria-label="媒体文件夹完整路径">
+            <button class="primary" type="submit">确认添加</button>
+          </form>
+          <div class="ms-line" id="shelfSearch">
+            <input type="search" id="galQuery" placeholder="搜索文件名、子目录或提示词" aria-label="搜索作品">
+            <input type="search" id="shelfTag" class="ms-only" placeholder="按标签筛选" aria-label="标签筛选">
+            <select id="galKind" aria-label="媒体类型"><option value="">全部媒体</option><option value="image">图片</option><option value="video">视频</option></select>
+            <button id="onlyFavorites" aria-pressed="false">☆ 收藏</button>
+          </div>
+        </fieldset>
+        <div id="shelfLibraryTools"></div>
+        <button class="ms-only link" id="shelfPendingBuild" hidden>继续构建索引</button>
+        <div class="ms-only" id="shelfNotice" role="status"></div>
+      </div>
+      <fieldset id="shelfBulkBar" class="ms-line ms-only" aria-label="批量操作" hidden>
+        <strong id="shelfSelectedCount"></strong>
+        <button id="shelfClearSelection">清空选择</button>
+        <div id="shelfNormalActions" class="ms-line">
+          <button id="shelfBatchFavorite">收藏</button><button id="shelfBatchUnfavorite">取消收藏</button>
+          <div id="shelfTagControls" class="ms-line">
+            <select id="shelfTagMode" aria-label="标签操作"><option value="add">追加</option><option value="remove">移除</option><option value="set">替换</option></select>
+            <input id="shelfTags" aria-label="批量标签" placeholder="多个标签用逗号分隔">
+            <button id="shelfBatchTags">应用标签</button>
+          </div>
+          <button id="shelfBatchRecycle" class="danger">移入回收站</button>
+        </div>
+        <button id="shelfBatchRestore" class="primary" hidden>恢复所选</button>
+      </fieldset>
+      <div class="gal" id="gal"></div>
+      <div class="ms-only" id="shelfEmpty" hidden></div>
+      <div class="ms-more"><button id="more">加载更多</button></div>
+    </section>
+
+    <!-- LoRA -->
+    <section id="tab-lora">
+      <div class="card">
+        <h2>当前工作流</h2>
+        <div class="chips" id="loraWfChips"></div>
+      </div>
+
+      <div class="card">
+        <h2>栈内 LoRA <span class="pill" id="stackCount"></span></h2>
+        <div id="stack"></div>
+        <div class="hint">拖 ⠿ 排序 · 勾选框启用/禁用 · 改数字调权重，即时写入工作流默认值 · <span role="status" id="savedState">已同步</span></div>
+      </div>
+
+      <div class="card">
+        <h2>预设</h2>
+        <div class="row"><select id="loraPresetSel" style="flex:1"></select></div>
+        <div class="row" style="margin-top:8px">
+          <button id="loraPresetApply" class="primary">应用</button>
+          <button id="loraPresetSave">保存当前</button>
+          <button id="loraPresetDel" class="danger">删除</button>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button id="loraPresetExport">导出</button>
+          <button id="loraPresetImport">导入</button>
+          <input type="file" id="loraPresetFile" accept=".json" style="display:none">
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>添加</h2>
+        <div class="row">
+          <input id="loraSearch" placeholder="搜名字 / 标签；留空 = 浏览全部">
+          <button id="loraFind">搜索</button>
+        </div>
+        <div id="loraResults" style="margin-top:10px"></div>
+      </div>
+    </section>
+
+    <!-- 状态 -->
+    <!-- 设置 -->
+    <section id="tab-set">
+      <div class="card">
+        <h2>默认工作流</h2>
+        <div class="row">
+          <select id="defWfSel" style="flex:1"></select>
+          <button class="primary" id="defWfSave">设为默认</button>
+        </div>
+        <div class="hint" id="defWfHint">打开面板时默认选它。内置四张 AI 专用图放在
+          <code>workflows/_builtin/</code>，想改就复制到 <code>workflows/custom/</code> 用同名覆盖（优先级最高）。</div>
+      </div>
+
+      <div class="card" id="civitaiAccountCard" hidden>
+        <div class="row">
+          <h2>Civitai 官方账号</h2>
+          <button id="openCivitaiAccount" type="button" aria-describedby="civitaiAccountNote" hidden>打开账号设置</button>
+        </div>
+        <div class="hint" id="civitaiAccountNote">仅限本机管理员。账号信息只在 Civitai 中心填写和管理。</div>
+      </div>
+
+      <div class="card theme-card">
+        <div class="row"><h2>界面主题</h2><span class="theme-note"><span class="theme-swatch" aria-hidden="true"></span>冷墨、瓷白与暮色</span></div>
+        <label class="f" for="themePicker">配色模式</label>
+        <select id="themePicker" aria-describedby="themeHint">
+          <option value="system">跟随系统</option>
+          <option value="ink">冷墨</option>
+          <option value="porcelain">瓷白</option>
+          <option value="dusk">暮色</option>
+        </select>
+        <div class="hint" id="themeHint">选择保存在当前浏览器。跟随系统时，浅色使用瓷白，深色使用冷墨。动效遵循系统设置。</div>
+      </div>
+
+      <div class="card">
+        <h2>当前配置</h2>
+        <div id="cfgBox"></div>
+        <div style="margin-top:12px"><button class="primary" id="rerunSetup">重新扫描 / 导入</button></div>
+      </div>
+
+      <div class="card">
+        <h2>工作流字段编辑</h2>
+        <div class="row">
+          <select id="feWf" style="flex:1"></select>
+          <button id="feLoad">载入</button>
+        </div>
+        <div class="hint">改完点保存就写进 <code>workflows/&lt;id&gt;.json</code>；node / input 对应 API graph 里的节点 id 与输入名。</div>
+        <div id="feRows" style="margin-top:8px"></div>
+        <div class="row" style="margin-top:8px">
+          <button id="feAdd">+ 添加字段</button>
+          <button id="feSave" class="primary">保存字段</button>
+        </div>
+        <div class="hint" id="feMsg"></div>
+      </div>
+
+      <div class="card">
+        <h2>LoRA 管理器接管</h2>
+        <div class="row">
+          <label style="flex:1">接管 ComfyUI-Lora-Manager（封面 / 标签 / 收藏）</label>
+          <input type="checkbox" id="lmToggle" style="width:auto">
+        </div>
+        <div class="hint" id="lmStats">检测中…</div>
+      </div>
+
+      <div class="card">
+        <h2>开发者模式</h2>
+        <div class="row">
+          <label style="flex:1">写后台日志（HTTP / CLI，供 AI 排错）</label>
+          <input type="checkbox" id="devToggle" style="width:auto">
+        </div>
+        <div class="hint" id="devStats"></div>
+        <div class="row" style="margin-top:8px">
+          <button id="logRefresh">刷新日志</button>
+          <button id="logClear" class="danger">清空日志</button>
+        </div>
+        <pre id="logBox" aria-label="开发日志"></pre>
+      </div>
+    </section>
+
+    <section id="tab-stat">
+      <div class="card">
+        <h2>ComfyUI</h2>
+        <div id="statBox"></div>
+        <div id="comfyLaunchBox" hidden>
+          <button id="comfyLaunch" type="button">启动 ComfyUI</button>
+          <span id="comfyLaunchNote" class="hint" role="status" aria-live="polite"></span>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button id="freeVram">释放显存（卸载模型）</button>
+        </div>
+        <div class="hint">ComfyUI 跑完不会主动卸模型，缓存会一直占着显存。点这里把模型清出显存，下次出图要重新加载，会慢一点。</div>
+      </div>
+      <div class="card">
+        <h2>插件</h2>
+        <div id="pluginBox"></div>
+      </div>
+      <div class="card">
+        <h2>手机访问</h2>
+        <div id="netBox"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="panelHost" class="panel-host" hidden>
+    <iframe id="panelFrame" class="panel-frame" title="插件面板"
+      sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"
+      referrerpolicy="no-referrer" loading="lazy"></iframe>
+  </div>
+
+  <div id="genbar">
+    <div class="runOptions"><label for="copies">次数</label><input id="copies" type="number" value="1" min="1" max="16" aria-label="生成次数"><select id="seedPlan" aria-label="种子策略"><option value="fixed">固定种子</option><option value="random">随机种子</option><option value="step">逐张递增</option></select></div>
+    <button id="preflight"><svg class="ico" aria-hidden="true"><use href="#bi-check"/></svg>预检</button><button class="primary" id="go" disabled title="Ctrl / ⌘ + Enter" aria-keyshortcuts="Control+Enter Meta+Enter">✦ 生成</button>
+    <button id="stop" title="中断上游当前正在执行的任务"><svg class="ico" aria-hidden="true"><use href="#bi-stop"/></svg>全局中断</button>
+  </div>
+
+  <nav aria-label="工作区">
+    <div class="navGroup" aria-hidden="true">工作区</div>
+    <button data-tab="gen" class="active" aria-current="page"><svg class="ico" aria-hidden="true"><use href="#bi-gen"/></svg>创作</button>
+    <button data-tab="queue"><svg class="ico" aria-hidden="true"><use href="#bi-queue"/></svg>任务</button>
+    <button data-tab="gal"><svg class="ico" aria-hidden="true"><use href="#bi-gal"/></svg>图库</button>
+    <button data-tab="lora"><svg class="ico" aria-hidden="true"><use href="#bi-lora"/></svg>LoRA</button>
+    <button data-tab="stat"><svg class="ico" aria-hidden="true"><use href="#bi-stat"/></svg>状态</button>
+    <button data-tab="set"><svg class="ico" aria-hidden="true"><use href="#bi-set"/></svg>设置</button>
+    <div id="panelGroup" class="navGroup" aria-hidden="true" hidden>扩展工具</div>
+  </nav>
+</div>
+
+<div id="setup" class="setup-mask" role="dialog" aria-label="首次设置">
+  <div class="setup-box">
+    <h2>首次设置</h2>
+    <div class="sub">扫描本机 ComfyUI，选要注册的工作流，保存后即可出图。</div>
+
+    <div class="step">
+      <h3>① ComfyUI 目录</h3>
+      <div id="comfyList"></div>
+      <input id="comfyManual" placeholder="或手动输入 ComfyUI 所在目录" style="margin-top:8px">
+    </div>
+
+    <div class="step">
+      <h3>② LoRA 目录</h3>
+      <div id="loraInfo" class="hint">扫描后显示</div>
+      <input id="loraManual" placeholder="留空 = <comfy_dir>/models/loras" style="margin-top:8px">
+    </div>
+
+    <div class="step">
+      <h3>③ 要注册的工作流 <span class="pill" id="wfCount">0</span></h3>
+      <div id="wfFilter" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <input id="wfSearch" placeholder="搜索名称 / 文件夹 / 路径" style="flex:1;min-width:150px">
+        <select id="wfFolder"><option value="">全部文件夹</option></select>
+        <label class="hint" style="display:flex;align-items:center;gap:6px;white-space:nowrap">
+          <input type="checkbox" id="wfOnlyNew" style="width:auto">只看未注册
+        </label>
+      </div>
+      <div class="row" style="margin-bottom:8px">
+        <button id="selAll">全选当前</button><button id="selNone">全不选</button>
+        <button id="rescan">重新扫描</button>
+      </div>
+      <div id="wfList"></div>
+      <div class="hint" id="wfMeta"></div>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+        <input id="wfPath" placeholder="列表里没有？填 ComfyUI 工作流 .json 的完整路径">
+        <label class="hint" style="display:flex;align-items:center;gap:6px;white-space:nowrap">
+          <input type="checkbox" id="wfOverwrite" style="width:auto">覆盖同名 id
+        </label>
+        <button id="wfImport">导入这个文件</button>
+      </div>
+    </div>
+
+    <div class="step">
+      <h3>④ 默认 LoRA 加载器</h3>
+      <select id="loraLoader"></select>
+      <div class="hint">装工作流时按这个类型生成 lora_stack 字段。</div>
+    </div>
+
+    <div class="step">
+      <h3>⑤ 默认工作流</h3>
+      <select id="defaultWf"></select>
+      <div class="hint" id="defaultWfHint">
+        打开面板时默认选它。内置四张 AI 专用图（加速 / 非加速各两张），也可以选你自己导入的，或先不设。
+      </div>
+      <div class="hint" id="defaultWfWarn" style="color:var(--warn)"></div>
+    </div>
+
+    <div style="display:flex;gap:10px;margin-top:16px">
+      <button class="primary" id="saveSetup" style="flex:1">保存并开始</button>
+      <button id="skipSetup">稍后</button>
+    </div>
+    <div class="hint" id="setupMsg" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<dialog id="shelfLightbox" aria-labelledby="shelfDetailName">
+  <div class="ms-view">
+    <div class="ms-line ms-viewbar">
+      <strong id="shelfDetailName"></strong>
+      <div class="ms-line ms-pager">
+        <button id="shelfPrev" aria-label="上一项" title="上一项（←）">‹</button>
+        <span id="shelfPosition"></span>
+        <button id="shelfNext" aria-label="下一项" title="下一项（→）">›</button>
+      </div>
+      <button id="shelfClose" title="关闭（Esc）" autofocus>关闭</button>
+    </div>
+    <div class="ms-stage-group">
+      <div id="shelfLightboxStage" tabindex="0" aria-label="作品原件"></div>
+      <div id="shelfZoom" class="ms-line">
+        <button id="shelfZoomOut" aria-label="缩小" title="缩小（−）">−</button>
+        <button id="shelfZoomReset" title="适应窗口（0）">适应</button>
+        <button id="shelfZoomIn" aria-label="放大" title="放大（+）">+</button>
+      </div>
+    </div>
+    <aside id="shelfDetailScroll" aria-label="作品详情">
+      <div id="shelfDetailPath"></div>
+      <div id="shelfDetailStatus" role="status"></div>
+      <div id="shelfDetailPanel" hidden>
+        <button id="shelfRerollOpen" type="button" class="primary" aria-controls="shelfReroll" aria-expanded="false" hidden>重抽</button>
+        <div id="shelfDetailNotes" class="ms-line"></div>
+        <div class="ms-line ms-label"><strong>正向提示词</strong><button id="shelf-copy-positive" aria-label="复制正向提示词">复制</button></div>
+        <pre id="shelf-positive" tabindex="0"></pre>
+        <div class="ms-line ms-label"><strong>反向提示词</strong><button id="shelf-copy-negative" aria-label="复制反向提示词">复制</button></div>
+        <pre id="shelf-negative" tabindex="0"></pre>
+        <div class="ms-line">
+          <button class="primary" id="shelfDetailTransfer" title="只填入匹配的草稿字段，不会提交任务">填入创作台</button>
+          <button id="shelfDetailReference">用作参考图</button>
+        </div>
+        <details>
+          <summary>自动解析 · <span id="shelfDetailSource"></span></summary>
+          <div class="ms-line ms-label">原始提示词<button id="shelfCopyAuto">复制正反向</button></div>
+          <pre id="shelf-auto-positive" aria-label="自动正向提示词"></pre>
+          <pre id="shelf-auto-negative" aria-label="自动反向提示词"></pre>
+          <div class="ms-line ms-label">生成参数<button id="shelfCopySettings">复制参数</button></div>
+          <pre id="shelfDetailSettings" tabindex="0"></pre>
+        </details>
+        <fieldset id="shelfEditFields" hidden>
+          <details>
+            <summary>手动补录</summary>
+            <p>勾选后可补录，留空表示清空。取消勾选并保存，恢复自动值。</p>
+            <label><input id="shelf-override-positive" type="checkbox">覆盖正向</label>
+            <textarea rows="3" id="shelf-manual-positive" aria-label="补录正向提示词"></textarea>
+            <label><input id="shelf-override-negative" type="checkbox">覆盖反向</label>
+            <textarea rows="3" id="shelf-manual-negative" aria-label="补录反向提示词"></textarea>
+            <div class="ms-line"><button id="shelfDetailSave" class="primary">保存补录</button><button id="shelfDetailClear">全部恢复自动</button></div>
+          </details>
+        </fieldset>
+        <div id="shelfExtraActions"></div>
+        <button id="shelfDetailRecycle" class="danger" hidden>移入回收站</button>
+      </div>
+      <div id="shelfReroll" role="region" aria-labelledby="shelfRerollTitle" hidden>
+        <div class="ms-line rr-title">
+          <h2 tabindex="-1" id="shelfRerollTitle">重抽</h2>
+          <button type="button" id="shelfRerollReset">重新预填</button>
+        </div>
+        <div id="shelfRerollSource"></div>
+        <label for="shelfRerollWorkflow">工作流</label>
+        <select id="shelfRerollWorkflow" aria-describedby="shelfRerollMode"></select>
+        <div id="shelfRerollMode"></div>
+        <fieldset id="shelfRerollGroups" aria-label="本次生成参数"></fieldset>
+        <div id="shelfRerollWarnings"></div>
+        <div id="shelfRerollPreviewBox" hidden>
+          <h3>参数预览</h3>
+          <div id="shelfRerollDiff"></div>
+          <details>
+            <summary>完整发送参数</summary>
+            <pre id="shelfRerollPayload" tabindex="0" aria-label="本次参数 JSON"></pre>
+            <button type="button" id="shelfRerollCopy">复制全部参数</button>
+          </details>
+        </div>
+        <label id="shelfRerollConsent" hidden><input type="checkbox" id="shelfRerollAccept">我已核对差异，接受此工作流的映射和未沿用项</label>
+        <div id="shelfRerollReceipt"></div>
+        <div id="shelfRerollFeedback" role="status" aria-live="polite"></div>
+        <div class="rr-footer">
+          <div id="shelfRerollStatus" role="status" aria-live="polite" aria-atomic="true"></div>
+          <div class="ms-line">
+            <button type="button" id="shelfRerollCancel">取消</button>
+            <button type="button" id="shelfRerollPreview" hidden>重新预览</button>
+            <button type="button" id="shelfRerollQuery" hidden>查询结果</button>
+            <button type="button" id="shelfRerollTasks" hidden>任务中心</button>
+            <button type="button" class="primary" id="shelfRerollQueue" aria-describedby="shelfRerollStatus" disabled>发送到队列</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</dialog>
+
+<div id="viewer" role="dialog" aria-label="作品查看器"><div class="bar"><span id="vname"></span><button id="viewTools">查看器</button><button id="vclose">关闭</button></div><img id="vimg" alt=""></div>
+
+<div id="share" class="share-mask" role="dialog" aria-label="手机配对">
+  <div class="share-box">
+    <div class="share-hd"><b>在手机上打开</b><button id="shareClose">关闭</button></div>
+    <div id="shareBody" class="hint">加载中…</div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="/static/core.js" defer></script>
+<script src="/plugin/annotations/annotations.js" defer></script>
+<script src="/static/status.js" defer></script>
+<script src="/static/workflow.js" defer></script>
+<script src="/static/jobs.js" defer></script>
+<script src="/static/gallery.js" defer></script>
+<script src="/static/media-shelf.js" defer></script>
+<script src="/static/shelf-drag.js" defer></script>
+<script src="/static/shelf-library.js" defer></script>
+<script src="/static/shelf-reroll.js" defer></script>
+<script src="/static/presets-lora.js" defer></script>
+<script src="/static/settings.js" defer></script>
+<script src="/static/setup.js" defer></script>
+<script src="/static/desk.js" defer></script>
+<script src="/static/app.js" defer></script>
+<script src="/static/panel.js" defer></script>
+</body>
+</html>

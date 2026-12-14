@@ -1,0 +1,13 @@
+{
+  "id": "wordstats",
+  "name": "提示词频次统计",
+  "api": 2,
+  "version": "1.0.0",
+  "execution": "process",
+  "worker": {
+    "startup_timeout": 5,
+    "timeout": 3,
+    "max_concurrency": 2,
+    "max_failures": 3
+  }
+}

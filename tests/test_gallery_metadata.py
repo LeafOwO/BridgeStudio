@@ -1,0 +1,328 @@
+"""离线合成媒体。只按文件路径加载 gallery 解析器，不启动宿主或插件。"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import struct
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location('gallery_metadata', ROOT / 'plugins/gallery/metadata.py')
+media = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(media)
+EMPTY = dict(positive='', negative='', settings={}, source='')
+SEED = 2**64 - 1
+PARAMS = ('云海 <lora:ink:0.7>\n远山\nNegative prompt: fog\nblur\n'
+          'Steps: 24, Sampler: Euler a, CFG scale: 5.5, Schedule type: normal, '
+          f'Seed: {SEED}, Size: 640x384, Denoising strength: 0.75, Model: art/paper, '
+          'Extra: "abc, Seed: 0", Private: must-not-appear')
+
+
+def encoded(obj):
+    return json.dumps(obj, ensure_ascii=False).encode('utf-8')
+
+
+def chunk(kind, value):
+    return struct.pack('>I4s', len(value), kind) + value + struct.pack('>I', zlib.crc32(kind + value))
+
+
+def tag(name, value, kind=b'tEXt'):
+    data = value if isinstance(value, bytes) else value.encode() if isinstance(value, str) else encoded(value)
+    if kind == b'zTXt':
+        data = b'\0' + zlib.compress(data)
+    elif kind == b'iTXt':
+        data = b'\1\0zh\0title\0' + zlib.compress(data)
+    return chunk(kind, name.encode() + b'\0' + data)
+
+
+def png(*tags, after=b'', size=(32, 16)):
+    width, height = size
+    header = struct.pack('>IIBBBBB', width, height, 8, 0, 0, 0, 0)
+    pixels = bytes((width + 1) * height) if width * height <= 8192 else b''
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) + b''.join(tags) +
+            chunk(b'IDAT', zlib.compress(pixels)) + after + chunk(b'IEND', b''))
+
+
+def node(kind, **inputs):
+    return {'class_type': kind, 'inputs': inputs}
+
+
+def graph():
+    return {'1': node('CheckpointLoaderSimple', ckpt_name='base/checkpoint.safetensors'),
+            '2': node('LoraLoader', model=['1', 0], lora_name='ink', strength_model=.8, strength_clip=0),
+            '3': node('CLIPTextEncode', text='江面'), '4': node('CLIPTextEncode', text='dust'),
+            '5': node('KSampler', positive=['3', 0], negative=['4', 0], model=['2', 0],
+                      latent_image=['6', 0], seed=SEED, steps=17, cfg=0, scheduler='simple',
+                      sampler_name='euler', denoise=1),
+            '6': node('EmptyLatentImage', width=832, height=1216),
+            '7': node('Note', text='must-not-appear')}
+
+
+def workflow():
+    return {'nodes': [
+        {'id': 1, 'type': 'CLIPTextEncode', 'widgets_values': ['星光']},
+        {'id': 2, 'type': 'CLIPTextEncode', 'widgets_values': ['grain']},
+        {'id': 3, 'type': 'KSampler', 'widgets_values': [SEED, 'fixed', 32, 4, 'dpmpp_2m', 'karras', .9],
+         'inputs': [{'name': 'positive', 'link': 11}, {'name': 'negative', 'link': 12}]},
+        {'id': 4, 'type': 'Note', 'widgets_values': ['must-not-appear']}],
+        'links': [[11, 1, 0, 3, 1, 'CONDITIONING'], [12, 2, 0, 3, 2, 'CONDITIONING']]}
+
+
+def exif(text, nested=False):
+    prefix = b'II' + struct.pack('<HI', 42, 8)
+    if nested:
+        prefix += struct.pack('<HHHIII', 1, 0x8769, 4, 1, 26, 0)
+    return b'Exif\0\0' + prefix + struct.pack('<HHHIII', 1, 0x9286, 7, len(text), len(prefix) + 18, 0) + text
+
+
+def jpeg(data):
+    return b'\xff\xd8\xff\xe1' + struct.pack('>H', len(data) + 2) + data + b'\xff\xd9'
+
+
+def webp(data):
+    block = b'EXIF' + struct.pack('<I', len(data)) + data + bytes(len(data) % 2)
+    return b'RIFF' + struct.pack('<I', len(block) + 4) + b'WEBP' + block
+
+
+def box(name, data):
+    return struct.pack('>I4s', len(data) + 8, name) + data
+
+
+def mp4_tags(value, key=None):
+    keys, atom = b'', b'\xa9cmt'
+    if key:
+        keys = box(b'keys', struct.pack('>II', 0, 1) + box(b'mdta', key))
+        atom = struct.pack('>I', 1)
+    data = box(b'data', struct.pack('>II', 1, 0) + encoded(value))
+    items = box(b'ilst', box(atom, data))
+    return box(b'moov', box(b'udta', box(b'meta', bytes(4) + keys + items)))
+
+
+def ebml(kind, data):
+    identifier = kind.to_bytes((kind.bit_length() + 7) // 8, 'big')
+    return identifier + (len(data) | 0x4000).to_bytes(2, 'big') + data
+
+
+def matroska(key, content):
+    simple = ebml(0x67C8, ebml(0x45A3, key) + ebml(0x4487, content))
+    tags = ebml(0x1254C367, ebml(0x7373, simple))
+    return ebml(0x1A45DFA3, b'') + b'\x18\x53\x80\x67\xff' + ebml(0x1F43B675, b'frame') + tags
+
+
+class GalleryMetadataTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(dir=ROOT / 'tests', prefix='gallery-meta-')
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.count = 0
+
+    def inspect(self, data, ext='.png'):
+        self.count += 1
+        path = self.directory / f'{self.count}{ext}'
+        tmp = path.with_suffix('.part')
+        with tmp.open('xb') as file:
+            file.write(data)
+        tmp.rename(path)
+        before = path.stat()
+        result = media.inspect_media(path)
+        self.assertEqual(path.stat().st_mtime_ns, before.st_mtime_ns)
+        self.assertEqual(path.read_bytes(), data)
+        self.assertLessEqual(set(result), {'source', 'positive', 'negative', 'settings', 'model', 'loras'})
+        for key in ('positive', 'negative', 'source'):
+            self.assertIsInstance(result[key], str)
+        self.assertLessEqual(set(result['settings']), {'seed', 'width', 'height', 'cfg', 'steps', 'denoise',
+                                                      'scheduler', 'sampler_name'})
+        if 'seed' in result['settings']:
+            self.assertRegex(result['settings']['seed'], r'^-?[0-9]+$')
+        rendered = json.dumps(result, allow_nan=False, ensure_ascii=False).encode()
+        self.assertNotIn(b'must-not-appear', rendered)
+        return result
+
+    def test_novelai_projection_and_exact_large_seed(self):
+        values = dict(prompt='蓝湾', uc='fog', negative_prompt='unused', seed=SEED, scale=0, steps=29,
+                      sampler='k_euler', width=1024, height=768, noise_schedule='karras', extra='must-not-appear')
+        result = self.inspect(png(tag('Software', 'NovelAI'), tag('Description', 'fallback'),
+                                  tag('Comment', values, b'iTXt')), '.PNG')
+        self.assertEqual(result, dict(source='novelai', positive='蓝湾', negative='fog', settings={
+            'seed': str(SEED), 'cfg': 0, 'steps': 29, 'sampler_name': 'k_euler',
+            'scheduler': 'karras', 'width': 1024, 'height': 768}))
+
+    def test_novelai_requires_marker_and_handles_broken_comment(self):
+        self.assertEqual(self.inspect(png(tag('Description', 'must-not-appear'),
+                                          tag('Comment', {'prompt': 'must-not-appear', 'seed': 1}))), EMPTY)
+        for bad in ('{', '[]', 'null', '{"prompt":' + '[' * 1500, {'prompt': ['wrong'], 'scale': 'nan'}):
+            result = self.inspect(png(tag('Source', 'NovelAI'), tag('Description', '清晨'), tag('Comment', bad)))
+            self.assertEqual(result, dict(positive='清晨', negative='', source='novelai',
+                                          settings={'width': 32, 'height': 16}))
+        result = self.inspect(png(tag('Software', 'other'), tag('Source', 'NovelAI'),
+                                  tag('Comment', {'negative_prompt': 'smoke', 'seed': '+0000'})))
+        self.assertEqual((result['negative'], result['settings']['seed']), ('smoke', '0'))
+
+    def test_novelai_broken_comment_without_description(self):
+        result = self.inspect(png(tag('Software', 'NovelAI'), tag('Comment', '{broken')))
+        self.assertEqual(result, dict(source='novelai', positive='', negative='', settings={'width': 32, 'height': 16}))
+
+    def test_invalid_settings_and_text_are_filtered(self):
+        obj = dict(seed=1.5, steps=True, scale=1e300, sampler='\x00', uc='x' * 17000,
+                   prompt='ok', noise_schedule=['bad'], width=-1, height=10**30)
+        result = self.inspect(png(tag('Software', 'NovelAI'), tag('Comment', obj)))
+        self.assertEqual(result['negative'], '')
+        self.assertEqual(result['settings'], {'width': 32, 'height': 16})
+        text = b'{"prompt":"ok","uc":"\\ud800","seed":1e999,"scale":NaN}'
+        result = self.inspect(png(tag('Software', 'NovelAI'), tag('Comment', text)))
+        self.assertEqual(result['negative'], '')
+        self.assertNotIn('seed', result['settings'])
+
+    def test_api_graph_fields_and_image_text_variants(self):
+        for kind in (b'tEXt', b'zTXt', b'iTXt'):
+            with self.subTest(kind=kind), patch('zlib.decompress', side_effect=AssertionError('unbounded')):
+                result = self.inspect(png(after=tag('prompt', graph(), kind)))
+                self.assertEqual((result['source'], result['positive'], result['negative']), ('comfyui', '江面', 'dust'))
+                self.assertEqual(result['settings'], dict(seed=str(SEED), steps=17, cfg=0, scheduler='simple',
+                                                          sampler_name='euler', width=832, height=1216, denoise=1))
+                self.assertEqual(result['model'], 'checkpoint.safetensors')
+                self.assertEqual(result['loras'], [dict(name='ink', model_weight=.8, clip_weight=0)])
+
+    def test_ui_widgets_links_and_fallback(self):
+        data = workflow()
+        for has_control in (True, False):
+            if not has_control:
+                data['nodes'][2]['widgets_values'].pop(1)
+            result = self.inspect(png(tag('prompt', '{bad'), tag('workflow', data)))
+            self.assertEqual((result['positive'], result['negative']), ('星光', 'grain'))
+            self.assertEqual(result['settings'], dict(seed=str(SEED), cfg=4, steps=32, sampler_name='dpmpp_2m',
+                                                      scheduler='karras', denoise=.9, width=32, height=16))
+        data['nodes'][2].update(type='KSamplerAdvanced', widgets_values=['enable', 0, 'fixed', 19, 4.5,
+                                                                        'euler', 'simple', 0, 19, 'disable'])
+        data['links'][0] = {'id': 11, 'origin_id': 1, 'origin_slot': 0}
+        settings = self.inspect(png(tag('workflow', data)))['settings']
+        self.assertEqual((settings['steps'], settings['seed'], settings['cfg']), (19, '0', 4.5))
+
+    def test_comfy_priority_custom_sampler_and_output_path(self):
+        obj = graph()
+        obj.update({'8': node('RandomNoise', noise_seed=0), '9': node('BasicScheduler', steps=9, scheduler='beta'),
+                    '10': node('KSamplerSelect', sampler_name='heun'), '11': node('CLIPTextEncode', text='最后一段'),
+                    '12': node('CFGGuider', positive=['11', 0], negative=['4', 0], cfg=3.25, model=['2', 0]),
+                    '13': node('SamplerCustomAdvanced', noise=['8', 0], sigmas=['9', 0], sampler=['10', 0],
+                               guider=['12', 0]), '14': node('VAEDecode', samples=['13', 0]),
+                    '15': node('SaveImage', images=['14', 0])})
+        result = self.inspect(png(tag('workflow', workflow()), tag('prompt', obj)))
+        self.assertEqual((result['positive'], result['negative']), ('最后一段', 'dust'))
+        self.assertEqual(result['settings'], dict(seed='0', steps=9, cfg=3.25, sampler_name='heun',
+                                                  scheduler='beta', width=32, height=16))
+
+    def test_cycles_repeated_joins_and_unconnected_notes(self):
+        data = graph()
+        data['3'] = node('JoinStringMulti', string_2='云', string_1='山', delimiter='、')
+        data['4'] = node('ConditioningZeroOut', conditioning=['3', 0])
+        result = self.inspect(png(tag('prompt', data)))
+        self.assertEqual((result['positive'], result['negative']), ('山、云', ''))
+        for i in range(30):
+            data[str(100 + i)] = node('JoinStringMulti', string_1=[str(101 + i), 0], string_2=[str(101 + i), 0])
+        data['130'] = node('CLIPTextEncode', text=['100', 0])
+        data['5']['inputs']['positive'] = ['100', 0]
+        data['5']['inputs']['seed'] = ['5', 0]
+        result = self.inspect(png(tag('prompt', data)))
+        self.assertEqual(result['positive'], '')
+        self.assertNotIn('seed', result['settings'])
+        self.assertEqual(self.inspect(png(tag('prompt', {'1': node('Note', text='must-not-appear')}))), EMPTY)
+
+    def test_a1111_formats_and_no_false_match_on_steps(self):
+        for raw, ext in ((png(tag('parameters', PARAMS)), '.png'),
+                         (jpeg(exif(b'ASCII\0\0\0' + PARAMS.encode(), True)), '.jpg'),
+                         (webp(exif(b'UNICODE\0' + PARAMS.encode('utf-16-le'))), '.webp'),
+                         (jpeg(exif(b'UNICODE\0' + PARAMS.encode('utf-16-be'))), '.jpeg')):
+            result = self.inspect(raw, ext)
+            self.assertEqual((result['source'], result['positive'], result['negative'], result['model']),
+                             ('a1111', '云海 <lora:ink:0.7>\n远山', 'fog\nblur', 'paper'))
+            self.assertEqual(result['settings'], dict(seed=str(SEED), steps=24, cfg=5.5, sampler_name='Euler a',
+                                                      scheduler='normal', denoise=.75, width=640, height=384))
+        for value in ('Daily walk\nSteps: 8000', 'Daily walk\nSteps: 8, Model: watch, Size: 30x20',
+                      'foo\nSteps: 10, Seed: NaN, CFG scale: inf', 'foo\nSteps: 0, Sampler: DDIM'):
+            self.assertEqual(self.inspect(png(tag('parameters', value))), EMPTY)
+
+    def test_jpeg_and_webp_header_size_only_for_identified_media(self):
+        text = b'ASCII\0\0\0lake\nSteps: 21, Seed: 0'
+        sof = b'\xff\xc0' + struct.pack('>HBHHB', 11, 8, 300, 400, 1) + b'\x01\x11\0'
+        picture = jpeg(exif(text))[:-2] + sof + b'\xff\xd9'
+        self.assertEqual(self.inspect(picture, '.jpeg')['settings'], dict(steps=21, seed='0', width=400, height=300))
+        self.assertEqual(self.inspect(b'\xff\xd8' + sof + b'\xff\xd9', '.jpg'), EMPTY)
+        for kind, header in ((b'VP8X', bytes(4) + (399).to_bytes(3, 'little') + (299).to_bytes(3, 'little')),
+                             (b'VP8 ', bytes(3) + b'\x9d\x01\x2a' + struct.pack('<HH', 400, 300)),
+                             (b'VP8L', b'\x2f' + struct.pack('<I', 399 | (299 << 14)))):
+            with self.subTest(kind=kind):
+                block = kind + struct.pack('<I', len(header)) + header + bytes(len(header) % 2)
+                data = b'WEBP' + block + webp(exif(text))[12:]
+                result = self.inspect(b'RIFF' + struct.pack('<I', len(data)) + data, '.webp')
+                self.assertEqual(result['settings'], dict(width=400, height=300, steps=21, seed='0'))
+
+    def test_plain_unsupported_truncated_and_bad_crc(self):
+        raw = png(tag('prompt', graph()))
+        damaged = raw.replace(b'KSampler', b'XSampler')
+        for data, ext in ((png(), '.png'), (png(tag('Author', 'must-not-appear')), '.png'),
+                          (jpeg(exif(b'ASCII\0\0\0note')), '.jpg'), (webp(exif(b'note')), '.webp'),
+                          (b'GIF89a', '.gif'), (b'BM', '.bmp'), (raw, '.txt'), (raw, '.mp4'),
+                          (raw[:-1], '.png'), (damaged, '.png'), (b'', '.png'), (b'\xff\xd8\xff', '.jpg'),
+                          (b'RIFFxxx', '.webp'), (b'not video', '.mkv'), (b'\x1aE\xdf\xa3\0', '.webm')):
+            with self.subTest(ext=ext, length=len(data)):
+                self.assertEqual(self.inspect(data, ext), EMPTY)
+        for path in (self.directory, self.directory / 'missing.png'):
+            self.assertEqual(media.inspect_media(path), EMPTY)
+
+    def test_limits_for_compression_chunks_and_graph(self):
+        block = b' ' * (1024 * 1024)
+        prompt = tag('prompt', graph())
+        packed = zlib.compress(b'{}')
+        for raw in (png(tag('workflow', block + b'x', b'zTXt'), prompt),
+                    png(tag('workflow', block, b'iTXt'), tag('workflow', block, b'zTXt'), prompt),
+                    png(chunk(b'zTXt', b'prompt\0\0' + packed + packed), prompt),
+                    png(chunk(b'zTXt', b'prompt\0\0' + packed[:-1]), prompt),
+                    png(chunk(b'iTXt', b'prompt\0\1\0broken'), prompt),
+                    png(prompt, size=(65535, 65535)), png(prompt, after=chunk(b'abCd', b'') * 16400),
+                    png(tag('prompt', {**graph(), **{str(i): node('Note') for i in range(10, 2100)}})),
+                    png(tag('prompt', {'1': node('KSampler', seed=1, **{str(i): i for i in range(257)})}))):
+            with self.subTest(length=len(raw)):
+                self.assertEqual(self.inspect(raw), EMPTY)
+
+    def test_mp4_and_mov_comment_and_named_keys(self):
+        ftyp = box(b'ftyp', b'isom' + bytes(4))
+        for tags, ext in ((mp4_tags({'prompt': graph(), 'workflow': workflow()}), '.mp4'),
+                          (mp4_tags({'prompt': json.dumps(graph())}), '.mov'),
+                          (mp4_tags(graph(), b'prompt'), '.mp4')):
+            result = self.inspect(ftyp + box(b'mdat', b'frames') + tags, ext)
+            self.assertEqual((result['positive'], result['settings']['seed']), ('江面', str(SEED)))
+        self.assertEqual(self.inspect(ftyp + box(b'mdat', encoded({'prompt': graph()})), '.mp4'), EMPTY)
+        self.assertEqual(self.inspect(ftyp + mp4_tags(workflow(), b'workflow'), '.mp4')['positive'], '星光')
+        self.assertEqual(self.inspect(ftyp + mp4_tags(graph(), b'author'), '.mp4'), EMPTY)
+
+    def test_video_larger_than_read_budget_skips_frame_data(self):
+        path = self.directory / 'sparse.mp4'
+        tmp = path.with_suffix('.part')
+        length = 36 * 1024 * 1024
+        with tmp.open('xb') as file:
+            file.write(box(b'ftyp', b'isom' + bytes(4)))
+            file.write(struct.pack('>I4sQ', 1, b'mdat', length))
+            file.seek(length - 16, 1)
+            file.write(mp4_tags({'prompt': graph()}))
+        tmp.rename(path)
+        self.assertGreater(path.stat().st_size, length)
+        with patch.object(Path, 'read_bytes', side_effect=AssertionError('full file read')):
+            self.assertEqual(media.inspect_media(path)['positive'], '江面')
+
+    def test_matroska_tags_and_ignored_payload(self):
+        for name, data, ext, expected in ((b'COMMENT', {'prompt': graph()}, '.webm', '江面'),
+                                         (b'PROMPT', graph(), '.mkv', '江面'),
+                                         (b'WORKFLOW', workflow(), '.webm', '星光'),
+                                         (b'AUTHOR', {'prompt': graph()}, '.mkv', '')):
+            result = self.inspect(matroska(name, encoded(data)), ext)
+            self.assertEqual(result['positive'], expected)
+        self.assertEqual(self.inspect(matroska(b'COMMENT', b'{'), '.webm'), EMPTY)
+
+
+if __name__ == '__main__':
+    unittest.main()

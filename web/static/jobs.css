@@ -1,0 +1,45 @@
+/* Task center only. Keep the full task ID selectable even on narrow screens. */
+#tab-queue .job-row {
+  display:flex; align-items:center; flex-wrap:wrap; gap:9px; min-width:0;
+  padding:14px 0; border-top:1px solid var(--line);
+}
+#tab-queue .job-status {
+  min-width:0; font-size:13px; color:var(--accent); background:var(--accent-soft);
+  padding:4px 9px; border-radius:6px; white-space:nowrap;
+}
+#tab-queue .job-status:is([data-status="running"],[data-status="success"]) { color:var(--ok); }
+#tab-queue .job-status[data-status="error"] { color:var(--err); }
+#tab-queue .job-id {
+  flex:1 1 240px; min-width:0; justify-content:flex-start; text-align:left; user-select:text;
+  background:transparent; border-color:transparent; padding:5px; overflow-wrap:anywhere;
+  font:13px/1.6 ui-monospace,Consolas,monospace;
+}
+#tab-queue .job-id:hover { color:var(--accent); }
+#tab-queue .job-toggle[aria-expanded="true"] { color:var(--accent); border-color:currentColor; }
+#tab-queue .job-preview { padding:3px; }
+#tab-queue .job-preview img { border-radius:5px; }
+#tab-queue .job-detail { flex:1 0 100%; min-width:0; padding-top:4px; overflow-wrap:anywhere; }
+#tab-queue .job-detail[hidden] { display:none; }
+#tab-queue .job-tools { display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin-bottom:10px; }
+#tab-queue .job-tools strong { margin-right:auto; font-size:14px; }
+#tab-queue .job-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr)); gap:10px; }
+#tab-queue .job-group { min-width:0; border:1px solid var(--line); background:var(--panel); border-radius:10px; padding:12px; }
+#tab-queue .job-group h4 { margin:0 0 8px; color:var(--fg); font-size:14px; }
+#tab-queue .job-source { color:var(--dim); margin:10px 0 5px; font:12px/1.5 ui-monospace,Consolas,monospace; }
+#tab-queue .job-value {
+  display:grid; grid-template-columns:minmax(65px,25%) minmax(0,1fr) auto; gap:8px;
+  padding:6px 0; align-items:baseline; border-top:1px solid var(--line);
+}
+#tab-queue .job-key, #tab-queue .job-missing { color:var(--dim); font-size:13px; }
+#tab-queue .job-value pre {
+  margin:0; min-width:0; max-height:18rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere;
+  font:inherit; font-variant-numeric:tabular-nums; color:var(--fg); user-select:text;
+}
+#tab-queue .job-notice { color:var(--warn); margin:8px 0; }
+#tab-queue .job-copy { color:var(--accent2); padding:5px 9px; font-size:13px; min-height:32px; }
+@media(max-width:620px) {
+  #tab-queue .job-id { flex-basis:calc(100% - 90px); }
+  #tab-queue .job-value { grid-template-columns:minmax(0,1fr) auto; }
+  #tab-queue .job-value pre { grid-column:1/-1; grid-row:2; }
+  #tab-queue .job-copy { min-height:38px; }
+}

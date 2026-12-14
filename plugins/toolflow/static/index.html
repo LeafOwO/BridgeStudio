@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工作流工具台</title>
+<link rel="stylesheet" href="/plugin/toolflow/app.css">
+</head>
+<body>
+<header>
+  <h1>工作流工具台</h1>
+  <div class="hint" id="status">加载中…</div>
+  <div class="role-badge" id="role-badge" hidden></div>
+  <button id="refresh">刷新</button>
+</header>
+<nav class="tabs">
+  <button data-tab="lib" class="active">工作流库</button>
+  <button data-tab="imp">导入与资产</button>
+  <button data-tab="edit">参数编辑</button>
+  <button data-tab="run">运行与预检</button>
+  <button data-tab="link">联动</button>
+</nav>
+<main>
+  <div id="ro-banner" class="banner" hidden>只读会话（viewer）：写操作已禁用，仅可查看与浏览。</div>
+  <section id="tab-lib" class="tab active">
+    <div class="row">
+      <select id="wf-select"></select>
+      <button id="wf-detail">详情</button>
+      <button id="wf-default">设为默认</button>
+      <button id="wf-backups">备份</button>
+    </div>
+    <pre id="wf-info" class="box"></pre>
+    <div id="wf-list" class="list"></div>
+    <div class="card" id="wf-backups-card">
+      <h2>备份与还原</h2>
+      <div class="hint" id="bk-hint">选中工作流后点「备份」加载备份列表。</div>
+      <div class="row">
+        <label class="lbl" for="bk-layer">还原目标层</label>
+        <select id="bk-layer">
+          <option value="auto">auto（跟随当前生效层）</option>
+          <option value="root">root（workflows/）</option>
+          <option value="custom">custom（workflows/custom/）</option>
+        </select>
+        <button id="bk-refresh">刷新备份列表</button>
+      </div>
+      <div id="bk-list" class="list"></div>
+      <div id="bk-result" class="restore-result" hidden></div>
+    </div>
+  </section>
+
+  <section id="tab-imp" class="tab">
+    <div class="card">
+      <h2>导入（默认 dry-run）</h2>
+      <div class="row">
+        <input id="imp-id" placeholder="工作流 id">
+        <input id="imp-name" placeholder="名称（可选）">
+      </div>
+      <div class="row">
+        <input id="imp-path" placeholder="本机 .json 路径（仅 loopback）" style="flex:1">
+        <button id="imp-scan">扫描本机</button>
+      </div>
+      <textarea id="imp-text" placeholder="或粘贴 UI/API JSON 文本（≤8MB）"></textarea>
+      <div class="row">
+        <label><input type="checkbox" id="imp-apply"> 真正写入</label>
+        <label><input type="checkbox" id="imp-force"> 覆盖</label>
+        <button id="imp-go" class="primary">导入/预览</button>
+      </div>
+      <pre id="imp-result" class="box"></pre>
+    </div>
+    <div class="card">
+      <h2>分析结果</h2>
+      <div id="imp-summary" class="hint"></div>
+      <h3>提示词</h3>
+      <div id="prompt-table"></div>
+      <h3>LoRA</h3>
+      <div id="lora-table"></div>
+      <h3>其它资产</h3>
+      <div id="asset-table"></div>
+      <div id="recipes"></div>
+    </div>
+    <div class="card">
+      <h2>本机扫描</h2>
+      <div id="scan-list" class="list"></div>
+    </div>
+  </section>
+
+  <section id="tab-edit" class="tab">
+    <div class="card">
+      <h2>字段 / 默认值</h2>
+      <div class="hint">字段表与 defaults 是 JSON；保存前会校验节点/输入是否存在且不是链接。</div>
+      <h3>fields</h3>
+      <textarea id="edit-fields" class="code"></textarea>
+      <h3>defaults</h3>
+      <textarea id="edit-defaults" class="code"></textarea>
+      <div class="row">
+        <button id="edit-save-fields" class="primary">保存 fields</button>
+        <button id="edit-save-defaults">保存 defaults</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>节点标量参数</h2>
+      <div class="row">
+        <input id="node-id" placeholder="节点 id">
+        <input id="node-input" placeholder="输入名">
+        <input id="node-value" placeholder="值">
+        <select id="node-target">
+          <option value="auto">auto</option>
+          <option value="graph">graph</option>
+          <option value="defaults">defaults</option>
+        </select>
+        <button id="node-save">保存</button>
+      </div>
+      <pre id="edit-result" class="box"></pre>
+    </div>
+    <div class="card">
+      <h2>写提示词</h2>
+      <div class="row">
+        <input id="prompt-slot" placeholder="字段 key（默认 prompt_slot）">
+        <input id="prompt-node" placeholder="或节点 id">
+      </div>
+      <textarea id="prompt-text" placeholder="提示词正文"></textarea>
+      <button id="prompt-save">写入可编辑源</button>
+    </div>
+  </section>
+
+  <section id="tab-run" class="tab">
+    <div class="card">
+      <h2>预检 / 运行</h2>
+      <textarea id="run-params" class="code" placeholder='{"steps": 8}'></textarea>
+      <div class="row">
+        <button id="run-validate">预检</button>
+        <button id="run-go" class="primary">提交</button>
+      </div>
+      <pre id="run-result" class="box"></pre>
+    </div>
+  </section>
+
+  <section id="tab-link" class="tab">
+    <div class="card">
+      <h2>能力清单</h2>
+      <div id="cap-list" class="list"></div>
+    </div>
+    <div class="card">
+      <h2>提示词来源</h2>
+      <div class="row">
+        <select id="prompt-source"></select>
+        <input id="prompt-q" placeholder="搜索">
+        <button id="prompt-load">加载</button>
+      </div>
+      <div id="prompt-items" class="list"></div>
+    </div>
+    <div class="card">
+      <h2>画风来源</h2>
+      <div class="row">
+        <select id="style-source"></select>
+        <button id="style-load">加载</button>
+        <button id="style-save" class="primary">把当前工作流存画风</button>
+      </div>
+      <div id="style-items" class="list"></div>
+    </div>
+    <div class="card">
+      <h2>测试调用</h2>
+      <div class="row">
+        <input id="invoke-name" placeholder="能力名">
+        <input id="invoke-plugin" placeholder="插件（可选）">
+      </div>
+      <textarea id="invoke-payload" class="code">{}</textarea>
+      <button id="invoke-go">调用</button>
+      <pre id="invoke-result" class="box"></pre>
+    </div>
+  </section>
+</main>
+<script src="/plugin/toolflow/app.js"></script>
+</body>
+</html>

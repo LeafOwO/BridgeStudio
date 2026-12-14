@@ -1,0 +1,10 @@
+{
+  "id": "extractor",
+  "name": "抽取器终端",
+  "version": "2.3.0",
+  "api": 2,
+  "min_framework_version": "0.9.0",
+  "entry": "plugin.py",
+  "description": "提示词库多库浏览/抽取（可选一个或多个库），自动扫描 intake 已选库目录；导入/槽位渲染/统一提交",
+  "author": "agent-bridge"
+}

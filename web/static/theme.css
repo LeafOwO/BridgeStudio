@@ -1,0 +1,79 @@
+/* Shared palette only. Do not put host layout or element resets in this file. */
+:root {
+  --r:15px;
+  --r-sm:9px;
+  --motion-fast:120ms;
+  --motion-normal:180ms;
+  --ease:cubic-bezier(.2,.72,.25,1);
+  --ui-font:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;
+}
+:root, :root[data-theme="ink"] {
+  color-scheme:dark;
+  --bg:#0b141b;
+  --panel:#101c23;
+  --panel2:#20323b;
+  --card:#14232c;
+  --field:#0c1921;
+  --line:#354851;
+  --fg:#eff8f6;
+  --dim:#adbfca;
+  --accent:#70e1c1;
+  --accent2:#8ecbff;
+  --on-accent:#07251f;
+  --accent-soft:#163f3e;
+  --ok:#80e6a9;
+  --warn:#ffcb82;
+  --err:#ff9a96;
+  --focus:#99d6ff;
+  --sun:#f4bb79;
+  --grid:#24343b;
+  --shadow:0 8px 22px #020a101f,0 1px 2px #020a1026;
+}
+:root[data-theme="porcelain"] {
+  color-scheme:light;
+  --bg:#eff2f6;
+  --panel:#fcfcfa;
+  --panel2:#e8edf5;
+  --card:#ffffff;
+  --field:#f6f8fb;
+  --line:#ced6e1;
+  --fg:#152439;
+  --dim:#506079;
+  --accent:#344eb9;
+  --accent2:#007168;
+  --on-accent:#ffffff;
+  --accent-soft:#e1e9ff;
+  --ok:#0b6b49;
+  --warn:#88540c;
+  --err:#b1313d;
+  --focus:#174bbb;
+  --sun:#f39d59;
+  --grid:#d7deeb;
+  --shadow:0 6px 18px #25385808,0 1px 2px #2538580a;
+}
+:root[data-theme="dusk"] {
+  color-scheme:dark;
+  --bg:#211828;
+  --panel:#2c2037;
+  --panel2:#46334e;
+  --card:#34273e;
+  --field:#261c2e;
+  --line:#594365;
+  --fg:#fff4ed;
+  --dim:#d1bccf;
+  --accent:#ffad92;
+  --accent2:#cfb3ff;
+  --on-accent:#341829;
+  --accent-soft:#593447;
+  --ok:#90dfba;
+  --warn:#ffd083;
+  --err:#ff9db4;
+  --focus:#e1c3ff;
+  --sun:#ff816c;
+  --grid:#43304d;
+  --shadow:0 8px 22px #180c231f,0 1px 2px #180c2326;
+}
+@media (prefers-reduced-motion:reduce) {
+  :root { --motion-fast:0ms; --motion-normal:0ms; }
+  *, *::before, *::after { animation:none!important; transition:none!important; scroll-behavior:auto!important; }
+}

@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; frame-src http:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>LoRA 中心 · Bridge Studio</title>
+  <link rel="stylesheet" href="app.css">
+  <script defer src="logic.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
+    <symbol id="lens" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="scanIcon" viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M2 12h20"/></symbol>
+    <symbol id="uploadIcon" viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 4v12m-5-7 5-5 5 5"/></symbol>
+    <symbol id="cube" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></symbol>
+    <symbol id="star" viewBox="0 0 24 24"><path d="m12 2 3 6.5 7 .9-5.1 5 1.3 7-6.2-3.5-6.2 3.5 1.3-7L2 9.4l7-.9z"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="closeIcon" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+  </svg>
+  <header class="topbar">
+    <div class="brand"><span class="mark"><svg><use href="#layers"/></svg></span><h1>LoRA 中心</h1></div>
+    <div class="grow status" id="connection" role="status">读取本地状态中…</div>
+    <button id="reload" class="quiet">刷新</button>
+    <button id="scan"><svg><use href="#scanIcon"/></svg>扫描目录</button>
+    <button id="openInstall" class="primary"><svg><use href="#uploadIcon"/></svg>安装模型</button>
+  </header>
+  <div id="notice" class="notice" role="alert" hidden></div>
+  <div class="layout">
+    <main>
+      <nav id="tabs" aria-label="LoRA 工具">
+        <button data-page="library" aria-current="page">模型库</button>
+        <button data-page="styles">画风</button>
+        <button data-page="sites">网站检索</button>
+        <button data-page="manager">管理器</button>
+        <button data-page="install">安装</button>
+      </nav>
+      <section id="library" class="page">
+        <div class="row heading">
+          <h2>模型库 <span class="count" id="total">—</span></h2>
+          <div class="segments" id="modes" aria-label="清单来源">
+            <button data-mode="auto" aria-pressed="true">自动</button>
+            <button data-mode="local" aria-pressed="false">本地</button>
+            <button data-mode="manager" aria-pressed="false">管理器</button>
+          </div>
+        </div>
+        <form id="find" class="row">
+          <label class="search grow"><svg><use href="#lens"/></svg><input type="search" id="q" placeholder="搜索模型名、标签或 SHA-256" aria-label="搜索模型" maxlength="200"></label>
+          <button type="submit">搜索</button>
+        </form>
+        <div class="row filters">
+          <select id="category" aria-label="分类"><option value="">全部分类</option></select>
+          <label class="filter"><input type="checkbox" id="favorite">收藏</label>
+          <label class="filter"><input type="checkbox" id="duplicates">重复位置</label>
+          <label class="filter"><input type="checkbox" id="missing">失联</label>
+          <button id="reset" class="quiet">重置</button>
+        </div>
+        <p id="libraryHint" class="hint"></p>
+        <div id="selection" class="row selection">
+          <label><input id="all" type="checkbox">本页全选</label>
+          <span id="selected" class="grow">已选 0</span>
+          <button id="unselect" class="quiet">取消选择</button>
+          <button id="addSelected" class="accent" disabled>加入组合栈</button>
+        </div>
+        <div id="results" class="results" aria-live="polite"></div>
+        <div id="pager" class="pager"></div>
+      </section>
+      <section id="styles" class="page" hidden>
+        <div class="row heading"><h2>从画风提取组合</h2><button id="readStyles">刷新画风</button></div>
+        <p class="hint">读取图片入库中的画风。选择一组，核对映射后整组加入，不改画风原文。</p>
+        <div class="row"><select class="grow" id="styleId" aria-label="选择画风"></select><div id="stylePager" class="pager"></div></div>
+        <div id="groups" class="flow"></div>
+      </section>
+      <section id="sites" class="page" hidden>
+        <div class="row heading"><h2>网站检索</h2></div>
+        <p class="hint">仅在搜索时访问所选网站。前往原页下载后，在「安装」中选择文件。</p>
+        <form id="siteForm" class="box flow">
+          <div class="row"><select id="provider" aria-label="网站"><option value="civitai">Civitai</option><option value="huggingface">Hugging Face</option><option value="custom">F 站 · 自定义</option></select>
+            <input class="grow" id="siteQ" aria-label="站点关键词" placeholder="输入模型关键词" required maxlength="160"><button class="primary" id="searchSite" type="submit">搜索</button></div>
+          <label id="templateField" hidden>HTTPS 搜索模板 · 路径或查询中保留一个 {q}<input id="template" maxlength="1500" placeholder="https://example.org/search?q={q}" autocomplete="off"></label>
+        </form>
+        <div class="row subhead"><h3>来源关联目标</h3><button id="pickTarget">选择本地模型</button></div>
+        <div id="target" class="box"></div>
+        <div id="siteResults" class="flow"></div>
+      </section>
+      <section id="manager" class="page" hidden>
+        <div class="row heading"><h2>LoRA 管理器</h2><button id="sync" class="primary">同步清单</button></div>
+        <div class="box flow">
+          <h3 id="managerSummary">尚未同步</h3>
+          <p class="hint" id="managerHint"></p>
+          <div class="row">
+            <a class="button" id="nativeLink" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>新窗口打开 ↗</a>
+            <button id="browseManager">浏览清单</button><button id="rebuild">重建上游索引</button>
+          </div>
+        </div>
+        <p class="hint">清单只读。收藏写回和版本重关联需在已匹配的本地详情中单独确认。上游操作后请重新同步。</p>
+        <div class="row" id="embedTools" hidden><button id="embed">内嵌原生页面</button><button id="reloadFrame" hidden>刷新原生页</button></div>
+        <div id="frameHost"></div>
+      </section>
+      <section id="install" class="page" hidden>
+        <div class="row heading"><h2>安装模型</h2></div>
+        <p id="destination" class="hint"></p>
+        <label class="drop" id="drop"><svg><use href="#uploadIcon"/></svg><strong>选择或拖入一个 .safetensors 文件</strong><span>单文件最大 4 GiB · 暂存校验后再确认安装</span><input id="file" type="file" accept=".safetensors"></label>
+        <div class="box flow">
+          <div id="fileInfo">尚未选择文件</div>
+          <progress id="progress" value="0" max="1" hidden></progress>
+          <div id="uploadInfo" role="status" class="hint">分块仅发送至本机，安装不会覆盖已有文件。</div>
+          <label>目标子目录（可选）<input id="folder" maxlength="240" placeholder="例如：人物/人像 · 留空安装到模型根目录"></label>
+          <div class="row"><button id="stage" disabled>上传并校验</button><button id="commit" class="primary" disabled>确认安装</button><button id="cancel" disabled>取消暂存</button></div>
+        </div>
+      </section>
+    </main>
+    <aside id="stack" aria-label="组合栈">
+      <div class="row heading"><h2><svg><use href="#layers"/></svg>组合栈 <span class="count" id="stackCount">0</span></h2><button id="clear" class="quiet" disabled>清空</button></div>
+      <div id="stackRows"></div>
+      <div class="sendbox flow">
+        <div class="row"><button id="copy" class="grow" disabled>复制 JSON</button><button id="export" class="grow" disabled>导出组合</button></div>
+        <textarea id="copyText" readonly hidden aria-label="手动复制 JSON"></textarea>
+        <div class="row" id="bridgeControls"><select id="sendMode" aria-label="回填方式"><option value="append">追加</option><option value="replace">替换</option></select>
+          <button class="primary grow" id="send" disabled>发送到草稿<svg><use href="#arrow"/></svg></button></div>
+        <p id="sendHint" class="hint">只填入创作台草稿，可撤回。不改默认值，不排队。</p>
+      </div>
+    </aside>
+  </div>
+  <button id="jumpStack" class="mobile primary">组合栈 · 0</button>
+  <dialog id="detail" aria-labelledby="detailTitle"><div class="row dialogHead"><h2 id="detailTitle">模型详情</h2><button class="icon" data-close aria-label="关闭详情"><svg><use href="#closeIcon"/></svg></button></div><div id="detailBody" class="flow"></div></dialog>
+  <dialog id="picker" aria-labelledby="pickTitle"><div class="row dialogHead"><h2 id="pickTitle">选择本地模型</h2><button class="icon" data-close aria-label="关闭选择"><svg><use href="#closeIcon"/></svg></button></div>
+    <form id="pickForm" class="row"><input type="search" id="pickQ" aria-label="查找本地模型" class="grow" placeholder="名称或 SHA-256" maxlength="200"><button type="submit">查找</button></form>
+    <div id="pickRows" class="results"></div><div id="pickPager" class="pager"></div>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

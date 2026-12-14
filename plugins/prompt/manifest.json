@@ -1,0 +1,10 @@
+{
+  "id": "prompt",
+  "name": "提示词",
+  "version": "1.1.0",
+  "api": 2,
+  "description": "编译、校验、随机池",
+  "author": "agent-bridge",
+  "entry": "plugin.py",
+  "min_framework_version": "0.9.0"
+}

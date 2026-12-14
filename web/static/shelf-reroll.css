@@ -1,0 +1,75 @@
+/* Leave the original dialog grid, player and other panel slots alone in browse mode. */
+#shelfLightbox.ms-reroll .ms-view {
+  grid-template-columns:minmax(0,1fr) clamp(370px,38vw,610px);
+}
+#shelfLightbox.ms-reroll #shelfDetailScroll {
+  min-width:0; scroll-padding-block:10px 118px; padding-bottom:0;
+}
+#shelfReroll, #shelfRerollGroups, #shelfReroll .rr-section, #shelfRerollDiff,
+#shelfRerollWarnings, #shelfRerollReceipt, #shelfReroll .rr-stack {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:10px; min-width:0;
+}
+#shelfReroll { font-size:14px; overflow-wrap:anywhere; }
+#shelfReroll :is(h2,h3,pre) { margin:0; }
+#shelfReroll h2 { font-size:18px; margin-right:auto; }
+#shelfReroll h3 { font-size:15px; }
+#shelfReroll .rr-title { border-bottom:1px solid var(--line); padding-bottom:8px; }
+#shelfReroll :is(#shelfRerollMode,#shelfRerollSource,.rr-summary,.rr-part span) { color:var(--dim); font-size:13px; }
+#shelfReroll :is(.rr-warning,#shelfRerollConsent) { color:var(--warn); }
+#shelfReroll :is(.rr-stack,#shelfRerollFeedback,#shelfRerollWarnings,#shelfRerollReceipt,#shelfRerollGroups):empty { display:none; }
+#shelfLightbox #shelfReroll .rr-section {
+  padding:9px 11px 12px; border:1px solid var(--line); border-radius:var(--r-sm); background:var(--panel);
+}
+#shelfReroll .rr-section legend { padding:0 6px; color:var(--accent); font-weight:650; }
+#shelfReroll .rr-row { min-width:0; }
+#shelfReroll label { display:flex; gap:7px; align-items:center; }
+#shelfReroll .rr-label { gap:4px; margin-bottom:5px; }
+#shelfReroll .rr-label label { flex:1 1 88px; }
+#shelfLightbox #shelfReroll :is(.rr-label,.rr-part,.rr-value) button {
+  background:transparent; border:1px solid var(--line); color:var(--accent2); padding:5px 9px;
+}
+#shelfReroll :is(.rr-label,.rr-part,.rr-value) button:hover { border-color:var(--accent); }
+#shelfReroll :is(input,select,textarea) { font-variant-numeric:tabular-nums; }
+#shelfReroll input[inputmode=numeric] { font-family:Consolas,monospace; }
+#shelfReroll :is(input,select,textarea)[aria-invalid=true] { border-color:var(--err); }
+#shelfReroll textarea { min-height:64px; }
+#shelfReroll .rr-lora { padding:7px 0; border-top:1px solid var(--line); }
+#shelfReroll :is(.rr-part,.rr-value) {
+  display:grid; align-items:center; grid-template-columns:minmax(0,1fr) auto; gap:5px; margin-block:5px;
+}
+#shelfReroll .rr-part :is(input,textarea), #shelfReroll .rr-value pre { grid-column:1/-1; }
+#shelfReroll pre {
+  font:13px/1.55 ui-monospace,Consolas,monospace; user-select:text; white-space:pre-wrap;
+  overflow:auto; max-height:15rem; min-width:0; padding:8px; border-radius:6px; background:var(--field);
+}
+#shelfReroll .rr-change { border-left:3px solid var(--accent2); padding-left:9px; }
+#shelfRerollDiff { margin:7px 0 12px; }
+#shelfRerollConsent { align-items:flex-start; padding:10px; background:var(--panel); border-radius:var(--r-sm); }
+#shelfReroll .rr-footer {
+  position:sticky; bottom:0; z-index:1; padding:9px 0 calc(12px + env(safe-area-inset-bottom));
+  background:var(--card); border-top:1px solid var(--line);
+}
+#shelfRerollStatus { margin-bottom:7px; max-height:5rem; overflow:auto; }
+#shelfLightbox #shelfRerollQueue { margin-left:auto; }
+#shelfLightbox #shelfReroll .rr-footer button { min-height:42px; }
+#queueRerollReceipts { max-height:19rem; overflow:auto; }
+#queueRerollReceipts :is(span,code) { user-select:text; overflow-wrap:anywhere; min-width:0; }
+@media (max-width:740px) {
+  #shelfLightbox.ms-reroll .ms-view {
+    grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,24%) minmax(0,1fr);
+    grid-template-areas:'bar' 'stage' 'details';
+  }
+  #shelfLightbox.ms-reroll #shelfDetailScroll { padding:10px 10px 0; border:0; }
+  #shelfLightbox #shelfReroll :is(input:not([type=checkbox]),textarea,select) { font-size:16px; }
+  #shelfLightbox #shelfReroll :is(button,.rr-footer button,.rr-label button,.rr-value button,.rr-part button),
+  #shelfLightbox #shelfRerollOpen { min-height:44px; min-width:44px; }
+  #shelfLightbox #shelfReroll .rr-label label { flex-basis:100%; }
+}
+@media (max-height:520px) and (orientation:landscape) {
+  #shelfLightbox.ms-reroll .ms-view {
+    grid-template-columns:minmax(0,1fr) minmax(min(100%,290px),53%);
+    grid-template-rows:auto minmax(0,1fr); grid-template-areas:'bar bar' 'stage details';
+  }
+  #shelfReroll .rr-footer { position:static; }
+}
+@media (max-height:400px) { #shelfReroll .rr-footer { position:static; } }

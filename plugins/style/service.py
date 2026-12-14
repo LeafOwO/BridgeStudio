@@ -1,0 +1,699 @@
+"""画风预设：一条命令切换整条画风链。
+
+一个画风 = 目标工作流 + LoRA 栈 + 该工作流的参数覆盖。
+存 `.state/presets/style.json`：
+
+    {
+      "赛璐璐": {
+        "workflow": "anima2d",
+        "extends": "动漫底子",          // 可选：继承另一条画风的栈和参数
+        "lora": "a:0.8,b:0.5",         // 可选：整栈替换（字符串或列表，写了就不看 extends 的栈）
+        "lora_remove": ["线条"],        // 可选：从继承结果里摘掉
+        "lora_add": {"平涂": 0.7},      // 可选：加一条 / 改权重
+        "params": {"quality_prefix": "..."},   // 可选：字段级覆盖（steps / cfg / negative ...）
+        "created": 1764...,
+      }
+    }
+
+为什么要有 extends + lora_add / lora_remove：
+LoRA 链通常是「公共底子 + 一条画风件」。每条画风都抄一遍 12 条，改底子时就要改 12 份；
+继承之后底子只维护一处，画风只写差异。
+
+撤销：每次 `use` 前把目标工作流会被覆盖的 defaults 存进 `style.undo.json`，
+`style undo` 原样还回去（原来没有的键就删掉，回到 graph 里的值）。
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+from agentbridge import config, registry
+from agentbridge.output import CliError, E_BAD_PARAM, E_NOT_FOUND, emit_ok
+
+FILE_NAME = "style.json"
+UNDO_NAME = "style.undo.json"
+
+
+# ---------------- 存储 ----------------
+
+def _path() -> Path:
+    return config.state_dir("presets") / FILE_NAME
+
+
+def _undo_path() -> Path:
+    return config.state_dir("presets") / UNDO_NAME
+
+
+def _load() -> dict:
+    f = _path()
+    if not f.exists():
+        return {}
+    try:
+        data = json.loads(f.read_text(encoding="utf-8-sig"))
+        return data if isinstance(data, dict) else {}
+    except Exception as exc:
+        raise CliError(E_BAD_PARAM, f"画风文件不是合法 JSON：{f}", hint=str(exc))
+
+
+def _save(data: dict) -> Path:
+    f = _path()
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(f)
+    return f
+
+
+def _load_json(f: Path) -> dict:
+    if not f.exists():
+        return {}
+    try:
+        return json.loads(f.read_text(encoding="utf-8-sig")) or {}
+    except Exception:
+        return {}
+
+
+# ---------------- 解析 ----------------
+
+def _upsert(entries: list[dict], name: str, value) -> None:
+    """加一条或改权重。value 可以是数字，也可以是 {strength, clipStrength, active}。"""
+    name = str(name).strip()
+    if not name:
+        raise CliError(E_BAD_PARAM, "LoRA 名不能为空")
+    if isinstance(value, dict):
+        strength = float(value.get("strength", 1.0))
+        clip = float(value.get("clipStrength", strength))
+        active = bool(value.get("active", True))
+    else:
+        strength = float(value)
+        clip = strength
+        active = True
+    for e in entries:
+        if str(e.get("name") or "").lower() == name.lower():
+            e["strength"] = strength
+            e["clipStrength"] = clip
+            e["active"] = active
+            return
+    entries.append({
+        "name": name,
+        "strength": strength,
+        "clipStrength": clip,
+        "active": active,
+    })
+
+
+def resolve_style(name: str, _chain: tuple[str, ...] = ()) -> dict:
+    """展开继承链，得到最终 {workflow, lora, params, chain}。"""
+    data = _load()
+    if name not in data:
+        raise CliError(
+            E_NOT_FOUND,
+            f"没有名为 {name} 的画风",
+            data={"available": sorted(data)},
+        )
+    if name in _chain:
+        raise CliError(E_BAD_PARAM, f"画风继承成环：{' → '.join([*_chain, name])}")
+
+    item = data[name]
+    parent_name = str(item.get("extends") or "").strip()
+    parent = resolve_style(parent_name, (*_chain, name)) if parent_name else None
+    out_chain = [*(parent or {}).get("chain", []), name]
+
+    workflow = str(item.get("workflow") or (parent or {}).get("workflow") or "").strip()
+
+    if item.get("lora") is not None:
+        entries = registry.parse_lora_specs(item["lora"])
+    else:
+        entries = [dict(e) for e in (parent or {}).get("lora", [])]
+
+    remove = {str(x).strip().lower() for x in (item.get("lora_remove") or []) if str(x).strip()}
+    if remove:
+        entries = [e for e in entries if str(e.get("name") or "").lower() not in remove]
+
+    for lname, value in (item.get("lora_add") or {}).items():
+        _upsert(entries, lname, value)
+
+    params = dict((parent or {}).get("params") or {})
+    params.update({k: v for k, v in (item.get("params") or {}).items() if v is not None})
+
+    return {
+        "name": name,
+        "workflow": workflow,
+        "extends": parent_name or None,
+        "chain": out_chain,
+        "lora": entries,
+        "params": params,
+    }
+
+
+def _stack_key(entries: list[dict]) -> tuple:
+    out = []
+    for e in entries:
+        if not e.get("active", True):
+            continue
+        out.append((
+            str(e.get("name") or "").lower(),
+            round(float(e.get("strength", 1.0)), 3),
+            round(float(e.get("clipStrength", e.get("strength", 1.0))), 3),
+        ))
+    return tuple(sorted(out))
+
+
+# ---------------- 查询 ----------------
+
+def list_styles(workflow: str | None = None) -> list[dict]:
+    data = _load()
+    rows = []
+    for name in data:
+        row = {"name": name, "workflow": data[name].get("workflow"), "created": data[name].get("created")}
+        try:
+            r = resolve_style(name)
+            row.update(
+                workflow=r["workflow"],
+                extends=r["extends"],
+                chain=r["chain"],
+                lora_count=len(r["lora"]),
+                param_keys=sorted(r["params"]),
+            )
+        except CliError as exc:
+            row.update(error=exc.message)
+        if workflow and row.get("workflow") not in (None, "", workflow):
+            continue
+        rows.append(row)
+    rows.sort(key=lambda x: (x.get("workflow") or "", x["name"]))
+    return rows
+
+
+def match_current(workflow: str) -> list[str]:
+    """当前工作流栈正好等于哪些画风（只比栈，不比参数）。"""
+    spec = registry.get(workflow)
+    from agentbridge.services import lora as lora_svc
+
+    entries, _src = lora_svc.current_stack(spec)
+    key = _stack_key(entries)
+    hits = []
+    for name in _load():
+        try:
+            r = resolve_style(name)
+        except CliError:
+            continue
+        if r["workflow"] == workflow and _stack_key(r["lora"]) == key:
+            hits.append(name)
+    return hits
+
+
+def check_lora_names(entries: list[dict]) -> list[str]:
+    """返回工程里找不到的 LoRA 名（按 name 或 rel 匹配，大小写不敏感）。"""
+    from agentbridge.services import lora as lora_svc
+
+    try:
+        known = lora_svc.scan_loras(source="fs")
+    except CliError:
+        return []
+    names = {str(i.get("name") or "").lower() for i in known}
+    rels = {str(i.get("rel") or "").lower() for i in known}
+    unknown = []
+    for e in entries:
+        n = str(e.get("name") or "").lower()
+        if n and n not in names and n not in rels:
+            unknown.append(e.get("name"))
+    return unknown
+
+
+# ---------------- 写入 ----------------
+
+def _field_keys(spec: dict) -> set[str]:
+    return set(registry.field_map(spec))
+
+
+def _snapshot_defaults(defaults: dict, keys: list[str]) -> dict:
+    return {
+        "set": {k: defaults[k] for k in keys if k in defaults},
+        "remove": [k for k in keys if k not in defaults],
+    }
+
+
+def _write_undo(workflow: str, style_name: str, snap: dict) -> None:
+    data = _load_json(_undo_path())
+    data[workflow] = {"style": style_name, "ts": int(time.time()), **snap}
+    f = _undo_path()
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(f)
+
+
+def apply_style(name: str, workflow: str | None = None, dry_run: bool = False) -> dict:
+    r = resolve_style(name)
+    wf = str(workflow or r["workflow"] or "").strip()
+    if not wf:
+        raise CliError(
+            E_BAD_PARAM,
+            f"画风 {name} 没有绑定工作流",
+            hint="保存时加 --wf，或应用时用 --wf 指定。",
+        )
+    spec = registry.get(wf)
+    known = _field_keys(spec)
+    unknown = [k for k in r["params"] if k not in known]
+    if unknown:
+        raise CliError(
+            E_BAD_PARAM,
+            f"画风 {name} 里的参数在工作流 {wf} 上不存在：{', '.join(unknown)}",
+            hint="可用参数：" + ", ".join(sorted(known)),
+        )
+
+    stack = registry.dump_lora_specs(r["lora"])
+    touched = ["lora_stack", *r["params"]]
+    old_defaults = dict(spec.get("defaults") or {})
+    snap = _snapshot_defaults(old_defaults, touched)
+
+    if dry_run:
+        return {
+            "name": name, "workflow": wf, "dry_run": True,
+            "lora_count": len(stack), "params": r["params"],
+            "before": snap["set"], "undo": snap,
+        }
+
+    def mutate(data: dict) -> None:
+        defaults = data.setdefault("defaults", {})
+        defaults["lora_stack"] = stack
+        for k, v in r["params"].items():
+            defaults[k] = v
+
+    registry.update_spec_file(wf, mutate)
+    _write_undo(wf, name, snap)
+
+    return {
+        "name": name,
+        "workflow": wf,
+        "lora_count": len(stack),
+        "lora": [{"name": e["name"], "strength": e["strength"]} for e in stack],
+        "params": r["params"],
+        "chain": r["chain"],
+        "undo": snap,
+    }
+
+
+def undo_style(workflow: str) -> dict:
+    data = _load_json(_undo_path())
+    if workflow not in data:
+        raise CliError(E_NOT_FOUND, f"{workflow} 没有可撤销的切换记录")
+    rec = data[workflow]
+    registry.get(workflow)  # 确认工作流仍存在
+
+    def mutate(d: dict) -> None:
+        defaults = d.setdefault("defaults", {})
+        for k, v in (rec.get("set") or {}).items():
+            defaults[k] = v
+        for k in rec.get("remove") or []:
+            defaults.pop(k, None)
+
+    registry.update_spec_file(workflow, mutate)
+    data.pop(workflow, None)
+    f = _undo_path()
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(f)
+    return {"workflow": workflow, "restored": rec.get("style"), "keys": sorted((rec.get("set") or {}).keys())}
+
+
+def save_style(
+    name: str,
+    workflow: str | None = None,
+    extends: str | None = None,
+    keys: list[str] | None = None,
+) -> dict:
+    """把工作流当前状态存成画风：LoRA 栈必存，params 按 keys 抓当前值。"""
+    wf = str(workflow or config.load().get("default_workflow") or "").strip()
+    if not wf:
+        raise CliError(E_BAD_PARAM, "保存画风需要 --wf")
+    spec = registry.get(wf)
+    from agentbridge.services import lora as lora_svc
+
+    entries, _src = lora_svc.current_stack(spec)
+    item: dict = {
+        "workflow": wf,
+        "lora": registry.dump_lora_specs(entries),
+        "created": int(time.time()),
+    }
+    if extends:
+        item["extends"] = extends
+    if keys:
+        current = {}
+        try:
+            desc = registry.describe(spec, full=True)
+            current = {f["key"]: f.get("default") for f in desc.get("fields", [])}
+        except Exception:
+            pass
+        item["params"] = {
+            k: current[k] for k in keys
+            if k in current and current[k] not in (None, "")
+        }
+
+    data = _load()
+    data[name] = item
+    _save(data)
+    return {"name": name, "workflow": wf, "lora_count": len(entries), "params": sorted((item.get("params") or {}))}
+
+
+def define_style(
+    name: str,
+    workflow: str | None = None,
+    stack: str | None = None,
+    extends: str | None = None,
+    params: dict | None = None,
+    add: list[str] | None = None,
+    remove: list[str] | None = None,
+) -> dict:
+    """按参数定义 / 局部修改一条画风（没给的字段保持原样）。"""
+    data = _load()
+    item = dict(data.get(name) or {})
+    if workflow:
+        item["workflow"] = workflow
+    if extends is not None:
+        item["extends"] = extends or None
+    if stack is not None:
+        item["lora"] = stack
+    if params:
+        merged = dict(item.get("params") or {})
+        merged.update(params)
+        item["params"] = merged
+    if add:
+        merged_add = dict(item.get("lora_add") or {})
+        for raw in add:
+            lname, _, weight = raw.rpartition(":")
+            if not lname:  # 没写权重：整条当名字，权重 1.0
+                lname, weight = raw, "1.0"
+            merged_add[lname.strip()] = float(weight)
+        item["lora_add"] = merged_add
+    if remove:
+        merged_rm = list(item.get("lora_remove") or [])
+        for lname in remove:
+            if lname not in merged_rm:
+                merged_rm.append(lname)
+        item["lora_remove"] = merged_rm
+    if not item.get("workflow") and not item.get("extends"):
+        raise CliError(E_BAD_PARAM, "新建画风至少要给 --wf 或 --extends")
+    item.setdefault("created", int(time.time()))
+    data[name] = item
+    _save(data)
+    return {"name": name, "saved": sorted(item), "count": len(data)}
+
+
+def delete_style(name: str) -> dict:
+    data = _load()
+    if name not in data:
+        raise CliError(E_NOT_FOUND, f"没有名为 {name} 的画风", data={"available": sorted(data)})
+    data.pop(name)
+    _save(data)
+    return {"removed": name, "count": len(data)}
+
+
+def export_styles(names: list[str] | None = None) -> dict:
+    data = _load()
+    if names:
+        data = {k: v for k, v in data.items() if k in names}
+    return {"styles": data, "count": len(data)}
+
+
+def import_styles(payload: dict, overwrite: bool = True) -> dict:
+    incoming = payload.get("styles") if isinstance(payload, dict) and "styles" in payload else payload
+    if not isinstance(incoming, dict):
+        raise CliError(E_BAD_PARAM, "导入内容必须是 {名字: 画风} 形式的对象")
+    data = _load()
+    added, skipped = [], []
+    for name, item in incoming.items():
+        if not isinstance(item, dict):
+            skipped.append(name)
+            continue
+        if name in data and not overwrite:
+            skipped.append(name)
+            continue
+        data[name] = item
+        added.append(name)
+    _save(data)
+    return {"added": added, "skipped": skipped, "count": len(data)}
+
+
+# ---------------- CLI ----------------
+
+def _parse_params(raw: list[str] | None) -> dict:
+    out: dict = {}
+    for pair in raw or []:
+        key, sep, value = pair.partition("=")
+        if not sep or not key.strip():
+            raise CliError(E_BAD_PARAM, f"--param 要写成 key=value，收到 {pair!r}")
+        out[key.strip()] = value
+    return out
+
+
+def register(sub, root):
+    p = sub.add_parser("style", help="画风：list / show / use / save / set / undo / rm / 导入导出")
+    sp = p.add_subparsers(dest="style_action", required=True)
+
+    a = sp.add_parser("ls", aliases=["list"], help="列出画风")
+    a.add_argument("--wf", help="只看某个工作流的")
+    a.add_argument("--human", action="store_true")
+    a.set_defaults(handler=_run_ls)
+
+    b = sp.add_parser("show", help="看一条画风展开后的样子")
+    b.add_argument("name")
+    b.add_argument("--check", action="store_true", help="校验 LoRA 名是否都存在")
+    b.add_argument("--human", action="store_true")
+    b.set_defaults(handler=_run_show)
+
+    c = sp.add_parser("use", help="一键切换画风（写进工作流 defaults，下次出图生效）")
+    c.add_argument("name")
+    c.add_argument("--wf", help="覆盖画风里绑定的工作流")
+    c.add_argument("--dry-run", action="store_true", help="只看会改成什么，不落盘")
+    c.add_argument("--check", action="store_true", help="先校验 LoRA 名，缺了就报错")
+    c.add_argument("--human", action="store_true")
+    c.set_defaults(handler=_run_use)
+
+    d = sp.add_parser("undo", help="撤回到上一次切换之前")
+    d.add_argument("--wf", required=True)
+    d.add_argument("--human", action="store_true")
+    d.set_defaults(handler=_run_undo)
+
+    e = sp.add_parser("save", help="把工作流当前状态存成画风")
+    e.add_argument("name")
+    e.add_argument("--wf")
+    e.add_argument("--extends")
+    e.add_argument("--keys", help="顺带抓哪些参数当前值，例：positive,negative,steps,cfg")
+    e.add_argument("--human", action="store_true")
+    e.set_defaults(handler=_run_save)
+
+    f = sp.add_parser("set", help="手工定义 / 局部修改画风")
+    f.add_argument("name")
+    f.add_argument("--wf")
+    f.add_argument("--stack", help='整栈，例："a:0.8,b:0.5"')
+    f.add_argument("--extends")
+    f.add_argument("--param", action="append", metavar="K=V", help="字段覆盖，可重复")
+    f.add_argument("--add", action="append", metavar="NAME[:S]", help="加/改一条 LoRA，可重复")
+    f.add_argument("--rm", action="append", metavar="NAME", help="摘掉一条 LoRA，可重复")
+    f.add_argument("--human", action="store_true")
+    f.set_defaults(handler=_run_set)
+
+    g = sp.add_parser("rm", help="删除画风")
+    g.add_argument("name")
+    g.add_argument("--human", action="store_true")
+    g.set_defaults(handler=_run_rm)
+
+    h = sp.add_parser("export", help="导出到 JSON")
+    h.add_argument("--out", required=True)
+    h.add_argument("--human", action="store_true")
+    h.set_defaults(handler=_run_export)
+
+    i = sp.add_parser("import", help="从 JSON 导入")
+    i.add_argument("file")
+    i.add_argument("--no-overwrite", action="store_true")
+    i.add_argument("--human", action="store_true")
+    i.set_defaults(handler=_run_import)
+
+
+def _run_ls(args) -> int:
+    rows = list_styles(args.wf)
+    human = "\n".join(
+        f"{r['name']:<18} {str(r.get('workflow') or '-'):<12} LoRA {r.get('lora_count', '?'):<3} "
+        f"参数 {','.join(r.get('param_keys') or []) or '-'}"
+        + (f"  [!] {r['error']}" if r.get("error") else "")
+        for r in rows
+    ) or "（没有画风，先用 style save / style set 建一条）"
+    emit_ok({"count": len(rows), "styles": rows}, human=human, as_json=not args.human)
+    return 0
+
+
+def _run_show(args) -> int:
+    r = resolve_style(args.name)
+    if args.check:
+        r["unknown_loras"] = check_lora_names(r["lora"])
+    human = (
+        f"画风 {r['name']} → {r['workflow'] or '(未绑定)'}\n"
+        f"继承链：{' → '.join(r['chain'])}\n"
+        f"LoRA（{len(r['lora'])}）：\n"
+        + "\n".join(f"  {e['name']}:{e['strength']} active={e.get('active', True)}" for e in r["lora"])
+        + (f"\n参数：{json.dumps(r['params'], ensure_ascii=False)}" if r["params"] else "")
+        + (f"\n⚠ 找不到：{', '.join(r['unknown_loras'])}" if r.get("unknown_loras") else "")
+    )
+    emit_ok(r, human=human, as_json=not args.human)
+    return 0
+
+
+def _run_use(args) -> int:
+    if args.check:
+        r = resolve_style(args.name)
+        unknown = check_lora_names(r["lora"])
+        if unknown:
+            raise CliError(
+                E_NOT_FOUND,
+                f"画风 {args.name} 里有找不到的 LoRA：{', '.join(unknown)}",
+                hint="用 `style show <名字> --check` 看全量，改完再切。",
+            )
+    res = apply_style(args.name, args.wf, dry_run=args.dry_run)
+    human = (
+        f"[{'预演' if args.dry_run else '已切换'}] {args.name} → {res['workflow']}"
+        f"（{res['lora_count']} 条 LoRA"
+        + (f"，参数 {', '.join(sorted(res['params']))}" if res["params"] else "")
+        + "）"
+        + ("" if args.dry_run else "\n下次出图生效；改错了用 `style undo --wf " + res["workflow"] + "`")
+    )
+    emit_ok(res, human=human, as_json=not args.human)
+    return 0
+
+
+def _run_undo(args) -> int:
+    res = undo_style(args.wf)
+    emit_ok(res, human=f"已撤销 {args.wf} 的上一次切换（{res['restored']}）", as_json=not args.human)
+    return 0
+
+
+def _run_save(args) -> int:
+    keys = [k.strip() for k in (args.keys or "").split(",") if k.strip()]
+    res = save_style(args.name, args.wf, args.extends, keys or None)
+    emit_ok(
+        res,
+        human=f"已保存画风 {args.name} → {res['workflow']}（{res['lora_count']} 条 LoRA）",
+        as_json=not args.human,
+    )
+    return 0
+
+
+def _run_set(args) -> int:
+    res = define_style(
+        args.name, args.wf, args.stack, args.extends,
+        _parse_params(args.param), args.add, args.rm,
+    )
+    emit_ok(res, human=f"画风 {args.name} 已更新", as_json=not args.human)
+    return 0
+
+
+def _run_rm(args) -> int:
+    res = delete_style(args.name)
+    emit_ok(res, human=f"已删除画风 {res['removed']}", as_json=not args.human)
+    return 0
+
+
+def _run_export(args) -> int:
+    res = export_styles()
+    out = Path(args.out)
+    out.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+    emit_ok(
+        {"count": res["count"], "out": str(out.resolve())},
+        human=f"已导出 {res['count']} 条画风 → {args.out}",
+        as_json=not args.human,
+    )
+    return 0
+
+
+def _run_import(args) -> int:
+    fp = Path(args.file)
+    if not fp.exists():
+        raise CliError(E_NOT_FOUND, f"找不到文件：{fp}")
+    payload = json.loads(fp.read_text(encoding="utf-8-sig"))
+    res = import_styles(payload, overwrite=not args.no_overwrite)
+    emit_ok(
+        res,
+        human=f"新增 {len(res['added'])} 条，跳过 {len(res['skipped'])} 条",
+        as_json=not args.human,
+    )
+    return 0
+
+
+# ---------------- Web 路由 ----------------
+
+def _q(query: dict, key: str) -> str:
+    return (query.get(key) or [""])[0]
+
+
+def _api_list(query):
+    wf = _q(query, "wf") or None
+    items = list_styles(wf)
+    workflows = sorted({i["workflow"] for i in items if i.get("workflow")})
+    current = {}
+    for w in workflows:
+        try:
+            current[w] = match_current(w)
+        except Exception:
+            current[w] = []
+    return {"items": items, "workflows": workflows, "current": current}
+
+
+def style_text(payload):
+    from agentbridge import plugins
+    if not plugins.can_write():
+        raise CliError('forbidden', '仅管理员可查看画风文本')
+    name = payload.get('name')
+    if not isinstance(name, str) or not name.strip() or len(name) > 512:
+        raise CliError(E_BAD_PARAM, '请选择一条有效的画风')
+    style = resolve_style(name)
+    # 仅投影可读文本。不要把模型文件名、未识别参数或整份工作流给翻译器。
+    params = style['params']
+    parts = []
+    for key in ('quality_prefix', 'positive', 'positive_prompt', 'prompt', 'style_prompt',
+                'prefix', 'suffix', 'negative', 'negative_prompt'):
+        text = params.get(key)
+        if isinstance(text, str) and text.strip() and text.strip() not in parts:
+            parts.append(text.strip())
+    return {'name': name, 'text': '\n'.join(parts) or name}
+
+
+def _api_use(query, body):
+    name = str((body or {}).get("name") or _q(query, "name")).strip()
+    if not name:
+        raise CliError(E_BAD_PARAM, "name 必填")
+    return apply_style(name, (body or {}).get("workflow") or _q(query, "wf") or None)
+
+
+def _api_undo(query, body):
+    wf = str((body or {}).get("workflow") or _q(query, "wf")).strip()
+    if not wf:
+        raise CliError(E_BAD_PARAM, "workflow 必填")
+    return undo_style(wf)
+
+
+def _api_save(query, body):
+    body = body or {}
+    name = str(body.get("name") or "").strip()
+    if not name:
+        raise CliError(E_BAD_PARAM, "name 必填")
+    keys = body.get("keys") or None
+    if isinstance(keys, str):
+        keys = [k.strip() for k in keys.split(",") if k.strip()]
+    return save_style(name, body.get("workflow"), body.get("extends"), keys)
+
+
+def _api_delete(query, body):
+    name = str((body or {}).get("name") or "").strip()
+    if not name:
+        raise CliError(E_BAD_PARAM, "name 必填")
+    return delete_style(name)
+
+
+def register_routes(ctx) -> None:
+    ctx.register_route("GET", "/api/style/list", _api_list)
+    ctx.register_route("GET", "/api/style/text", lambda query: style_text({'name': _q(query, 'name')}))
+    ctx.register_capability('style.text', style_text, title='读取画风文本', kind='source', admin_only=True)
+    ctx.register_route("POST", "/api/style/use", _api_use)
+    ctx.register_route("POST", "/api/style/undo", _api_undo)
+    ctx.register_route("POST", "/api/style/save", _api_save)
+    ctx.register_route("POST", "/api/style/delete", _api_delete)

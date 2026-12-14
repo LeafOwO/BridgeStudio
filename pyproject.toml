@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-bridge"
+version = "0.14.0"
+description = "给本地 AI 用的 ComfyUI 控制层：CLI + 零依赖 Web 面板 + 插件"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["requests==2.34.2"]
+
+[project.optional-dependencies]
+media = ["Pillow==12.3.0", "segno>=1.6"]
+
+
+
+[project.scripts]
+comfyctl = "agentbridge.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "py" }
+
+[tool.setuptools.packages.find]
+where = ["py"]
+include = ["agentbridge*"]
+
+# 说明：本项目是"目录即应用"（web/、plugins/、workflows/、pools/ 都在项目根下），
+# 因此只支持可编辑安装：
+#
+#     pip install -e .
+#     comfyctl status
+#
+# 普通 `pip install .` 会把代码装进 site-packages，但找不到项目根下的
+# web/plugins/workflows。真要用普通安装，请同时设置 AGENT_BRIDGE_ROOT
+# 指向解压后的项目目录。
