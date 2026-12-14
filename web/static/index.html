@@ -287,8 +287,7 @@ try{
           <select id="defWfSel" style="flex:1"></select>
           <button class="primary" id="defWfSave">设为默认</button>
         </div>
-        <div class="hint" id="defWfHint">打开面板时默认选它。内置四张 AI 专用图放在
-          <code>workflows/_builtin/</code>，想改就复制到 <code>workflows/custom/</code> 用同名覆盖（优先级最高）。</div>
+        <div class="hint" id="defWfHint">打开面板时默认选它。当前公开包不内置工作流；请先在「配置工作流」导入自己的 ComfyUI 工作流，再在这里选默认工作流，也可以不设。</div>
       </div>
 
       <div class="card" id="civitaiAccountCard" hidden>
@@ -412,7 +411,10 @@ try{
     <div class="step">
       <h3>① ComfyUI 目录</h3>
       <div id="comfyList"></div>
-      <input id="comfyManual" placeholder="或手动输入 ComfyUI 所在目录" style="margin-top:8px">
+      <div class="row" style="margin-top:8px">
+        <input id="comfyManual" placeholder="或手动输入 ComfyUI 所在目录" style="flex:1;min-width:200px">
+        <button id="comfyManualScan" type="button">扫描此目录</button>
+      </div>
     </div>
 
     <div class="step">
@@ -433,7 +435,13 @@ try{
       <div class="row" style="margin-bottom:8px">
         <button id="selAll">全选当前</button><button id="selNone">全不选</button>
         <button id="rescan">重新扫描</button>
+        <button id="wfFilePick" type="button">选择工作流文件</button>
       </div>
+      <input type="file" id="wfFile" accept=".json,application/json" multiple hidden>
+      <div id="wfDrop" style="border:1px dashed var(--line);border-radius:8px;padding:10px;margin-bottom:8px;color:var(--dim);font-size:13px;text-align:center">
+        把 ComfyUI 工作流 .json 拖到这里（可多选，单个 ≤20MB）
+      </div>
+      <div id="wfImportResults" class="list"></div>
       <div id="wfList"></div>
       <div class="hint" id="wfMeta"></div>
       <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
@@ -441,7 +449,7 @@ try{
         <label class="hint" style="display:flex;align-items:center;gap:6px;white-space:nowrap">
           <input type="checkbox" id="wfOverwrite" style="width:auto">覆盖同名 id
         </label>
-        <button id="wfImport">导入这个文件</button>
+        <button id="wfImport">导入此路径</button>
       </div>
     </div>
 
@@ -455,7 +463,7 @@ try{
       <h3>⑤ 默认工作流</h3>
       <select id="defaultWf"></select>
       <div class="hint" id="defaultWfHint">
-        打开面板时默认选它。内置四张 AI 专用图（加速 / 非加速各两张），也可以选你自己导入的，或先不设。
+        打开面板时默认选它。当前公开包不内置工作流；导入自己的 ComfyUI 工作流后可选它作默认，或选「稍后再说（不设默认）」。
       </div>
       <div class="hint" id="defaultWfWarn" style="color:var(--warn)"></div>
     </div>
@@ -582,8 +590,8 @@ try{
 <script src="/static/shelf-library.js" defer></script>
 <script src="/static/shelf-reroll.js" defer></script>
 <script src="/static/presets-lora.js" defer></script>
-<script src="/static/settings.js" defer></script>
 <script src="/static/setup.js" defer></script>
+<script src="/static/settings.js" defer></script>
 <script src="/static/desk.js" defer></script>
 <script src="/static/app.js" defer></script>
 <script src="/static/panel.js" defer></script>

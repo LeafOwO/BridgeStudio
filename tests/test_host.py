@@ -182,6 +182,23 @@ class HostTests(unittest.TestCase):
             self.assertEqual(value['count'], 1)
 
 
+    def test_me_reports_session_role_and_scope(self):
+        viewer = self.server._new_session('viewer')
+        self.addCleanup(self.server._revoke_session, viewer)
+        status, _, body = self._local_request('/api/me?t=' + viewer)
+        self.assertEqual(status, 200)
+        data = json.loads(body)['data']
+        self.assertEqual((data['role'], data['admin'], data['viewer'], data['local_admin']),
+                         ('viewer', False, True, False))
+        admin = self.server._new_session('admin')
+        self.addCleanup(self.server._revoke_session, admin)
+        status, _, body = self._local_request('/api/me?t=' + admin)
+        self.assertEqual(status, 200)
+        data = json.loads(body)['data']
+        self.assertEqual((data['role'], data['admin'], data['local_admin']),
+                         ('admin', True, True))
+        self.assertEqual(self._local_request('/api/me')[0], 401)
+
     def test_malformed_workflow_and_numeric_validation(self):
         from agentbridge import registry
         from agentbridge.output import CliError

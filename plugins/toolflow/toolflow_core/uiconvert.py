@@ -97,6 +97,7 @@ def convert(ui: dict, object_info: dict, *, strict: bool = True) -> dict:
         "dropped_links": 0, "empty_bypass": 0,
     }
     warnings: list[str] = []
+    blocking_warning = False
     unsupported: list[dict] = []
     missing: set[str] = set()
     bypass_nodes: list[dict] = []
@@ -239,6 +240,7 @@ def convert(ui: dict, object_info: dict, *, strict: bool = True) -> dict:
                 stats["dropped_links"] += 1
                 if _input_kind(info, name) == "required":
                     dropped_required = True
+                    blocking_warning = True
                     warnings.append(f"节点 {nid} 的必填输入 {name} 链路断开")
                 else:
                     warnings.append(f"节点 {nid} 的可选输入 {name} 链路断开（bypass/mute）")
@@ -290,13 +292,14 @@ def convert(ui: dict, object_info: dict, *, strict: bool = True) -> dict:
             "_meta": {"title": n.get("title") or typ},
         }
         if dropped_required:
+            blocking_warning = True
             warnings.append(f"节点 {nid} 有必填输入缺失，导入后无法运行")
 
     stats["api_nodes"] = len(api)
     stats["empty_bypass"] = sum(
         1 for n in api.values() if n.get("_meta", {}).get("_bypass")
     )
-    blocking = bool(missing) or any("必填输入" in w for w in warnings) or stats["empty_bypass"] > 0
+    blocking = bool(missing) or blocking_warning or stats["empty_bypass"] > 0
     status = "blocked" if blocking else "ok"
     if strict and status != "ok":
         return {

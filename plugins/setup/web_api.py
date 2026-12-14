@@ -78,6 +78,23 @@ def api_setup_import(web, q, body):
     from agentbridge.services import setup as st
 
     body = body if isinstance(body, dict) else {}
+    text = body.get("text")
+    if text is not None and text != "":
+        if not plugins.is_loopback(plugins.current_remote()):
+            return web.err("forbidden", "工作流上传导入只允许本机管理员操作", status=403)
+        try:
+            res = st.import_upload(
+                text,
+                filename=body.get("filename"),
+                wf_id=str(body.get("id") or "").strip() or None,
+                name=str(body.get("name") or "").strip() or None,
+                lora_loader=str(body.get("lora_loader") or "").strip() or None,
+                overwrite=bool(body.get("overwrite")),
+            )
+        except CliError as exc:
+            return web.err(exc.code, exc.message, exc.hint)
+        return web.ok(res)
+
     path = str(body.get("path") or "").strip()
     if not path:
         return web.err("bad_param", "缺少 path（工作流 .json 的完整路径）")

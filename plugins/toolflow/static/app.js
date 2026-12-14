@@ -3,14 +3,15 @@
   const state = {
     wf: "", analysis: null, caps: [], promptSinks: [], styleSinks: [],
     role: null, readOnly: false, backups: [], backupsFor: "",
+    impFilename: "", autoId: "",
   };
 
   // 框架对 viewer 的所有非 GET 请求直接 403，写按钮必须在渲染前就禁用，
   // 否则点下去只会得到一条 forbid 错误。角色拿不准时同样按只读处理（fail-closed）。
   const WRITE_IDS = [
-    "imp-scan", "imp-go", "edit-save-fields", "edit-save-defaults", "node-save",
-    "prompt-save", "run-validate", "run-go", "wf-default", "style-load",
-    "style-save", "invoke-go",
+    "imp-scan", "imp-preview", "imp-go", "edit-save-fields", "edit-save-defaults",
+    "node-save", "prompt-save", "run-validate", "run-go", "wf-default",
+    "style-load", "style-save", "invoke-go",
   ];
 
   function setStatus(text, bad) {
@@ -60,27 +61,28 @@
     return b;
   }
 
-  // 角色探测 fail-closed：只有明确信号才给角色，其余一律 null（按只读处理）。
-  // 框架没有 /api/me，cookie 是 HttpOnly 的不透明会话令牌，页面拿不到角色。
-  // /api/toolflow/v1/local-workflows 在 ADMIN_ONLY_GET 里：
-  //   viewer → 403 + "这个接口只允许管理员访问"；admin → 200。
-  //   401 / 500 / 其它 403 文案 / 网络异常 → null（角色未知，不解锁写操作）。
+  // 角色探测 fail-closed：GET /api/me 返回当前会话角色；只有明确的 admin 才解锁写操作。
+  // 401 / HTTP 异常 / 网络异常 / JSON 格式不符 → null（角色未知，按只读处理）。
   async function detectRole() {
     let r;
     try {
-      r = await fetch("/api/toolflow/v1/local-workflows", {
+      r = await fetch("/api/me", {
         method: "GET", credentials: "same-origin", headers: { Accept: "application/json" },
       });
     } catch (e) {
       return null; // 网络异常：角色未知
     }
-    if (r.status === 200) return "admin";
-    if (r.status === 403) {
-      const j = await r.json().catch(() => null);
-      const msg = (j && j.error && j.error.message) || "";
-      if (msg.indexOf("管理员") >= 0) return "viewer";
+    if (!r || r.ok === false || (r.status && r.status !== 200)) return null;
+    let j;
+    try {
+      j = await r.json();
+    } catch (e) {
+      return null; // 非 JSON 响应
     }
-    return null; // 401 / 500 / 文案不符 / 其它状态：角色未知
+    if (!j || j.ok !== true || !j.data || typeof j.data !== "object") return null;
+    const role = j.data.role;
+    if (role === "admin" || role === "viewer") return role;
+    return null; // 未登录 / 未知角色
   }
 
   function applyReadOnly() {
@@ -93,8 +95,6 @@
       n.disabled = true;
       n.title = why;
     });
-    const apply = $("imp-apply");
-    if (apply) { apply.disabled = true; apply.title = why; }
     const banner = $("ro-banner");
     if (banner) {
       banner.textContent = state.role === "viewer"
@@ -469,33 +469,276 @@
         renderAnalysisSummary(d.analysis);
         if (!state.readOnly) setStatus(e.message, true);
       }
-      showBox("imp-result", { id: state.wf, source: d.source, source_format: d.source_format });
+      const impBox = $("imp-result");
+      if (impBox && !impBox.innerHTML) {
+        renderImportResult({ id: state.wf, source: d.source, source_format: d.source_format });
+      }
     } catch (e) { setStatus(e.message, true); }
   }
 
-  async function doImport() {
-    const id = $("imp-id").value.trim();
-    if (!id) { setStatus("先填工作流 id", true); return; }
-    const body = {
-      id, name: $("imp-name").value.trim() || undefined,
-      apply: $("imp-apply").checked, force: $("imp-force").checked,
+  function humanValue(v) {
+    if (v === null || v === undefined) return "";
+    if (Array.isArray(v)) return v.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join("、");
+    if (typeof v === "object") return JSON.stringify(v);
+    return String(v);
+  }
+
+  function renderImportResult(res) {
+    const host = $("imp-result");
+    if (!host) return;
+    host.innerHTML = "";
+    const wrap = el("div", "restore-result");
+    const addRow = (label, value, cls) => {
+      if (value === undefined || value === null || value === "") return;
+      const kv = el("div", "kv");
+      kv.appendChild(el("span", "k", label));
+      kv.appendChild(el("span", "v" + (cls ? " " + cls : ""), String(value)));
+      wrap.appendChild(kv);
     };
+    const status = res && res.status !== undefined ? String(res.status) : "";
+    if (status) {
+      const statusLabel = {
+        ok: "成功",
+        duplicate: "重复（已跳过）",
+        blocked: "受阻（blocked）",
+        unsupported: "不支持（unsupported）",
+        error: "失败",
+      }[status] || status;
+      addRow("状态", status + "（" + statusLabel + "）", status === "ok" ? "ok" : "bad");
+    }
+    if (res && res.applied !== undefined) addRow("写入", res.applied ? "是（已写入）" : "否（仅预览）");
+    if (res && res.id) addRow("id", String(res.id));
+    if (res && res.suggested_id && res.suggested_id !== res.id) addRow("建议 id", String(res.suggested_id));
+    if (res && typeof res.source === "string" && res.source) addRow("来源", res.source);
+    if (res && res.source_format) addRow("来源格式", String(res.source_format));
+    let nodes;
+    if (res && res.summary && res.summary.node_count !== undefined) nodes = res.summary.node_count;
+    else if (res && res.analysis && res.analysis.source && res.analysis.source.nodes !== undefined) nodes = res.analysis.source.nodes;
+    if (nodes !== undefined && nodes !== null) addRow("节点数", String(nodes));
+    if (res && (res.duplicate_of || res.duplicate_of_id || res.duplicate_of_name)) {
+      const d = res.duplicate_of && typeof res.duplicate_of === "object" ? res.duplicate_of : {};
+      const dupName = res.duplicate_of_name || d.name || (typeof res.duplicate_of === "string" ? res.duplicate_of : "");
+      const dupId = res.duplicate_of_id || d.id || "";
+      const dupReason = res.duplicate_reason || d.reason || "";
+      const dupText = [
+        dupName || dupId || "已有工作流",
+        dupName && dupId ? "（" + dupId + "）" : (dupId && !dupName ? dupId : ""),
+        dupReason ? " · 原因：" + dupReason : "",
+      ].join("");
+      addRow("重复提示", dupText, "bad");
+    }
+    if (res && res.code) addRow("错误码", String(res.code));
+    if (res && res.message) addRow("说明", String(res.message));
+    if (res && res.hint) addRow("提示", String(res.hint));
+    const warnings = [];
+    if (res && res.warning) warnings.push(String(res.warning));
+    if (res && Array.isArray(res.warnings)) res.warnings.forEach((w) => warnings.push(humanValue(w)));
+    if (res && res.analysis && Array.isArray(res.analysis.warnings)) {
+      res.analysis.warnings.forEach((w) => warnings.push(humanValue(w)));
+    }
+    const uniqWarnings = [...new Set(warnings.filter(Boolean))];
+    if (uniqWarnings.length) addRow("警告", uniqWarnings.join("；"), "bad");
+    if (res && res.missing_classes && humanValue(res.missing_classes)) {
+      addRow("缺少节点类", humanValue(res.missing_classes), "bad");
+    }
+    if (res && res.unsupported && humanValue(res.unsupported)) {
+      addRow("不支持项", humanValue(res.unsupported), "bad");
+    }
+    if (res && res.convert && typeof res.convert === "object" && Object.keys(res.convert).length) {
+      addRow("转换统计", JSON.stringify(res.convert));
+    }
+    host.appendChild(wrap);
+    const details = el("details");
+    details.style.marginTop = "8px";
+    details.appendChild(el("summary", "", "原始 JSON"));
+    const pre = el("pre", "box");
+    pre.textContent = JSON.stringify(res, null, 2);
+    details.appendChild(pre);
+    host.appendChild(details);
+  }
+
+  function renderImportError(err) {
+    const res = { status: "error", message: (err && err.message) || String(err) };
+    if (err && err.code) res.code = err.code;
+    renderImportResult(res);
+  }
+
+  function slugIdFromFilename(filename) {
+    const base = String(filename || "").trim();
+    if (!base) return "wf_imported";
+    let stem = base.replace(/\\/g, "/").split("/").pop() || "";
+    const dot = stem.lastIndexOf(".");
+    if (dot > 0) stem = stem.slice(0, dot);
+    let id = stem.replace(/[^A-Za-z0-9._-]+/g, "_");
+    id = id.replace(/\.{2,}/g, ".");
+    id = id.replace(/\.(api|raw)\./gi, "_$1_");
+    id = id.slice(0, 64).replace(/^[._-]+|[._-]+$/g, "");
+    if (!id) return "wf_imported";
+    if (!/^[A-Za-z0-9]/.test(id)) id = ("wf_" + id).slice(0, 64).replace(/^[._-]+|[._-]+$/g, "");
+    if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(id.split(".")[0].trim())) {
+      id = ("wf_" + id).slice(0, 64).replace(/^[._-]+|[._-]+$/g, "");
+    }
+    return id || "wf_imported";
+  }
+
+  function readImportFileText(file) {
+    if (file && typeof file.text === "function") return file.text();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("读取文件失败"));
+      reader.readAsText(file);
+    });
+  }
+
+  function loadImportFile(file) {
+    if (!file) return;
+    const name = String(file.name || "");
+    if (!/\.json$/i.test(name)) { setStatus("只接受 .json 工作流文件", true); return; }
+    if (file.size > 20 * 1024 * 1024) { setStatus("文件超过 20MB，已拒绝", true); return; }
+    setStatus("读取文件…");
+    readImportFileText(file).then((text) => {
+      $("imp-text").value = text;
+      $("imp-path").value = "";
+      state.impFilename = name;
+      const auto = slugIdFromFilename(name);
+      const cur = $("imp-id").value.trim();
+      if (!cur || cur === state.autoId) $("imp-id").value = auto;
+      state.autoId = auto;
+      const hint = $("imp-file-hint");
+      if (hint) hint.textContent = "已选择：" + name + "（" + text.length + " 字符）";
+      setStatus("已载入文件 " + name + "，可预览或导入");
+    }).catch((e) => {
+      setStatus("读取文件失败：" + ((e && e.message) || String(e)), true);
+    });
+  }
+
+  function bindImportFileUi() {
+    const card = $("imp-card");
+    const input = $("imp-file");
+    const pick = $("imp-file-pick");
+    if (pick && input) pick.onclick = () => input.click();
+    if (input) input.onchange = () => {
+      const files = Array.from(input.files || []);
+      input.value = "";
+      const file = files.find((f) => /\.json$/i.test((f && f.name) || "")) || files[0];
+      if (!file) { setStatus("没有选择文件", true); return; }
+      if (files.length > 1) setStatus("一次只导入一个文件，已使用 " + (file.name || "第一个文件"));
+      loadImportFile(file);
+    };
+    const text = $("imp-text");
+    const path = $("imp-path");
+    if (text) text.addEventListener("input", () => {
+      if (state.impFilename) {
+        state.impFilename = "";
+        const hint = $("imp-file-hint");
+        if (hint) hint.textContent = "文本已手动修改，不再使用已选文件名";
+      }
+    });
+    if (path) path.addEventListener("input", () => {
+      if (path.value.trim()) {
+        state.impFilename = "";
+        const hint = $("imp-file-hint");
+        if (hint) hint.textContent = "使用本机路径导入";
+      }
+    });
+    if (!card) return;
+    const clearDrag = () => { card.style.borderColor = ""; };
+    const markDrag = () => { card.style.borderColor = "var(--accent)"; };
+    card.addEventListener("dragenter", (e) => { e.preventDefault(); e.stopPropagation(); markDrag(); });
+    card.addEventListener("dragover", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      markDrag();
+    });
+    card.addEventListener("dragleave", (e) => { e.preventDefault(); e.stopPropagation(); clearDrag(); });
+    card.addEventListener("drop", (e) => {
+      e.preventDefault(); e.stopPropagation(); clearDrag();
+      const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+      const file = files.find((f) => /\.json$/i.test((f && f.name) || ""));
+      if (!file) { setStatus("请拖入 .json 工作流文件", true); return; }
+      loadImportFile(file);
+    });
+  }
+
+  function fillFieldsFromAnalysis() {
+    const a = state.analysis || {};
+    const fields = a.prompts && a.prompts.fields;
+    if (!Array.isArray(fields)) {
+      setStatus("当前没有可用的分析结果；请先在「导入与资产」预览或选中一个已分析的工作流", true);
+      return;
+    }
+    $("edit-fields").value = JSON.stringify(fields, null, 2);
+    setStatus("已用分析结果填充 fields（" + fields.length + " 个字段）");
+  }
+
+  async function runImport(apply) {
+    if (state.readOnly) { setStatus(blockedReason() + "，不能导入", true); return; }
+    const id = $("imp-id").value.trim();
+    const name = $("imp-name").value.trim();
     const path = $("imp-path").value.trim();
+    const text = $("imp-text").value;
+    if (!path && !text.trim()) {
+      setStatus("先选择 .json 文件、填本机路径或粘贴工作流 JSON 文本", true);
+      return;
+    }
+    const body = { apply: !!apply, force: $("imp-force").checked };
+    if (id) body.id = id;
+    if (name) body.name = name;
+    if (!path && state.impFilename) body.filename = state.impFilename;
     if (path) body.path = path;
-    else body.text = $("imp-text").value;
+    else body.text = text;
+    const btn = apply ? $("imp-go") : $("imp-preview");
+    if (btn) btn.disabled = true;
     try {
       const res = await api("/import", body);
-      showBox("imp-result", res);
-      if (res.analysis) renderAnalysis(res.analysis);
-      if (res.status === "duplicate") {
-        setStatus(res.message || "与现有工作流完全一致，已跳过导入", true);
+      renderImportResult(res);
+      if (res && res.analysis) renderAnalysis(res.analysis);
+      else state.analysis = null;
+      if (res && res.status === "duplicate") {
+        const d = res.duplicate_of;
+        const dupInfo = d && typeof d === "object"
+          ? [d.name || d.id || "", d.name && d.id ? "（" + d.id + "）" : "", d.reason ? "，原因：" + d.reason : ""].join("")
+          : (typeof d === "string" ? d : "");
+        setStatus("重复工作流" + (dupInfo ? "：" + dupInfo : "") + (res.message ? " — " + res.message : ""), true);
         return;
       }
-      setStatus(res.applied ? "已导入 " + res.id : "预览完成（未写入）");
-      state.wf = res.id || id;
-      await loadWorkflows();
-    } catch (e) { setStatus(e.message, true); }
+      if (!res || res.status !== "ok") {
+        setStatus("导入未完成：" + ((res && res.status) || "未知状态") +
+          (res && res.message ? " — " + res.message : ""), true);
+        return;
+      }
+      if (res.applied) {
+        state.wf = res.id || id;
+        if (res.id) $("imp-id").value = res.id;
+        setStatus("已导入并写入：" + (state.wf || "?"));
+        try {
+          await loadWorkflows();
+        } catch (e) {
+          setStatus("已导入，但刷新列表失败：" + e.message, true);
+        }
+        return;
+      }
+      if (res.suggested_id) {
+        const idInput = $("imp-id");
+        const cur = idInput.value.trim();
+        if (!cur || cur === state.autoId) {
+          idInput.value = String(res.suggested_id);
+          state.autoId = String(res.suggested_id);
+        }
+      }
+      const previewId = res.id || res.suggested_id || id;
+      setStatus("预览完成（未写入）" + (previewId ? "：" + previewId : ""));
+    } catch (e) {
+      renderImportError(e);
+      setStatus(e.message, true);
+    } finally {
+      if (btn) btn.disabled = state.readOnly;
+    }
   }
+
+  function doImport() { return runImport(true); }
+  function doPreview() { return runImport(false); }
 
   async function scanLocal() {
     try {
@@ -663,8 +906,11 @@
     };
     $("wf-backups").onclick = loadBackups;
     $("bk-refresh").onclick = loadBackups;
+    $("imp-preview").onclick = doPreview;
     $("imp-go").onclick = doImport;
     $("imp-scan").onclick = scanLocal;
+    $("fill-fields").onclick = fillFieldsFromAnalysis;
+    bindImportFileUi();
     $("edit-save-fields").onclick = saveFields;
     $("edit-save-defaults").onclick = saveDefaults;
     $("node-save").onclick = saveNode;

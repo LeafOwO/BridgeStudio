@@ -81,7 +81,7 @@ def load_all(refresh: bool = False) -> dict[str, dict]:
         if not folder.is_dir():
             continue
         for fp in sorted(folder.glob("*.json")):
-            if fp.name.startswith("_") or ".api." in fp.name or ".raw." in fp.name:
+            if fp.name.startswith("_") or ".api." in fp.name.lower() or ".raw." in fp.name.lower():
                 continue
             try:
                 spec = json.loads(fp.read_text(encoding="utf-8-sig"))
@@ -127,11 +127,38 @@ def valid_id(wf_id: str) -> bool:
         return False
     if s.startswith((".", " ", "_")) or s.endswith((".", " ")):
         return False
-    if ".api." in s or ".raw." in s:
+    low = s.lower()
+    if (".api." in low or ".raw." in low or low.endswith(".api") or low.endswith(".raw")):
         return False
     if s.split(".", 1)[0].rstrip().upper() in _RESERVED:
         return False
     return True
+
+
+def auto_id(stem: str) -> str:
+    """把文件名 stem / 工作流名归一为合法的自动工作流 id。"""
+    raw = str(stem or "").strip()
+    while True:
+        low = raw.lower()
+        if low.endswith(".api") or low.endswith(".raw"):
+            raw = raw[:-4].rstrip("._- ")
+            continue
+        break
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", raw)
+    slug = re.sub(r"\.{2,}", "_", slug)
+    slug = re.sub(r"\.(api|raw)\.", r"_\1_", slug, flags=re.IGNORECASE)
+    slug = slug.strip("._-")[:64].strip("._-")
+    while slug.lower().endswith((".api", ".raw")):
+        slug = slug[:-4].rstrip("._-")
+    if not slug:
+        return "wf_imported"
+    if not slug[0].isalnum():
+        slug = ("wf_" + slug)[:64].strip("._-")
+    if not valid_id(slug):
+        slug = ("wf_" + re.sub(r"[^A-Za-z0-9._-]+", "_", slug))[:64].strip("._-")
+        if not valid_id(slug):
+            return "wf_imported"
+    return slug
 
 
 def _safe_legacy_id(wf_id: str) -> bool:

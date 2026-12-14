@@ -18,7 +18,7 @@
   <button data-tab="imp">导入与资产</button>
   <button data-tab="edit">参数编辑</button>
   <button data-tab="run">运行与预检</button>
-  <button data-tab="link">联动</button>
+  <button data-tab="link">联动（高级）</button>
 </nav>
 <main>
   <div id="ro-banner" class="banner" hidden>只读会话（viewer）：写操作已禁用，仅可查看与浏览。</div>
@@ -49,23 +49,29 @@
   </section>
 
   <section id="tab-imp" class="tab">
-    <div class="card">
-      <h2>导入（默认 dry-run）</h2>
+    <div class="card" id="imp-card">
+      <h2>导入工作流</h2>
+      <div class="hint">先选文件或粘贴 JSON，用「预览（不写入）」检查分析结果；确认后点「导入并写入」。</div>
       <div class="row">
-        <input id="imp-id" placeholder="工作流 id">
+        <input type="file" id="imp-file" accept=".json,application/json" hidden>
+        <button id="imp-file-pick" type="button">选择工作流文件</button>
+        <span class="hint" id="imp-file-hint" style="margin-top:0">也可把 .json 拖到导入卡片或下方文本框（单个 ≤20MB）</span>
+      </div>
+      <div class="row">
+        <input id="imp-id" placeholder="工作流 id（可留空，自动按文件名生成）">
         <input id="imp-name" placeholder="名称（可选）">
       </div>
       <div class="row">
         <input id="imp-path" placeholder="本机 .json 路径（仅 loopback）" style="flex:1">
         <button id="imp-scan">扫描本机</button>
       </div>
-      <textarea id="imp-text" placeholder="或粘贴 UI/API JSON 文本（≤8MB）"></textarea>
+      <textarea id="imp-text" placeholder="或粘贴 UI/API JSON 文本（≤20MB）；也可以把 .json 拖到这里或导入卡片"></textarea>
       <div class="row">
-        <label><input type="checkbox" id="imp-apply"> 真正写入</label>
-        <label><input type="checkbox" id="imp-force"> 覆盖</label>
-        <button id="imp-go" class="primary">导入/预览</button>
+        <label><input type="checkbox" id="imp-force"> 覆盖同名 id</label>
+        <button id="imp-preview" type="button">预览（不写入）</button>
+        <button id="imp-go" class="primary" type="button">导入并写入</button>
       </div>
-      <pre id="imp-result" class="box"></pre>
+      <div id="imp-result"></div>
     </div>
     <div class="card">
       <h2>分析结果</h2>
@@ -87,14 +93,17 @@
   <section id="tab-edit" class="tab">
     <div class="card">
       <h2>字段 / 默认值</h2>
-      <div class="hint">字段表与 defaults 是 JSON；保存前会校验节点/输入是否存在且不是链接。</div>
-      <h3>fields</h3>
-      <textarea id="edit-fields" class="code"></textarea>
-      <h3>defaults</h3>
-      <textarea id="edit-defaults" class="code"></textarea>
+      <div class="hint">fields / defaults 均为 JSON；保存前会校验节点/输入是否存在且不是链接。可先「载入」，或用导入分析结果填充 fields。</div>
+      <h3>fields（JSON 数组）</h3>
+      <div class="hint">示例：<code>[{"key":"positive","label":"正向提示词","type":"textarea","node":"6","input":"text","default":""}]</code></div>
+      <textarea id="edit-fields" class="code" placeholder='[{"key":"positive","label":"正向提示词","type":"textarea","node":"6","input":"text","default":""}]'></textarea>
+      <h3>defaults（JSON 对象）</h3>
+      <div class="hint">示例：<code>{"steps": 20, "cfg": 7}</code></div>
+      <textarea id="edit-defaults" class="code" placeholder='{"steps": 20, "cfg": 7}'></textarea>
       <div class="row">
         <button id="edit-save-fields" class="primary">保存 fields</button>
         <button id="edit-save-defaults">保存 defaults</button>
+        <button id="fill-fields" type="button">用分析结果填充 fields</button>
       </div>
     </div>
     <div class="card">
@@ -126,7 +135,8 @@
   <section id="tab-run" class="tab">
     <div class="card">
       <h2>预检 / 运行</h2>
-      <textarea id="run-params" class="code" placeholder='{"steps": 8}'></textarea>
+      <div class="hint">params 为 JSON 对象（字段 key → 值），例如 <code>{"positive":"1girl", "steps":8}</code>；留空等同于 <code>{}</code>。</div>
+      <textarea id="run-params" class="code" placeholder='{"positive": "1girl", "steps": 8}'></textarea>
       <div class="row">
         <button id="run-validate">预检</button>
         <button id="run-go" class="primary">提交</button>
@@ -136,10 +146,10 @@
   </section>
 
   <section id="tab-link" class="tab">
-    <div class="card">
-      <h2>能力清单</h2>
+    <details class="card">
+      <summary>能力清单（高级）</summary>
       <div id="cap-list" class="list"></div>
-    </div>
+    </details>
     <div class="card">
       <h2>提示词来源</h2>
       <div class="row">
@@ -158,8 +168,8 @@
       </div>
       <div id="style-items" class="list"></div>
     </div>
-    <div class="card">
-      <h2>测试调用</h2>
+    <details class="card">
+      <summary>测试调用（高级）</summary>
       <div class="row">
         <input id="invoke-name" placeholder="能力名">
         <input id="invoke-plugin" placeholder="插件（可选）">
@@ -167,7 +177,7 @@
       <textarea id="invoke-payload" class="code">{}</textarea>
       <button id="invoke-go">调用</button>
       <pre id="invoke-result" class="box"></pre>
-    </div>
+    </details>
   </section>
 </main>
 <script src="/plugin/toolflow/app.js"></script>

@@ -5,6 +5,23 @@ from agentbridge import config, registry
 from agentbridge.comfy import ComfyClient, list_options
 from agentbridge.output import CliError
 
+_OPTION_ERRORS = {
+    "comfy_down": "ComfyUI 没在运行，下拉选项未刷新",
+    "comfy_timeout": "ComfyUI 响应超时，下拉选项未刷新",
+    "comfy_http_error": "ComfyUI 拒绝了选项请求，下拉选项未刷新",
+}
+
+
+def _option_error_text(exc: Exception, fallback: str) -> str:
+    """简洁脱敏文案：不带路径、堆栈或原始异常字符串。"""
+    if isinstance(exc, CliError):
+        code = str(getattr(exc, "code", "") or "").strip()
+        if code in _OPTION_ERRORS:
+            return _OPTION_ERRORS[code]
+        if code and len(code) <= 40 and all(ch.isalnum() or ch == "_" for ch in code):
+            return f"{fallback}（{code}）"
+    return fallback
+
 
 def api_workflows(web, q):
     wf_id = web.first(q, "id")
@@ -26,17 +43,28 @@ def api_workflows(web, q):
                 wants.append((f, str(cls), str(lk[1])))
                 if cls not in classes:
                     classes.append(str(cls))
-            cache: dict[str, dict] = {}
-            if classes:
-                cache = web.upstream(
-                    lambda: ComfyClient(timeout=web.timeout).object_info_for(classes)
-                )
-            for f, cls, field in wants:
-                opts = list_options(cache, cls, field)
-                if opts:
-                    f["options"] = opts
+        except CliError as exc:
+            d["options_error"] = _option_error_text(exc, "工作流图形读取失败，下拉选项未刷新")
+            d["options_partial"] = True
         except Exception:
-            pass
+            d["options_error"] = "工作流图形读取失败，下拉选项未刷新"
+            d["options_partial"] = True
+        else:
+            if classes:
+                try:
+                    cache = web.upstream(
+                        lambda: ComfyClient(timeout=web.timeout).object_info_for(classes)
+                    )
+                    for f, cls, field in wants:
+                        opts = list_options(cache, cls, field)
+                        if opts:
+                            f["options"] = opts
+                except CliError as exc:
+                    d["options_error"] = _option_error_text(exc, "下拉选项加载失败，未刷新")
+                    d["options_partial"] = True
+                except Exception:
+                    d["options_error"] = "下拉选项加载失败，未刷新"
+                    d["options_partial"] = True
         for field in d['fields']:
             if field.get('type') == 'seed' and isinstance(field.get('default'), int):
                 field['default'] = str(field['default'])

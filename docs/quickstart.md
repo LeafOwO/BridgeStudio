@@ -3,7 +3,7 @@
 从可信发行渠道取得所需 ZIP 和独立的 `SHA256SUMS`，在下载目录执行下方命令并按文件名逐一核对摘要。匹配后解压到新的本地 NTFS 目录。不要覆盖正在使用的实例，也不要在网络共享、压缩包内部或链接目录中运行维护工具。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.15.0-*.zip
+Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.16.0-*.zip
 ```
 
 便携用户只需选择 Windows ZIP；开发者按需另取源码 ZIP。浏览器可直接打开包根的 `00-使用与维护手册.html`。第一次使用先看[从一张图开始](user.md)；需要本地助手时看[AI 指南](../FOR_AI.md)。
@@ -38,7 +38,15 @@ Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.15.0-*.zip
 .\runtime\python.exe -I -B -X utf8 py/main.py --version
 ```
 
-应显示 `agent-bridge 0.15.0`。
+应显示 `agent-bridge 0.16.0`。
+
+## 导入 ComfyUI 工作流
+
+首次设置向导与工作流工具台都可以扫描或手动指定 ComfyUI 目录；扫描会自动查找常见位置以及 `Downloads`、`Desktop`、`Documents` 等用户目录下嵌套的 ComfyUI（有深度与时间上限），也可以在向导里输入目录后点「扫描此目录」。
+
+工作流来源支持列表勾选、本机 `.json` 路径、粘贴文本，以及直接选择或拖入一个或多个 `.json` 文件。工作流 id 可以留空，由文件名自动生成合法 id。工具台把「预览（不写入）」与「导入并写入」分开，重复的工作流会显示 `duplicate` 提示。
+
+UI 格式工作流需要 ComfyUI 在线以读取 `object_info` 做转换；缺少自定义节点、子图等复杂结构会以 `missing_classes` / `unsupported` 报告，不会静默猜测。导入后在创作台核对提示词槽位、字段映射和默认值，再运行预检。
 
 ## 保留数据卸载
 

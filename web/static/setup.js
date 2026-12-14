@@ -1,6 +1,22 @@
 // ---------- 首次设置 ----------
 const setupState = {dirs:[], loras:null, wfs:[], loaders:[], picked:null, selected:new Set(),
-                    defaultPath:'', defaultId:''};
+                    defaultPath:'', defaultId:'', scanTruncated:false, scanScanned:null,
+                    scanLimit:null, importingFiles:false, wfResults:[]};
+
+function setupScanNotice(){
+  if(!setupState.scanTruncated) return '';
+  const extra = [];
+  if(setupState.scanScanned != null) extra.push(`已扫描 ${setupState.scanScanned} 个`);
+  if(setupState.scanLimit != null) extra.push(`上限 ${setupState.scanLimit} 个`);
+  return '扫描已达上限，列表可能不完整' + (extra.length ? `（${extra.join('，')}）` : '');
+}
+
+function wfMetaText(listCount){
+  const notice = setupScanNotice();
+  return `显示 ${listCount} / ${setupState.wfs.length} · 已选 ${setupState.selected.size}` +
+    (setupState.defaultPath ? ' · 默认已标记' : '') +
+    (notice ? ' · ' + notice : '');
+}
 
 async function checkSetup(){
   try{
@@ -20,6 +36,10 @@ async function scanSetup(comfy){
   $('#setupMsg').textContent = '扫描中…';
   $('#comfyList').innerHTML = '';
   $('#wfList').innerHTML = '';
+  $('#wfMeta').textContent = '';
+  setupState.scanTruncated = false;
+  setupState.scanScanned = null;
+  setupState.scanLimit = null;
   try{
     const d = await api('/api/setup/scan' + (comfy ? '?comfy_dir=' + encodeURIComponent(comfy) : ''));
     if(seq !== setupScanSeq) return;
@@ -27,6 +47,9 @@ async function scanSetup(comfy){
     setupState.loras = d.loras || {};
     setupState.wfs = d.workflows || [];
     setupState.loaders = d.lora_loaders || [];
+    setupState.scanTruncated = !!d.workflows_truncated;
+    setupState.scanScanned = d.workflows_scanned != null ? d.workflows_scanned : null;
+    setupState.scanLimit = d.workflows_limit != null ? d.workflows_limit : null;
     setupState.selected = new Set(setupState.wfs.filter(w => w.registered).map(w => w.path));
     if(!setupState.picked && setupState.dirs.length) setupState.picked = setupState.dirs[0].path;
 
@@ -57,9 +80,29 @@ async function scanSetup(comfy){
       if(hit) setupState.defaultPath = hit.path;
     }
     await renderDefaultWf();
-    $('#setupMsg').textContent = `找到 ${setupState.dirs.length} 个 ComfyUI、${setupState.wfs.length} 个工作流、${setupState.loras.count || 0} 个 LoRA`;
+    const notice = setupScanNotice();
+    $('#setupMsg').textContent = `找到 ${setupState.dirs.length} 个 ComfyUI、${setupState.wfs.length} 个工作流、${setupState.loras.count || 0} 个 LoRA` +
+      (notice ? `；${notice}` : '');
   }catch(e){
     if(seq === setupScanSeq) $('#setupMsg').textContent = '扫描失败：' + e.message;
+  }
+}
+
+async function scanSetupManual(){
+  const input = $('#comfyManual');
+  const p = input ? input.value.trim() : '';
+  if(!p){
+    $('#setupMsg').textContent = '先填 ComfyUI 目录，再扫描';
+    if(input && input.focus) input.focus();
+    return;
+  }
+  const btn = $('#comfyManualScan');
+  if(btn && btn.disabled) return;
+  if(btn) btn.disabled = true;
+  try{
+    await scanSetup(p);
+  }finally{
+    if(btn) btn.disabled = false;
   }
 }
 
@@ -80,7 +123,7 @@ function visibleWfs(){
 
 function renderWfList(){
   const host = $('#wfList');
-  if(!setupState.wfs.length){ host.innerHTML = '<div class="hint">没扫到工作流（先选 ComfyUI 目录）</div>'; $('#wfCount').textContent='0'; $('#wfMeta').textContent=''; return; }
+  if(!setupState.wfs.length){ host.innerHTML = '<div class="hint">没扫到工作流（先选 ComfyUI 目录）</div>'; $('#wfCount').textContent='0'; $('#wfMeta').textContent=setupScanNotice(); return; }
   const list = visibleWfs();
   if(!list.length){
     host.innerHTML = '<div class="hint">没有匹配的工作流；清空搜索或切回“全部文件夹”。</div>';
@@ -111,15 +154,188 @@ function renderWfList(){
       el.classList.toggle('on');
       if(!setupState.selected.size){ setupState.defaultPath=''; setupState.defaultId=''; renderDefaultWf(); }
       $('#wfCount').textContent = setupState.selected.size;
-      $('#wfMeta').textContent = `显示 ${list.length} / ${setupState.wfs.length} · 已选 ${setupState.selected.size}`;
+      $('#wfMeta').textContent = wfMetaText(list.length);
     };
   });
   $('#wfCount').textContent = setupState.selected.size;
-  $('#wfMeta').textContent = `显示 ${list.length} / ${setupState.wfs.length} · 已选 ${setupState.selected.size}` +
-    (setupState.defaultPath ? ' · 默认已标记' : '');
+  $('#wfMeta').textContent = wfMetaText(list.length);
+}
+
+const WF_FILE_LIMIT = 20 * 1024 * 1024;
+
+function readWfFileText(file){
+  if(file && typeof file.text === 'function') return file.text();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('读取文件失败'));
+    reader.readAsText(file);
+  });
+}
+
+function renderWfImportResults(){
+  const host = $('#wfImportResults');
+  if(!host) return;
+  host.innerHTML = '';
+  (setupState.wfResults || []).forEach(r => {
+    const row = document.createElement('div');
+    row.style.cssText = 'border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--panel2);font-size:13px;overflow-wrap:anywhere';
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;gap:8px;align-items:baseline;flex-wrap:wrap';
+    const name = document.createElement('strong');
+    name.textContent = r.filename || '(未命名文件)';
+    head.appendChild(name);
+    const st = document.createElement('span');
+    st.style.color = r.pending ? 'var(--dim)' : (r.ok ? 'var(--ok)' : 'var(--err)');
+    st.textContent = r.pending ? '导入中…' : (r.ok ? '成功' : '失败');
+    head.appendChild(st);
+    row.appendChild(head);
+    (r.lines || []).forEach(line => {
+      const d = document.createElement('div');
+      d.style.cssText = 'margin-top:3px;color:var(--dim)';
+      d.textContent = line;
+      row.appendChild(d);
+    });
+    host.appendChild(row);
+  });
+}
+
+function setWfUploadBusy(busy){
+  setupState.importingFiles = busy;
+  ['wfFilePick', 'wfImport', 'wfFile', 'saveSetup'].forEach(id => {
+    const el = $('#' + id);
+    if(el) el.disabled = busy;
+  });
+}
+
+async function importWfFiles(fileList){
+  if(setupState.importingFiles) return;
+  const pathBtn = $('#wfImport');
+  const saveBtn = $('#saveSetup');
+  if((pathBtn && pathBtn.disabled) || (saveBtn && saveBtn.disabled)) return; // 其他导入/保存进行中
+  const files = Array.from(fileList || []);
+  if(!files.length) return;
+  setupState.wfResults = [];
+  const results = setupState.wfResults;
+  setWfUploadBusy(true);
+  $('#setupMsg').textContent = '正在导入工作流文件（转换可能需要一些时间）…';
+  let okCount = 0, failCount = 0, lastId = '';
+  try{
+    for(const file of files){
+      const filename = (file && file.name) || '未命名文件';
+      const entry = {filename, ok:false, pending:true, lines:[]};
+      results.push(entry);
+      renderWfImportResults();
+      try{
+        if(!/\.json$/i.test(filename)) throw new Error('只接受 .json 工作流文件');
+        if(file.size > WF_FILE_LIMIT){
+          throw new Error(`文件超过 20MB 限制（${Math.ceil(file.size / 1024 / 1024)}MB）`);
+        }
+        const text = await readWfFileText(file);
+        const body = {
+          text,
+          filename,
+          overwrite: $('#wfOverwrite').checked,
+        };
+        const loader = ($('#loraLoader') && $('#loraLoader').value) || '';
+        if(loader) body.lora_loader = loader;
+        const r = await api('/api/setup/import', {method:'POST', timeout:130000, body: JSON.stringify(body)});
+        if(!r || !r.id) throw new Error('导入响应缺少 id');
+        entry.ok = true;
+        entry.pending = false;
+        const notes = Array.isArray(r.notes) ? r.notes.filter(Boolean) : (r.notes ? [String(r.notes)] : []);
+        entry.lines = [
+          `id：${r.id}`,
+          `节点数：${r.nodes != null ? r.nodes : '?'}`,
+          ...(notes.length ? ['注意：' + notes.join('；')] : []),
+          ...(Array.isArray(r.fields) && r.fields.length ? ['字段：' + r.fields.join(', ')] : []),
+          ...(r.prompt_slot ? [`提示词槽位：${r.prompt_slot}`] : []),
+        ];
+        lastId = r.id;
+        okCount++;
+      }catch(e){
+        entry.pending = false;
+        entry.ok = false;
+        entry.lines = [];
+        if(e && e.code) entry.lines.push(`错误码：${e.code}`);
+        entry.lines.push(`原因：${(e && e.message) || String(e)}`);
+        failCount++;
+      }
+      renderWfImportResults();
+    }
+    if(lastId){
+      setupState.defaultId = lastId;
+      setupState.defaultPath = '';
+      await renderDefaultWf();
+    }
+    $('#setupMsg').textContent = `文件导入完成：成功 ${okCount} 个，失败 ${failCount} 个` +
+      (lastId ? `；默认工作流已选 ${lastId}` : '') +
+      (failCount ? '；失败原因见上方结果' : '');
+  }finally{
+    setWfUploadBusy(false);
+  }
+}
+
+function bindSetupExtras(){
+  const wfPick = $('#wfFilePick');
+  const wfInput = $('#wfFile');
+  if(wfPick && wfInput) wfPick.onclick = () => {
+    if(!setupState.importingFiles) wfInput.click();
+  };
+  if(wfInput) wfInput.onchange = () => {
+    const files = Array.from(wfInput.files || []);
+    wfInput.value = '';
+    if(files.length) importWfFiles(files);
+  };
+  const drop = $('#wfDrop');
+  if(drop){
+    const clearDrop = () => { drop.style.borderColor = 'var(--line)'; drop.style.background = ''; };
+    const markDrop = () => {
+      if(setupState.importingFiles) return;
+      drop.style.borderColor = 'var(--accent)';
+      drop.style.background = 'var(--accent-soft)';
+    };
+    drop.addEventListener('dragenter', e => {
+      e.preventDefault(); e.stopPropagation(); markDrop();
+    });
+    drop.addEventListener('dragover', e => {
+      e.preventDefault(); e.stopPropagation();
+      if(e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      markDrop();
+    });
+    drop.addEventListener('dragleave', e => {
+      e.preventDefault(); e.stopPropagation(); clearDrop();
+    });
+    drop.addEventListener('drop', e => {
+      e.preventDefault(); e.stopPropagation(); clearDrop();
+      if(setupState.importingFiles){
+        $('#setupMsg').textContent = '正在导入文件，请稍候…';
+        return;
+      }
+      const all = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+      const jsonFiles = all.filter(f => /\.json$/i.test((f && f.name) || ''));
+      if(!jsonFiles.length){
+        $('#setupMsg').textContent = all.length ? '请拖入 .json 工作流文件' : '没有取到拖入的文件';
+        return;
+      }
+      if(jsonFiles.length !== all.length){
+        $('#setupMsg').textContent = `已忽略 ${all.length - jsonFiles.length} 个非 .json 文件`;
+      }
+      importWfFiles(jsonFiles);
+    });
+  }
+  const manualInput = $('#comfyManual');
+  const manualBtn = $('#comfyManualScan');
+  if(manualInput && manualBtn){
+    manualBtn.onclick = () => scanSetupManual();
+    manualInput.addEventListener('keydown', e => {
+      if(e.key === 'Enter'){ e.preventDefault(); scanSetupManual(); }
+    });
+  }
 }
 
 async function importWfPath(){
+  if(setupState.importingFiles){ $('#setupMsg').textContent = '正在导入文件，请稍候…'; return; }
   const p = ($('#wfPath').value || '').trim();
   if(!p){ $('#setupMsg').textContent = '先填工作流 .json 的完整路径'; return; }
   const btn = $('#wfImport');
@@ -141,6 +357,8 @@ async function importWfPath(){
     btn.disabled = false;
   }
 }
+
+bindSetupExtras();
 
 function renderLoraInfo(){
   const l = setupState.loras || {};

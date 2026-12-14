@@ -118,7 +118,7 @@ async function loadConfig(){
       ['已注册工作流', s.workflows + ' 个'],
       ['默认工作流', s.default_workflow || '（未设置）']
     ].map(([k,v]) => `<div class="kv"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join('');
-    // 默认工作流下拉：内置四张 + 用户自己的
+    // 默认工作流下拉：当前已注册的工作流
     const r = await api('/api/workflows');
     const sel = $('#defWfSel');
     const cur = s.default_workflow || '';
@@ -128,10 +128,8 @@ async function loadConfig(){
         + `${esc(w.name || w.id)}${w.source === 'builtin' ? ' · 内置' : ' · ' + (SRC_LABEL[w.source] || w.source)}`
         + `</option>`).join('');
     $('#defWfHint').innerHTML = cur
-      ? `当前默认：<b>${esc(cur)}</b>。内置四张 AI 专用图放在 <code>workflows/_builtin/</code>，`
-        + `想改就复制到 <code>workflows/custom/</code> 用同名覆盖（优先级最高）。`
-      : `打开面板时默认选它。内置四张 AI 专用图放在 <code>workflows/_builtin/</code>，`
-        + `想改就复制到 <code>workflows/custom/</code> 用同名覆盖（优先级最高）。`;
+      ? `当前默认：<b>${esc(cur)}</b>。自定义工作流描述可放在 <code>workflows/custom/</code>，同名 id 会覆盖内置/用户层（优先级最高）。`
+      : `打开面板时默认选它。当前公开包不内置工作流；请先导入或注册工作流，自定义可放在 <code>workflows/custom/</code>。`;
   }catch(e){}
 }
 

@@ -15,8 +15,10 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 from .. import config, pathsafe, registry
@@ -29,6 +31,19 @@ COMMON_ROOTS = [
     "~/Documents/ComfyUI",
     "~/Desktop/ComfyUI",
 ]
+
+COMFY_USER_SCAN_DEPTH = 3
+COMFY_USER_SCAN_MAX_DIRS = 3000
+COMFY_SCAN_TOTAL_SECONDS = 6.0
+COMFY_USER_SCAN_SECONDS = 4.0
+_COMFY_SKIP_DIRS = {
+    ".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv",
+    "site-packages", "windows", "program files", "program files (x86)",
+    "programdata", "appdata", "$recycle.bin", "system volume information",
+    ".cache", "models", "output", "outputs", "temp", "tmp",
+}
+MAX_WORKFLOW_BYTES = 20 * 1024 * 1024
+_UPLOAD_BAD_NAME = re.compile(r'[\x00-\x1f\x7f<>:"|?*]')
 
 SAMPLERS = ("KSampler", "KSamplerAdvanced")
 TEXT_ENCODERS = ("CLIPTextEncode", "CLIPTextEncodeSDXL", "BNK_CLIPTextEncodeAdvanced")
@@ -61,22 +76,166 @@ class ScanBusy(RuntimeError):
 
 
 def _looks_like_comfy(p: Path) -> bool:
-    return (p / "main.py").exists() and (p / "comfy").is_dir()
+    try:
+        return (p / "main.py").is_file() and (p / "comfy").is_dir()
+    except OSError:
+        return False
+
+
+def _entry_is_link_or_reparse(entry: os.DirEntry) -> bool:
+    """符号链接 / Windows junction 等重解析点一律不跟。"""
+    try:
+        if entry.is_symlink():
+            return True
+        if os.name == "nt":
+            st = entry.stat(follow_symlinks=False)
+            attrs = getattr(st, "st_file_attributes", 0)
+            if attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+                return True
+    except (OSError, ValueError):
+        return True
+    return False
+
+
+def _user_scan_roots() -> list[Path]:
+    """用户常见目录：Downloads / Desktop / Documents 及 OneDrive 变体。"""
+    roots: list[Path] = []
+    seen: set[str] = set()
+
+    def add_root(p: Path) -> None:
+        try:
+            key = os.path.normcase(os.path.abspath(str(p.expanduser())))
+        except (OSError, RuntimeError, ValueError):
+            return
+        if key in seen:
+            return
+        seen.add(key)
+        roots.append(p.expanduser())
+
+    try:
+        home = Path.home()
+    except (OSError, RuntimeError):
+        home = None
+    if home is not None:
+        for sub in ("Downloads", "Desktop", "Documents"):
+            add_root(home / sub)
+
+    one_drives: list[Path] = []
+    for key in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        raw = str(os.environ.get(key) or "").strip()
+        if raw:
+            one_drives.append(Path(raw))
+    if home is not None:
+        one_drives.append(home / "OneDrive")
+    for base in one_drives:
+        for sub in ("Downloads", "Desktop", "Documents"):
+            add_root(base / sub)
+        add_root(base)
+    return roots
+
+
+def _scan_user_comfy_dirs(add, deadline: float) -> None:
+    """有界浅层扫描用户目录，最多 3 层 / 3000 个目录 / 到达 deadline。"""
+    visited = 0
+    for root in _user_scan_roots():
+        if visited >= COMFY_USER_SCAN_MAX_DIRS or time.time() >= deadline:
+            break
+        try:
+            if root.is_symlink() or not root.is_dir():
+                continue
+            resolved = root.resolve()
+        except (OSError, RuntimeError):
+            continue
+        stack: list[tuple[Path, int]] = [(resolved, 0)]
+        while stack and visited < COMFY_USER_SCAN_MAX_DIRS and time.time() < deadline:
+            current, depth = stack.pop()
+            visited += 1
+            if _looks_like_comfy(current):
+                add(current, "用户目录扫描")
+                inner = current / "ComfyUI"
+                try:
+                    if inner.is_dir():
+                        add(inner, "用户目录扫描")
+                except OSError:
+                    pass
+                continue
+            if depth >= COMFY_USER_SCAN_DEPTH:
+                continue
+            priority: list[Path] = []
+            normal: list[Path] = []
+            try:
+                with os.scandir(current) as it:
+                    for idx, entry in enumerate(it):
+                        if (idx & 31) == 0 and time.time() >= deadline:
+                            break
+                        try:
+                            low = entry.name.lower()
+                            if low in _COMFY_SKIP_DIRS:
+                                continue
+                            if _entry_is_link_or_reparse(entry):
+                                continue
+                            if not entry.is_dir(follow_symlinks=False):
+                                continue
+                            bucket = priority if "comfy" in low else normal
+                            bucket.append(Path(entry.path))
+                        except (OSError, ValueError):
+                            continue
+            except (OSError, ValueError):
+                continue
+            # 栈是 LIFO：先压普通目录，再压名字含 comfy 的候选，优先探索候选。
+            for child in reversed(normal):
+                stack.append((child, depth + 1))
+            for child in reversed(priority):
+                stack.append((child, depth + 1))
+
+
+def _scan_drive_comfy_dirs(add, deadline: float) -> None:
+    if os.name != "nt":
+        return
+    for drive in "CDEFGH":
+        if time.time() >= deadline:
+            break
+        root = Path(f"{drive}:/")
+        try:
+            if not root.exists():
+                continue
+            children = list(root.iterdir())
+        except (PermissionError, OSError):
+            continue
+        for child in children:
+            if time.time() >= deadline:
+                break
+            try:
+                if not child.is_dir() or child.is_symlink():
+                    continue
+            except OSError:
+                continue
+            if "comfy" in child.name.lower():
+                add(child, "磁盘扫描")
+                inner = child / "ComfyUI"
+                try:
+                    if inner.is_dir():
+                        add(inner, "磁盘扫描")
+                except OSError:
+                    pass
 
 
 def detect_comfy() -> list[dict]:
-    """在常见位置找 ComfyUI（含 main.py + comfy/ 的目录）。整体限时 4 秒。"""
+    """在常见位置找 ComfyUI（含 main.py + comfy/ 的目录）。整体限时约 6 秒。"""
     found: list[dict] = []
+    seen: set[str] = set()
 
     def add(p: Path, source: str) -> None:
         try:
-            rp = p.resolve()
-        except OSError:
+            rp = Path(p).expanduser().resolve()
+        except (OSError, RuntimeError):
             return
         if not _looks_like_comfy(rp):
             return
-        if any(x["path"] == str(rp) for x in found):
+        key = os.path.normcase(str(rp))
+        if key in seen:
             return
+        seen.add(key)
         found.append({"path": str(rp), "source": source,
                       "loras": str(rp / "models" / "loras"),
                       "workflows": str(rp / "user" / "default" / "workflows")})
@@ -93,26 +252,15 @@ def detect_comfy() -> list[dict]:
         add(Path(os.path.expanduser(raw)), "常见目录")
 
     start = time.time()
-    if os.name == "nt":
-        for drive in "CDEFGH":
-            if time.time() - start > 4:
-                break
-            root = Path(f"{drive}:/")
-            if not root.exists():
-                continue
-            try:
-                for child in root.iterdir():
-                    if time.time() - start > 4:
-                        break
-                    if not child.is_dir():
-                        continue
-                    if "comfy" in child.name.lower():
-                        add(child, "磁盘扫描")
-                        inner = child / "ComfyUI"
-                        if inner.is_dir():
-                            add(inner, "磁盘扫描")
-            except (PermissionError, OSError):
-                continue
+    overall_deadline = start + COMFY_SCAN_TOTAL_SECONDS
+    try:
+        _scan_user_comfy_dirs(add, min(start + COMFY_USER_SCAN_SECONDS, overall_deadline))
+    except Exception:
+        pass
+    try:
+        _scan_drive_comfy_dirs(add, overall_deadline)
+    except Exception:
+        pass
     return found
 
 
@@ -167,8 +315,22 @@ def validate_workflow_source(raw: str | Path, comfy_dir: str | Path | None = Non
     )
 
 
+def _norm_path_key(raw: str | Path) -> str:
+    """Windows 下稳定比较路径：resolve 后 normcase（大小写/分隔符归一）。"""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    try:
+        return os.path.normcase(str(Path(text).expanduser().resolve()))
+    except (OSError, RuntimeError, ValueError):
+        try:
+            return os.path.normcase(os.path.abspath(text))
+        except (OSError, ValueError):
+            return ""
+
+
 def _scan_cache_key(base: Path, max_files: int, max_bytes: int) -> tuple:
-    """基目录 + 各工作流根目录 mtime：目录变了缓存立即失效。"""
+    """基目录 + 各工作流根目录 mtime + 注册表来源：变化立即失效。"""
     sig = []
     for label, root in _workflow_roots(base):
         try:
@@ -176,7 +338,14 @@ def _scan_cache_key(base: Path, max_files: int, max_bytes: int) -> tuple:
         except OSError:
             mtime = 0
         sig.append((label, str(root), mtime))
-    return (str(base), int(max_files), int(max_bytes), tuple(sig))
+    try:
+        reg_sig = tuple(sorted(
+            (str(s.get("id") or ""), str(s.get("source_path") or ""))
+            for s in registry.load_all().values()
+        ))
+    except Exception:
+        reg_sig = ()
+    return (str(base), int(max_files), int(max_bytes), tuple(sig), reg_sig)
 
 
 def scan_workflows_report(
@@ -217,7 +386,16 @@ def scan_workflows_report(
         raise ScanBusy("扫描任务排队中，请稍后重试")
 
     try:
-        registered = {s["id"] for s in registry.load_all().values()}
+        registered_ids: set[str] = set()
+        registered_by_path: dict[str, str] = {}
+        for spec in registry.load_all().values():
+            spec_id = str(spec.get("id") or "")
+            if not spec_id:
+                continue
+            registered_ids.add(spec_id)
+            src_key = _norm_path_key(spec.get("source_path") or "")
+            if src_key:
+                registered_by_path.setdefault(src_key, spec_id)
         out: list[dict] = []
         seen: set[str] = set()
         scanned = 0
@@ -246,10 +424,7 @@ def scan_workflows_report(
                     continue
                 if not stat.S_ISREG(st.st_mode):
                     continue
-                try:
-                    key_name = str(p.resolve()).lower()
-                except OSError:
-                    key_name = str(p).lower()
+                key_name = _norm_path_key(p) or os.path.normcase(str(p))
                 if key_name in seen:
                     continue
                 seen.add(key_name)
@@ -271,6 +446,9 @@ def scan_workflows_report(
                 except ValueError:
                     rel = ""
                 folder = label if rel in ("", ".") else f"{label}/{rel}"
+                reg_id = registered_by_path.get(key_name)
+                if reg_id is None and p.stem in registered_ids:
+                    reg_id = p.stem
                 out.append(
                     {
                         "path": str(p),
@@ -279,7 +457,8 @@ def scan_workflows_report(
                         "folder": folder,
                         "nodes": len(data.get("nodes") or []),
                         "mtime": int(st.st_mtime),
-                        "registered": p.stem in registered,
+                        "registered": reg_id is not None,
+                        "registered_id": reg_id,
                     }
                 )
             if truncated:
@@ -349,6 +528,62 @@ def _linked_inputs(node: dict) -> set[str]:
     return {k for k, v in (node.get("inputs") or {}).items() if isinstance(v, list) and len(v) == 2}
 
 
+def _resolve_text_encoder(graph: dict, ref, max_depth: int = 24) -> str | None:
+    """从 sampler 的 positive/negative 链接出发，有界向上游找文本编码器。
+
+    允许穿过 ConditioningCombine/Concat/Reroute 等条件或中继节点；多个候选
+    按「距离更近、节点有文本输入、标准 CLIPTextEncode 优先」选择。
+    """
+    if not isinstance(ref, list) or not ref:
+        return None
+    root = str(ref[0])
+    if root not in graph:
+        return None
+    visited: set[str] = set()
+    queue: deque[tuple[str, int]] = deque([(root, 1)])
+    candidates: list[tuple[int, int, int, int, str]] = []
+    order = 0
+    while queue:
+        nid, depth = queue.popleft()
+        if depth > max_depth or nid in visited:
+            continue
+        visited.add(nid)
+        node = graph.get(nid)
+        if not isinstance(node, dict):
+            continue
+        cls = node.get("class_type")
+        if cls in TEXT_ENCODERS:
+            inputs = node.get("inputs") or {}
+            raw_text = inputs.get("text") if isinstance(inputs, dict) else None
+            has_text = isinstance(raw_text, str) or (
+                raw_text is not None
+                and not (isinstance(raw_text, list) and len(raw_text) >= 2)
+            )
+            candidates.append((
+                depth,
+                0 if has_text else 1,
+                0 if cls == "CLIPTextEncode" else 1,
+                order,
+                nid,
+            ))
+            order += 1
+            continue
+        if depth >= max_depth:
+            continue
+        inputs = node.get("inputs") or {}
+        if not isinstance(inputs, dict):
+            continue
+        for value in inputs.values():
+            if isinstance(value, list) and len(value) >= 2:
+                next_id = str(value[0])
+                if next_id in graph and next_id not in visited:
+                    queue.append((next_id, depth + 1))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: x[:4])
+    return candidates[0][4]
+
+
 def auto_fields(graph: dict, lora_loader: str | None = None) -> dict:
     """从 graph 推断可调参数（采样器 / 提示词 / 尺寸 / LoRA / 模型）。"""
     fields: list[dict] = []
@@ -361,18 +596,21 @@ def auto_fields(graph: dict, lora_loader: str | None = None) -> dict:
 
     sampler = next(((nid, n) for nid, n in graph.items() if n.get("class_type") in SAMPLERS), None)
     positive_id = negative_id = None
+    positive_chained = negative_chained = False
     if sampler:
         nid, node = sampler
         ins = node.get("inputs") or {}
         for slot, target in (("positive", "pos"), ("negative", "neg")):
             ref = ins.get(slot)
-            if isinstance(ref, list) and ref and str(ref[0]) in graph:
-                target_node = graph[str(ref[0])]
-                if target_node.get("class_type") in TEXT_ENCODERS:
-                    if target == "pos":
-                        positive_id = str(ref[0])
-                    else:
-                        negative_id = str(ref[0])
+            enc_id = _resolve_text_encoder(graph, ref)
+            if enc_id:
+                direct = isinstance(ref, list) and bool(ref) and str(ref[0]) == enc_id
+                if target == "pos":
+                    positive_id = enc_id
+                    positive_chained = not direct
+                else:
+                    negative_id = enc_id
+                    negative_chained = not direct
 
         for key, label, typ, extra in (
             ("steps", "步数", "int", {"min": 1, "max": 100}),
@@ -387,10 +625,14 @@ def auto_fields(graph: dict, lora_loader: str | None = None) -> dict:
 
     if positive_id:
         add("positive", "正向提示词", positive_id, "text", "textarea")
+        if positive_chained:
+            notes.append(f"正向提示词经上游条件/中继节点定位到编码器 {positive_id}")
     else:
-        notes.append("没找到接在 sampler.positive 上的 CLIPTextEncode，需要手工指定 prompt_slot")
+        notes.append("没找到接在 sampler.positive（含上游条件/中继节点）上的 CLIPTextEncode，需要手工指定 prompt_slot")
     if negative_id:
         add("negative", "反向提示词", negative_id, "text", "textarea")
+        if negative_chained:
+            notes.append(f"反向提示词经上游条件/中继节点定位到编码器 {negative_id}")
 
     latent = next(((nid, n) for nid, n in graph.items() if n.get("class_type") in LATENTS), None)
     if latent:
@@ -428,14 +670,43 @@ def auto_fields(graph: dict, lora_loader: str | None = None) -> dict:
     return {"prompt_slot": slot, "fields": fields, "defaults": defaults, "notes": notes}
 
 
+def _auto_workflow_id(stem: str) -> str:
+    """从文件名 stem 生成合法工作流 id（import_one / import_upload 共用）。"""
+    return registry.auto_id(stem)
+
+
+def _safe_upload_filename(raw: str | None) -> str:
+    """校验上传文件名：默认 workflow.json，只允许单文件名且必须是 .json。"""
+    if raw is None:
+        return "workflow.json"
+    if not isinstance(raw, str):
+        raise CliError(E_BAD_PARAM, "filename 必须是字符串")
+    name = raw.strip()
+    if not name:
+        return "workflow.json"
+    if _UPLOAD_BAD_NAME.search(name) or "/" in name or "\\" in name:
+        raise CliError(E_BAD_PARAM, "filename 不能包含路径分隔符或非法字符")
+    if name in (".", "..") or os.path.basename(name) != name:
+        raise CliError(E_BAD_PARAM, "filename 必须是不带路径的文件名")
+    if not name.lower().endswith(".json"):
+        if "." in name:
+            raise CliError(E_BAD_PARAM, "filename 必须是 .json 文件")
+        name += ".json"
+    if len(name) > 255 or Path(name).stem in ("", ".", ".."):
+        raise CliError(E_BAD_PARAM, "filename 不合法")
+    return name
+
+
 def import_one(ui_json: str | Path, wf_id: str | None = None, name: str | None = None,
                lora_loader: str | None = None, overwrite: bool = False,
-               comfy_python: str | None = None, allow_external: bool = False) -> dict:
+               comfy_python: str | None = None, allow_external: bool = False,
+               source_path: str | None = None, source_name: str | None = None) -> dict:
     """导入一个 UI 格式工作流：转 API graph、补缺省值、推断字段、注册。
 
     `allow_external=False` 时源文件必须落在 ComfyUI 的 workflows 目录里；
     CLI / toolflow 可以显式传 True（调用方负责 loopback+admin）。
     转换先写临时文件，成功后经 `workflow_store` 事务写入，不再先写 workflows/。
+    `source_path=None` 时记录 src.resolve()；上传通道传空串避免把临时路径写进 spec。
     """
     if allow_external:
         src = Path(ui_json).expanduser()
@@ -446,7 +717,7 @@ def import_one(ui_json: str | Path, wf_id: str | None = None, name: str | None =
             raise CliError(E_NOT_FOUND, f"找不到文件：{src}")
         if src.suffix.lower() != ".json":
             raise CliError(E_BAD_PARAM, f"只接受 .json：{src.name}")
-        if src.stat().st_size > 20 * 1024 * 1024:
+        if src.stat().st_size > MAX_WORKFLOW_BYTES:
             raise CliError(E_BAD_PARAM, "工作流文件超过 20MB")
     else:
         src = validate_workflow_source(ui_json, config.path("comfy_dir"))
@@ -465,9 +736,7 @@ def import_one(ui_json: str | Path, wf_id: str | None = None, name: str | None =
                 hint="id 可用中文，但不能含路径分隔符/控制字符，最长 80 位，不能以 . 或 _ 开头",
             )
     else:
-        raw_id = re.sub(r"[^A-Za-z0-9._-]+", "_", src.stem).strip("._-")[:64]
-        if not raw_id or not re.match(r"^[A-Za-z0-9]", raw_id):
-            raw_id = f"wf_{raw_id}"[:64] if raw_id else "wf_imported"
+        raw_id = _auto_workflow_id(src.stem)
 
     tmp_dir = config.state_dir("workflow_store") / "tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -506,15 +775,18 @@ def import_one(ui_json: str | Path, wf_id: str | None = None, name: str | None =
             ins.setdefault("seed", 0)
 
     auto = auto_fields(graph, lora_loader)
+    recorded_source = str(src.resolve()) if source_path is None else str(source_path).strip()
+    display_name = str(source_name).strip() if source_name else src.name
     spec = {
         "id": raw_id,
-        "name": name or src.stem,
-        "description": f"从 {src.name} 自动导入",
+        "name": name or Path(display_name).stem,
+        "description": f"从 {display_name} 自动导入",
         "api_file": f"{raw_id}.api.json",
         "prompt_slot": auto["prompt_slot"],
         "checkpoint_hint": "；".join(auto["notes"]) if auto["notes"] else "",
         "fields": auto["fields"],
         "defaults": auto["defaults"],
+        "source_path": recorded_source,
     }
     fp = registry.register(spec, overwrite=overwrite, graph=graph)
 
@@ -534,7 +806,7 @@ def import_one(ui_json: str | Path, wf_id: str | None = None, name: str | None =
         api_file = str(fp.parent / f"{raw_id}.api.json")
     return {
         "id": raw_id,
-        "path": str(src),
+        "path": display_name if source_name else str(src),
         "spec_file": str(fp),
         "api_file": api_file,
         "fields": [f["key"] for f in auto["fields"]],
@@ -542,6 +814,62 @@ def import_one(ui_json: str | Path, wf_id: str | None = None, name: str | None =
         "notes": warnings,
         "nodes": len(graph),
     }
+
+
+def import_upload(
+    text: str,
+    filename: str | None = None,
+    wf_id: str | None = None,
+    name: str | None = None,
+    lora_loader: str | None = None,
+    overwrite: bool = False,
+) -> dict:
+    """通过 HTTP 文本上传导入 UI 工作流（临时落盘后复用 import_one）。"""
+    if not isinstance(text, str):
+        raise CliError(E_BAD_PARAM, "text 必须是字符串")
+    try:
+        encoded = text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise CliError(E_BAD_PARAM, "text 不是有效 UTF-8 文本")
+    if len(encoded) > MAX_WORKFLOW_BYTES:
+        raise CliError(E_BAD_PARAM, "工作流文本超过 20MB")
+
+    safe_filename = _safe_upload_filename(filename)
+    resolved_id = str(wf_id).strip() if wf_id is not None else ""
+    if not resolved_id:
+        resolved_id = _auto_workflow_id(Path(safe_filename).stem)
+    resolved_name = str(name).strip() if name is not None else ""
+    if not resolved_name:
+        resolved_name = Path(safe_filename).stem
+
+    tmp_dir = config.state_dir("workflow_store") / "tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix="upload_", suffix=".json", dir=str(tmp_dir))
+    tmp_path = Path(tmp_name)
+    try:
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(encoded)
+        except Exception:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+            raise
+        return import_one(
+            tmp_path,
+            wf_id=resolved_id,
+            name=resolved_name,
+            lora_loader=lora_loader,
+            overwrite=overwrite,
+            allow_external=True,
+            source_path="",
+            source_name=safe_filename,
+        )
+    finally:
+        with contextlib.suppress(OSError):
+            if tmp_path.exists():
+                tmp_path.unlink()
 
 
 def summarize_graph(graph: dict) -> dict:
@@ -587,16 +915,17 @@ def save_setup(payload: dict) -> dict:
     `setup_done` 只在"没有指定要导入的工作流"或"至少成功导入一个"时才置位，
     否则下次启动仍会弹设置向导，避免用户卡在"没有可用工作流"里。
     """
-    comfy_dir = (payload.get("comfy_dir") or "").strip()
-    if not comfy_dir:
-        raise CliError(E_BAD_PARAM, "缺少 comfy_dir（ComfyUI 代码目录）")
-    base = Path(comfy_dir)
-    if not _looks_like_comfy(base):
-        raise CliError(E_BAD_PARAM, f"{comfy_dir} 不像 ComfyUI 目录（要有 main.py 和 comfy/）")
+    comfy_dir = str(payload.get("comfy_dir") or "").strip()
+    base = None
+    if comfy_dir:
+        base = Path(comfy_dir)
+        if not _looks_like_comfy(base):
+            raise CliError(E_BAD_PARAM, f"{comfy_dir} 不像 ComfyUI 目录（要有 main.py 和 comfy/）")
 
     cfg = config.load()
     raw = {k: v for k, v in cfg.items() if not k.startswith("_")}
-    raw["comfy_dir"] = str(base.resolve())
+    if base is not None:
+        raw["comfy_dir"] = str(base.resolve())
     if payload.get("lora_dir"):
         raw["comfy_lora_dir"] = str(Path(payload["lora_dir"]).resolve())
     if payload.get("lora_loader"):
@@ -610,6 +939,8 @@ def save_setup(payload: dict) -> dict:
     wanted = payload.get("workflows") or []
     if not isinstance(wanted, list):
         raise CliError(E_BAD_PARAM, "workflows 必须是数组")
+    if wanted and base is None:
+        raise CliError(E_BAD_PARAM, "导入 ComfyUI 工作流前需要提供 comfy_dir")
     if len(wanted) > MAX_IMPORT_ITEMS:
         raise CliError(
             E_BAD_PARAM,

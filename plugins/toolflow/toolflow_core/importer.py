@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import time
 from pathlib import Path
@@ -15,23 +16,76 @@ from . import analyzer, assets, format as fmt, recipes, store, uiconvert
 from .errors import E_BAD_PARAM, E_BLOCKED, CliError
 
 
+def _graph_classes(graph: dict | None) -> list[str]:
+    out: set[str] = set()
+    if isinstance(graph, dict):
+        for node in graph.values():
+            if not isinstance(node, dict):
+                continue
+            cls = node.get("class_type")
+            if isinstance(cls, str) and cls.strip():
+                out.add(cls.strip())
+    return sorted(out)
+
+
+def _ui_classes(ui: dict | None) -> list[str]:
+    out: set[str] = set()
+    if isinstance(ui, dict):
+        for node in ui.get("nodes") or []:
+            if not isinstance(node, dict):
+                continue
+            typ = node.get("type")
+            if not isinstance(typ, str):
+                continue
+            typ = typ.strip()
+            if not typ or typ in uiconvert.SKIP_TYPES:
+                continue
+            if any(typ.startswith(prefix) for prefix in uiconvert.FRONTEND_PREFIXES):
+                continue
+            out.add(typ)
+    return sorted(out)
+
+
 def _object_info(classes: list[str] | None = None, timeout: float = 20.0) -> dict:
+    names: list[str] = []
+    for cls in classes or []:
+        if isinstance(cls, str):
+            cls = cls.strip()
+            if cls and cls not in names:
+                names.append(cls)
+    if not names:
+        return {}
     try:
         c = ComfyClient(timeout=timeout)
-        if not c.alive():
-            return {}
-        info = c.object_info()
-        if classes and isinstance(info, dict):
-            return {k: v for k, v in info.items() if k in classes}
+        info = c.object_info_for(names)
         return info if isinstance(info, dict) else {}
     except Exception:
         return {}
 
 
+def _safe_id_from_source(source: str | Path | None) -> str:
+    text = str(source or "").strip()
+    if not text:
+        return "wf_imported"
+    base = text.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if not base:
+        return "wf_imported"
+    stem = Path(base).stem
+    return registry.auto_id(stem)
+
+
+def _suggested_id(path: str | Path | None = None, filename: str | None = None) -> str:
+    if filename is not None and str(filename).strip():
+        return _safe_id_from_source(filename)
+    if path is not None and str(path).strip():
+        return _safe_id_from_source(Path(path).name)
+    return "wf_imported"
+
+
 def _read_text(path: str | Path | None = None, text: str | None = None) -> str:
     if text is not None:
-        if len(text.encode("utf-8")) > 8 * 1024 * 1024:
-            raise CliError(E_BAD_PARAM, "工作流文本超过 8MB")
+        if len(text.encode("utf-8")) > 20 * 1024 * 1024:
+            raise CliError(E_BAD_PARAM, "工作流文本超过 20MB")
         return text
     if not path:
         raise CliError(E_BAD_PARAM, "缺少 path 或 text")
@@ -70,16 +124,27 @@ def _json_fingerprint(value) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def preview(path: str | None = None, text: str | None = None) -> dict:
+def _prepare_preview_data(path: str | None = None, text: str | None = None,
+                          filename: str | None = None) -> dict:
     raw = _read_text(path, text)
     try:
         data = json.loads(raw)
     except ValueError as exc:
         raise CliError(E_BAD_PARAM, f"不是合法 JSON：{exc}")
     kind = fmt.detect(data)
+    prep = {
+        "status": "ok",
+        "source_format": kind,
+        "source_fingerprint": _json_fingerprint(data),
+        "suggested_id": _suggested_id(path, filename),
+        "convert": None,
+        "convert_raw": None,
+        "analysis": None,
+        "graph": None,
+    }
     conv = None
     if kind == "ui":
-        info = _object_info()
+        info = _object_info(_ui_classes(data))
         if not info:
             raise CliError(
                 E_BLOCKED,
@@ -87,16 +152,16 @@ def preview(path: str | None = None, text: str | None = None) -> dict:
                 hint="API 格式工作流不依赖它，可直接导入。",
             )
         conv = uiconvert.convert(data, info, strict=True)
+        prep["convert"] = conv.get("stats")
+        prep["convert_raw"] = conv
         if conv["status"] != "ok":
-            return {
+            prep.update({
                 "status": conv["status"],
-                "source_format": "ui",
-                "convert": conv.get("stats"),
                 "missing_classes": conv.get("missing_classes"),
                 "unsupported": conv.get("unsupported"),
                 "warnings": conv.get("warnings"),
-                "analysis": None,
-            }
+            })
+            return prep
         graph = conv["graph"]
         analysis = _analyze_graph(graph, data, conv, info)
     else:
@@ -104,15 +169,35 @@ def preview(path: str | None = None, text: str | None = None) -> dict:
             k: v for k, v in data.items()
             if isinstance(v, dict) and k not in fmt.META_KEYS and not str(k).startswith("_")
         }
-        analysis = _analyze_graph(graph, None, None, _object_info())
+        analysis = _analyze_graph(graph, None, None, _object_info(_graph_classes(graph)))
+    prep["graph"] = graph
+    prep["analysis"] = analysis
+    return prep
+
+
+def preview(path: str | None = None, text: str | None = None,
+            filename: str | None = None) -> dict:
+    prep = _prepare_preview_data(path, text, filename)
+    if prep["status"] != "ok":
+        return {
+            "status": prep["status"],
+            "source_format": prep["source_format"],
+            "suggested_id": prep["suggested_id"],
+            "convert": prep.get("convert"),
+            "missing_classes": prep.get("missing_classes"),
+            "unsupported": prep.get("unsupported"),
+            "warnings": prep.get("warnings"),
+            "analysis": None,
+        }
     return {
         "status": "ok",
-        "source_format": kind,
-        "source_fingerprint": _json_fingerprint(data),
-        "convert": (conv or {}).get("stats"),
-        "analysis": analysis,
-        "graph": graph,
-        "convert_raw": conv,
+        "source_format": prep["source_format"],
+        "source_fingerprint": prep["source_fingerprint"],
+        "suggested_id": prep["suggested_id"],
+        "convert": prep.get("convert"),
+        "analysis": prep["analysis"],
+        "graph": prep["graph"],
+        "convert_raw": prep.get("convert_raw"),
     }
 
 
@@ -212,32 +297,36 @@ def _find_duplicate_workflow(wf_id: str, *graphs: dict,
 
 
 def import_workflow(*, path: str | None = None, text: str | None = None,
-                    wf_id: str, name: str | None = None, apply: bool = False,
+                    filename: str | None = None, wf_id: str | None = None,
+                    name: str | None = None, apply: bool = False,
                     force: bool = False, allow_duplicate: bool = False) -> dict:
     wf_id = str(wf_id or "").strip()
-    if not registry.valid_id(wf_id):
-        raise CliError(E_BAD_PARAM, f"工作流 id 不合法：{wf_id!r}")
-    prev = preview(path, text)
-    if prev["status"] != "ok":
+    if wf_id:
+        if not registry.valid_id(wf_id):
+            raise CliError(E_BAD_PARAM, f"工作流 id 不合法：{wf_id!r}")
+    else:
+        wf_id = _suggested_id(path, filename)
+    prep = _prepare_preview_data(path, text, filename)
+    if prep["status"] != "ok":
         return {
-            "status": prev["status"], "applied": False, "id": wf_id,
-            "source_format": prev.get("source_format"),
-            "convert": prev.get("convert"),
-            "missing_classes": prev.get("missing_classes"),
-            "unsupported": prev.get("unsupported"),
-            "warnings": prev.get("warnings"),
+            "status": prep["status"], "applied": False, "id": wf_id,
+            "source_format": prep.get("source_format"),
+            "convert": prep.get("convert"),
+            "missing_classes": prep.get("missing_classes"),
+            "unsupported": prep.get("unsupported"),
+            "warnings": prep.get("warnings"),
         }
-    analysis = prev["analysis"]
-    graph = json.loads(json.dumps(prev["graph"]))  # deep copy
+    analysis = prep["analysis"]
+    graph = json.loads(json.dumps(prep["graph"]))  # deep copy
     _apply_remaps(graph, analysis)
     analysis["workflow"] = wf_id
-    analysis["source_format"] = prev["source_format"]
+    analysis["source_format"] = prep["source_format"]
     analysis["generated_at"] = int(time.time())
 
     duplicate = None if allow_duplicate else _find_duplicate_workflow(
-        wf_id, prev["graph"], graph,
-        source_fp=str(prev.get("source_fingerprint") or ""),
-        source_format=str(prev.get("source_format") or ""),
+        wf_id, prep["graph"], graph,
+        source_fp=str(prep.get("source_fingerprint") or ""),
+        source_format=str(prep.get("source_format") or ""),
     )
     if duplicate is not None:
         label = f"「{duplicate['name']}」（{duplicate['id']}）"
@@ -245,8 +334,11 @@ def import_workflow(*, path: str | None = None, text: str | None = None,
             "status": "duplicate",
             "applied": False,
             "id": wf_id,
-            "source_format": prev["source_format"],
+            "source_format": prep["source_format"],
             "duplicate_of": duplicate,
+            "duplicate_of_id": duplicate.get("id"),
+            "duplicate_of_name": duplicate.get("name"),
+            "duplicate_reason": duplicate.get("reason"),
             "message": f"与现有工作流{label}完全一致，已跳过导入。",
             "summary": store.summary(analysis),
             "analysis": analysis,
@@ -255,7 +347,7 @@ def import_workflow(*, path: str | None = None, text: str | None = None,
     if not apply:
         return {
             "status": "ok", "applied": False, "id": wf_id,
-            "source_format": prev["source_format"], "convert": prev.get("convert"),
+            "source_format": prep["source_format"], "convert": prep.get("convert"),
             "analysis": analysis, "summary": store.summary(analysis),
         }
 
@@ -263,13 +355,13 @@ def import_workflow(*, path: str | None = None, text: str | None = None,
     spec = {
         "id": wf_id,
         "name": name or wf_id,
-        "description": f"toolflow 导入（{prev['source_format']}）",
+        "description": f"toolflow 导入（{prep['source_format']}）",
         "api_file": f"{wf_id}.api.json",
-        "source_format": prev["source_format"],
+        "source_format": prep["source_format"],
         "prompt_slot": prompts.get("prompt_slot"),
         "fields": prompts.get("fields") or [],
         "defaults": {},
-        "_toolflow": {"source_format": prev["source_format"]},
+        "_toolflow": {"source_format": prep["source_format"]},
     }
 
     def mutate_spec(d):
@@ -279,7 +371,7 @@ def import_workflow(*, path: str | None = None, text: str | None = None,
         wf_id, "import", create=True, force=force,
         mutate_spec=mutate_spec, mutate_graph=lambda g: g.update(graph),
     )
-    src_copy = Path(res["spec_path"]).parent / _src_name(wf_id, prev["source_format"])
+    src_copy = Path(res["spec_path"]).parent / _src_name(wf_id, prep["source_format"])
     warning = ""
     try:
         if path:
@@ -297,9 +389,9 @@ def import_workflow(*, path: str | None = None, text: str | None = None,
     store.write_analysis(wf_id, analysis)
     return {
         "status": "ok", "applied": True, "id": wf_id,
-        "source_format": prev["source_format"],
+        "source_format": prep["source_format"],
         "spec_file": res["spec_path"], "api_file": res["api_path"],
-        "convert": prev.get("convert"),
+        "convert": prep.get("convert"),
         "backup": res.get("backup"), "warning": warning,
         "summary": store.summary(analysis), "analysis": analysis,
     }
@@ -312,18 +404,25 @@ def analyze_existing(wf_id: str) -> dict:
     source_format = str(spec.get("source_format") or "api")
     ui = None
     conv = None
+    ui_classes: list[str] = []
     src = Path(spec["_file"]).parent / _src_name(wf_id, source_format)
     if source_format == "ui" and src.is_file():
         try:
             ui = json.loads(src.read_text(encoding="utf-8-sig"))
-            info = _object_info()
+            ui_classes = _ui_classes(ui)
+        except Exception:
+            ui = None
+            ui_classes = []
+    info = _object_info(sorted(set(_graph_classes(graph)) | set(ui_classes)))
+    if ui is not None:
+        try:
             if info:
                 conv = uiconvert.convert(ui, info, strict=False)
                 if conv.get("status") == "ok" and conv.get("graph"):
                     graph = conv["graph"]
         except Exception:
             pass
-    analysis = _analyze_graph(graph, ui, conv, _object_info())
+    analysis = _analyze_graph(graph, ui, conv, info)
     analysis["workflow"] = wf_id
     analysis["source_format"] = source_format
     analysis["source"]["file"] = src.name if src.is_file() else ""

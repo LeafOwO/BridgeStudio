@@ -45,7 +45,9 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 API: dict[tuple[str, str], callable] = {}
 
 MAX_BODY = 16 * 1024 * 1024      # 请求体上限 16 MB
-MAX_SETUP_BODY = 2 * 1024 * 1024  # 设置向导（导入/保存）请求体上限 2 MB
+MAX_SETUP_BODY = 2 * 1024 * 1024  # 设置向导（保存）请求体上限 2 MB
+MAX_WORKFLOW_TEXT_BODY = 28 * 1024 * 1024  # 工作流文本上传体上限（20MB 文本 + JSON 转义余量）
+MAX_SETUP_IMPORT_BODY = MAX_WORKFLOW_TEXT_BODY  # 设置向导导入工作流文本上限
 MAX_LOGIN_BODY = 64 * 1024       # 登录表单上限 64 KB
 MAX_CONCURRENCY = 80             # 冷启动 70 并发探针 + 登录/静态留余量；上游仍限 12 槽
 SOCKET_TIMEOUT = 30              # 单连接读写超时（秒）
@@ -98,7 +100,9 @@ ADMIN_ONLY_GET = {
 # 需要按更小 body 上限处理的路由
 GALLERY_FILE = '/api/gallery/file'
 GALLERY_TICKET = '/api/desktop/gallery-ticket'
-SMALL_BODY_POST = {"/api/setup/import": MAX_SETUP_BODY, "/api/setup/save": MAX_SETUP_BODY,
+SMALL_BODY_POST = {"/api/setup/import": MAX_SETUP_IMPORT_BODY, "/api/setup/save": MAX_SETUP_BODY,
+                   "/api/toolflow/v1/import": MAX_WORKFLOW_TEXT_BODY,
+                   "/api/toolflow/v1/analyze": MAX_WORKFLOW_TEXT_BODY,
                    PAIR_EXCHANGE_PATH: MAX_LOGIN_BODY,
                    GALLERY_TICKET: 256 * 1024}
 
@@ -1005,6 +1009,20 @@ def api_plugins(q):
             "errors": errors,
         }
     )
+
+
+@route("GET", "/api/me")
+def api_me(q):
+    role = getattr(_req, "role", None)
+    remote = plugins.current_remote()
+    loopback = plugins.is_loopback(remote)
+    return ok({
+        "role": role,
+        "admin": role == "admin",
+        "viewer": role == "viewer",
+        "loopback": bool(loopback),
+        "local_admin": role == "admin" and bool(loopback),
+    })
 
 
 @route("GET", "/api/capabilities")

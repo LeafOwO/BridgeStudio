@@ -128,10 +128,12 @@ def routes(ctx):
             _require_write(ctx)
             path = str(b.get("path") or "").strip()
             text = b.get("text")
+            filename = str(b.get("filename") or "").strip() or None
             if path and not ctx.is_loopback():
                 raise CliError("forbidden", "远程不能按路径导入；请粘贴 JSON 文本")
             return importer.import_workflow(
                 path=path or None, text=None if path else text,
+                filename=filename,
                 wf_id=str(b.get("id") or "").strip(),
                 name=b.get("name"), apply=bool(b.get("apply")),
                 force=bool(b.get("force")),
@@ -146,7 +148,8 @@ def routes(ctx):
             if wf:
                 data = importer.get_analysis(wf, refresh=bool(b.get("refresh")))
                 return data if ctx.can_write() else store.summary(data)
-            data = importer.preview(text=str(b.get("text") or ""))
+            filename = str(b.get("filename") or "").strip() or None
+            data = importer.preview(text=str(b.get("text") or ""), filename=filename)
             if not ctx.can_write():
                 # viewer 只回摘要：预览结果里的 graph / 原始分析都可能带提示词正文
                 if data.get("analysis"):
