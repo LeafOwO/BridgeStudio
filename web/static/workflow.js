@@ -240,15 +240,15 @@ function renderLoraEditor(){
   });
 }
 
-let loraSearchSeq = 0;
+let loraAddSearchSeq = 0;
 async function searchLoraToAdd(){
   const g = $('#loraAddSearch').value.trim();
   const box = $('#loraAddResults');
-  const seq = ++loraSearchSeq;
+  const seq = ++loraAddSearchSeq;
   box.innerHTML = '<div class="hint">搜索中…</div>';
   try{
     const d = await api('/api/lora-list?grep=' + encodeURIComponent(g));
-    if(seq !== loraSearchSeq) return;
+    if(seq !== loraAddSearchSeq) return;
     const inStack = new Set((state.loraStack||[]).map(x => x.name.toLowerCase()));
     box.innerHTML = (d.items||[]).slice(0, 20).map(i => {
       const has = inStack.has((i.name||'').toLowerCase());
@@ -263,6 +263,6 @@ async function searchLoraToAdd(){
         state.loraDirty = true; renderLoraEditor(); searchLoraToAdd();
       };
     });
-  }catch(e){ if(seq === loraSearchSeq) box.innerHTML = `<div class="hint">${esc(e.message)}</div>`; }
+  }catch(e){ if(seq === loraAddSearchSeq) box.innerHTML = `<div class="hint">${esc(e.message)}</div>`; }
 }
 

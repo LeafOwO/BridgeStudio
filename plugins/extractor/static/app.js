@@ -237,6 +237,10 @@ function bind() {
       exportLibrary();
     } else if (act === 'migrate') {
       migrate();
+    } else if (act === 'open-tag-picker') {
+      if (typeof openTagPicker === 'function') openTagPicker();
+    } else if (act === 'close-tag-picker') {
+      if (typeof closeTagPicker === 'function') closeTagPicker();
     }
   });
 

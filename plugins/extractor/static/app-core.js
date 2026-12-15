@@ -319,6 +319,7 @@ async function boot() {
     renderSendForm();
     bootNode.hidden = true;
     bind();
+    if (typeof initTagPicker === 'function') initTagPicker();
     if (notes && S.mode==='plugin' && S.canWrite) {
       notes.indexLink($('#scope').parentNode,'extractor');
       if(jump?.type==='extractor') jumpEntry(jump.parts).catch(e=>toast(e.message));

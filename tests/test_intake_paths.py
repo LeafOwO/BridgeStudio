@@ -45,7 +45,7 @@ class IntakePaths(unittest.TestCase):
         self.home = Path(tmp.name)
         self.state = self.home / 'state'
         clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(
-            ('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'COMFY', 'PYTHONPATH'))}
+            ('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'COMFY', 'PYTHONPATH'))}
         for k in ('HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TMP', 'TEMP', 'TMPDIR', 'XDG_CONFIG_HOME'):
             clean[k] = str(self.home)
         clean['NO_PROXY'] = '*'

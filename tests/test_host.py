@@ -28,7 +28,7 @@ class HostTests(unittest.TestCase):
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(data)
         for key in list(os.environ):
-            if key.startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_')):
+            if key.startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_')):
                 del os.environ[key]
         os.environ.update(AGENT_BRIDGE_ROOT=str(app), AGENT_BRIDGE_HOME=str(app))
         sys.path[:0] = [str(app / 'py'), str(app / 'web')]
@@ -118,7 +118,7 @@ class HostTests(unittest.TestCase):
         # 插件页按路由下发 CSP（禁止内联脚本）且不受 mimetypes 注册表污染影响
         for path in ('/plugin/annotations/', '/plugin/style/', '/plugin/intake/',
                      '/plugin/extractor/', '/plugin/qqinbox/', '/plugin/toolflow/',
-                     '/plugin/viewer/'):
+                     '/plugin/viewer/', '/plugin/tag_library/'):
             with self.subTest(path=path):
                 status, h, _ = self._local_request(path, {'Cookie': 'ab_token=' + token})
                 self.assertEqual(status, 200)

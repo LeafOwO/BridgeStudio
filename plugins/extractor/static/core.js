@@ -445,6 +445,74 @@
     return label;
   }
 
+  /* ---------- 图鉴 picker 联动（共享标签归一化规则） ---------- */
+
+  var TAG_TRIM_CHARS = '\t\n\u000b\u000c\r \u00a0\u1680' +
+    '\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a' +
+    '\u2028\u2029\u202f\u205f\u3000\ufeff';
+
+  var TAG_TRIM_LEAD_RE = new RegExp('^[' + TAG_TRIM_CHARS + ']+');
+  var TAG_TRIM_TRAIL_RE = new RegExp('[' + TAG_TRIM_CHARS + ']+$');
+
+  function tagTrim(value) {
+    var s = value == null ? '' : String(value);
+    return s.replace(TAG_TRIM_LEAD_RE, '').replace(TAG_TRIM_TRAIL_RE, '');
+  }
+
+  function codePointLength(value) {
+    return Array.from(String(value == null ? '' : value)).length;
+  }
+
+  function normalizeTagList(values) {
+    if (!Array.isArray(values)) return { ok: false, error: 'empty' };
+    var tags = [];
+    var seen = Object.create(null);
+    for (var i = 0; i < values.length; i++) {
+      var v = values[i];
+      if (typeof v !== 'string') continue;
+      var t = tagTrim(v);
+      if (!t || seen[t]) continue;
+      seen[t] = 1;
+      tags.push(t);
+    }
+    if (tags.length === 0) return { ok: false, error: 'empty' };
+    if (tags.length > 200) return { ok: false, error: 'too_many' };
+    for (var j = 0; j < tags.length; j++) {
+      if (codePointLength(tags[j]) > 256) return { ok: false, error: 'too_long_item' };
+    }
+    if (codePointLength(tags.join(', ')) > 200000) return { ok: false, error: 'too_long_total' };
+    return { ok: true, tags: tags };
+  }
+
+  function validateTagPickerMessage(data, expectedTicket, sourceWindow, origin, active, dialogOpen) {
+    if (!isPlainObject(data) || data.type !== 'bridge.taglibrary.pick') return { ok: false, error: 'bad_message' };
+    if (typeof expectedTicket !== 'string' || expectedTicket.length < 1 || expectedTicket.length > 64) {
+      return { ok: false, error: 'bad_ticket' };
+    }
+    if (!isPlainObject(active) || active.active !== true) return { ok: false, error: 'inactive' };
+    if (active.ticket !== expectedTicket) return { ok: false, error: 'ticket_mismatch' };
+    if (!active.frame || !active.frame.contentWindow || active.frame.contentWindow !== sourceWindow) {
+      return { ok: false, error: 'source_mismatch' };
+    }
+    var expectedOrigin = (typeof location !== 'undefined' && location && location.origin) ? location.origin : '';
+    if (!expectedOrigin || origin !== expectedOrigin) return { ok: false, error: 'origin_mismatch' };
+    if (!dialogOpen) return { ok: false, error: 'dialog_closed' };
+    if (data.ticket !== expectedTicket) return { ok: false, error: 'ticket_mismatch' };
+    if (!Array.isArray(data.tags)) return { ok: false, error: 'bad_tags' };
+    var normalized = normalizeTagList(data.tags);
+    if (!normalized.ok) return { ok: false, error: normalized.error };
+    return { ok: true, tags: normalized.tags };
+  }
+
+  function appendTagText(current, tags) {
+    var cur = current == null ? '' : String(current);
+    var normalized = normalizeTagList(tags);
+    if (!normalized.ok) return cur;
+    var joined = normalized.tags.join(', ');
+    var base = cur.replace(TAG_TRIM_TRAIL_RE, '');
+    return base ? base + ', ' + joined : joined;
+  }
+
   return {
     DEFAULT_SLOT_PROFILE: DEFAULT_SLOT_PROFILE,
     MAX_PARAM_TEXT: MAX_PARAM_TEXT,
@@ -471,6 +539,9 @@
     comfyReady: comfyReady,
     apiBase: apiBase,
     normalizeStatus: normalizeStatus,
-    historyLabel: historyLabel
+    historyLabel: historyLabel,
+    normalizeTagList: normalizeTagList,
+    validateTagPickerMessage: validateTagPickerMessage,
+    appendTagText: appendTagText
   };
 });

@@ -126,7 +126,7 @@ class DesktopLifecycle(unittest.TestCase):
         cls.root = work / 'Studio 副本'
         cls.root.mkdir()
         cls.env = {k: v for k, v in os.environ.items() if not k.upper().startswith(
-            ('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'COMFY', 'BRIDGE_DESKTOP_'))}
+            ('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'COMFY', 'BRIDGE_DESKTOP_'))}
         cls.env.update(HOME=str(work), USERPROFILE=str(work), TEMP=str(work), TMP=str(work))
         cls.build = work / 'desktop-build'
         BUILD['build'](sdk, cls.build)

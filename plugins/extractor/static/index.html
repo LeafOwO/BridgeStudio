@@ -52,6 +52,7 @@
         </select>
         <button type="button" class="btn" data-act="open-import">导入</button>
         <button type="button" class="btn" data-act="export">导出</button>
+        <button type="button" class="btn" data-act="open-tag-picker" id="btnTagPicker" hidden>从图鉴加入</button>
       </div>
 
       <div id="listMeta" class="listmeta" aria-live="polite"></div>
@@ -223,6 +224,14 @@
   </div>
 </div>
 
+<dialog id="tagPickerBox" class="picker-dialog" aria-labelledby="tagPickerTitle">
+  <div class="picker-head">
+    <h2 id="tagPickerTitle">从画师与图鉴加入</h2>
+    <button type="button" class="btn" data-act="close-tag-picker" id="btnTagPickerClose">关闭</button>
+  </div>
+  <iframe id="tagPickerFrame" class="picker-frame" title="画师与图鉴" sandbox="allow-scripts allow-same-origin allow-forms allow-modals"></iframe>
+</dialog>
+
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <div id="boot" class="boot">正在连接服务…</div>
 
@@ -233,6 +242,7 @@
 <script src="app-render.js"></script>
 <script src="app-actions.js"></script>
 <script src="app-import.js"></script>
+<script src="app-pick.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

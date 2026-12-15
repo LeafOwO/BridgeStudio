@@ -58,7 +58,7 @@ class AssetTests(unittest.TestCase):
                     'prompts', 'styles', 'dedupe', 'node_deliveries'}
         self.assertEqual({r[0] for r in self.query("SELECT name FROM sqlite_master WHERE type='table'")}, expected)
         second = self.home / 'second'
-        with patch.dict('os.environ', {'AGENT_BRIDGE_HOME': str(self.home), 'INTAKE_STATE': str(self.home)}):
+        with patch.dict('os.environ', {'AGENT_BRIDGE_HOME': str(self.home), 'INTAKE_STATE': str(self.home), 'TAG_LIBRARY_HOME': str(self.home)}):
             self.index.import_image(self.original)
             another = AssetIndex(second / 'index.db', second / 'files')
             self.assertEqual(another.search(), [])

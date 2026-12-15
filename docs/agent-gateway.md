@@ -21,3 +21,4 @@
 - 成功时 `ok` 为真，`error` 为空。`op=list` 的 `data` 中有 `providers` 和 `capabilities`；`op=call` 的 `data` 中有 `provider`、`name` 和 `result`。业务预检是否有效要继续检查 `result`，不要只凭顶层成功断定已入队。
 - 失败时读取 `error.code` 和 `error.hint`。`invalid_json` 检查 UTF-8、重复键与结构；`duplicate_id` 为同批 ID 重复；`bad_param` 回查 `inputs`；`output_too_large` 用更小的只读分页。写入类调用出现结果不明时先对账。
 - 需要联系 ComfyUI 的能力仅接受本机回环目标；外发翻译另有确认要求。`read` 描述操作类型，不保证完全离线。不要把原始响应直接写入公开日志。
+- 画师与图鉴插件（`tag_library`）虽注册 `tag_library.search` / `tag_library.stats` / `tag_library.structure` 只读能力，但未加入网关 POLICY 与子字段白名单；网关调用会返回 `capability_not_exposed`，请通过 Web 面板或 `comfyctl tag_library` 使用。

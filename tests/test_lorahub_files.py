@@ -36,7 +36,7 @@ class LoraHubFilesTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(dir=TASK_ROOT, prefix="files-")
         self.root = Path(self.temp.name)
         self.addCleanup(self.temp.cleanup)
-        home = patch.dict(os.environ, AGENT_BRIDGE_HOME=str(self.root), HOME=str(self.root))
+        home = patch.dict(os.environ, AGENT_BRIDGE_HOME=str(self.root), HOME=str(self.root), TAG_LIBRARY_HOME=str(self.root))
         home.start()
         self.addCleanup(home.stop)
         self.source = self.root / "source.safetensors"

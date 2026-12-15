@@ -60,7 +60,7 @@ def setup(ctx):
             return {'items': [{'name': 'x' * 30000}] * 6}
         if data.get('q') == 'env':
             return {'items':[{'name': str(os.getcwd() == os.environ['AGENT_BRIDGE_ROOT'] and
-                os.environ['AGENT_BRIDGE_HOME'] == os.getcwd() and 'INTAKE_VAULT' not in os.environ)}]}
+                os.environ['AGENT_BRIDGE_HOME'] == os.getcwd() and 'INTAKE_VAULT' not in os.environ and 'TAG_LIBRARY_HOME' not in os.environ)}]}
         return {'items':[{'name':ctx.plugin_id,'password':'internal-canary', 'token':'internal-canary',
             'note':'api_key=internal-canary','url':'https://example.invalid/internal-canary',
             'text':'Bearer internal-canary', 'extra':{'name':'internal-canary'}}]}
@@ -114,7 +114,7 @@ class GatewayTests(unittest.TestCase):
 
     def process(self, *args, data=b'', rc=0, use_cmd=False):
         env = dict(self.env, AGENT_BRIDGE_ROOT=str(self.app / 'wrong'),
-                   AGENT_BRIDGE_HOME=str(self.app / 'wrong'), INTAKE_VAULT='wrong')
+                   AGENT_BRIDGE_HOME=str(self.app / 'wrong'), INTAKE_VAULT='wrong', TAG_LIBRARY_HOME='wrong')
         proc = subprocess.run(self.command(*args, use_cmd=use_cmd), cwd=self.app.parent, env=env,
                               input=data, capture_output=True, timeout=15)
         self.assertEqual(proc.returncode, rc, (proc.stderr[:300], proc.stdout[:300]))
@@ -221,13 +221,15 @@ class GatewayTests(unittest.TestCase):
         with patch.object(self.plugins, 'call_capability') as send:
             for name, provider in [('queue.cancel','queue'), ('queue.clear','queue'), ('queue.interrupt','queue'),
                                    ('gallery.favorite','foreign'), ('system.config','meta'),
-                                   ('prompt.import_path','extractor'), ('exec','agent_gateway')]:
+                                   ('prompt.import_path','extractor'), ('exec','agent_gateway'),
+                                   ('tag_library.search','tag_library')]:
                 self.reply(request(provider, name, confirm=True), 'capability_not_exposed')
             self.reply(request('toolflow', 'workflow.run', {'id':'a'}, confirm=True), 'capability_not_found')
             for overrides in ({'role':'admin'}, {'config':'x'}, {'cmd':'x'}, {'remote':'127.0.0.1'}, {'provider':''}):
                 self.reply(dict(request('gallery', 'gallery.list'), **overrides), 'bad_param')
             self.reply(dict(id=1, name='prompt.list'), 'bad_param')
             send.assert_not_called()
+        self.assertFalse(any(provider == 'tag_library' for provider, _name in self.g.POLICY))
 
     def test_individual_confirmation_all_nonreads(self):
         with patch.object(self.plugins, 'capability_providers') as providers, patch.object(self.plugins, 'call_capability') as send:

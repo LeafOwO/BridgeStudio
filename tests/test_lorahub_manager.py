@@ -16,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HOME = Path(tempfile.mkdtemp(prefix="ab-lorahub-home-"))
 os.environ["AGENT_BRIDGE_HOME"] = str(HOME)
+os.environ["TAG_LIBRARY_HOME"] = str(HOME)
 os.environ["NO_PROXY"] = "*"
 os.environ["HTTP_PROXY"] = "http://127.0.0.1:1"
 os.environ["HTTPS_PROXY"] = "http://127.0.0.1:1"

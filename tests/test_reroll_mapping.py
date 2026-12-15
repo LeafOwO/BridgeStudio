@@ -33,7 +33,7 @@ class Mapping(unittest.TestCase):
         stack = ExitStack()
         cls.addClassCleanup(stack.close)
         base = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=ROOT / 'tests')))
-        stack.enter_context(patch.dict(os.environ, AGENT_BRIDGE_ROOT=str(base), AGENT_BRIDGE_HOME=str(base)))
+        stack.enter_context(patch.dict(os.environ, AGENT_BRIDGE_ROOT=str(base), AGENT_BRIDGE_HOME=str(base), TAG_LIBRARY_HOME=str(base)))
         stack.enter_context(patch.object(socket.socket, 'connect', side_effect=AssertionError('network')))
         sys.path[:0] = [str(ROOT / 'py'), str(ROOT / 'plugins')]
         cls.addClassCleanup(sys.path.__delitem__, slice(0, 2))

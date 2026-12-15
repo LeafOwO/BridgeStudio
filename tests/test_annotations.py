@@ -65,7 +65,7 @@ class Annotations(unittest.TestCase):
         self.addCleanup(stack.close)
         self.root = Path(stack.enter_context(TemporaryDirectory()))
         stack.enter_context(patch.dict(os.environ, {k: str(self.root) for k in (
-            'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'AGENT_BRIDGE_HOME', 'AGENT_BRIDGE_ROOT')}))
+            'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'AGENT_BRIDGE_HOME', 'AGENT_BRIDGE_ROOT', 'TAG_LIBRARY_HOME')}))
         stack.enter_context(patch.object(sys, 'path', [str(ROOT / 'py'), str(ROOT / 'plugins' / 'intake'), *sys.path]))
         from agentbridge import plugins
         from agentbridge.output import CliError

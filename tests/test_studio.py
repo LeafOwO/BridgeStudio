@@ -17,7 +17,7 @@ TEMP = tempfile.TemporaryDirectory(dir=ROOT / 'tests')
 unittest.addModuleCleanup(TEMP.cleanup)
 HOME = Path(TEMP.name)
 for key in list(os.environ):
-    if key.startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_')):
+    if key.startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_')):
         del os.environ[key]
 os.environ.update(AGENT_BRIDGE_HOME=str(HOME), AGENT_BRIDGE_ROOT=str(ROOT),
                   EXTRACTOR_HOME=str(HOME / 'extractor'), INTAKE_STATE=str(HOME), INTAKE_VAULT=str(HOME))

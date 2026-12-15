@@ -1,5 +1,17 @@
 # 版本变更
 
+## 0.19.0
+
+- 新增独立插件 `tag_library`（画师与图鉴 1.0.0）：完整移植千绘「画师与图鉴」的浏览、五类取数策略、动态/长尾/总览/整卡、排名缓存、校对状态与 14 条路由规则、裁决详情、千绘 `tags.sqlite` / `danbooru-dictionary` / JSON / CSV / TSV / TXT 导入与合并/替换（替换前备份、单事务回滚）、后台任务与取消；提供 `/api/tag_library/v1/` 路由、只读能力 `tag_library.search/stats/structure`（不加入 Agent 网关）与 `comfyctl tag_library status/search/import` 命令；静态页面使用严格 CSP 与 textContent/DOM API。
+- 新增 Anima 外部词库本地导入能力：兼容 `anima-wardrobe-v4/pools@N` 等格式，保留完整浏览/筛选/多选/复制/发送/picker 与 clean-room canon 展开体验；真实词库数据与上游源码不随仓库/发行包分发，只提供作者署名、上游链接、PolyForm Strict 1.0.0 说明与导入引导。
+- 抽取器插件升级至 2.5.0：工具栏「从图鉴加入」入口（仅插件模式 + 写权限 + 检测到 tag_library 面板时显示），同源 iframe picker、ticket/origin/source/active/dialog 校验与 `ExtractorCore.normalizeTagList`/`appendTagText` 共享归一化规则；图鉴「发送到抽取器」调用 `prompt.save` 并显示结果。
+- 设置页新增「版本与更新」：每次启动在后台尝试检查一次 GitHub 最新 Release，支持手动检查、显示当前版本号与最新版本号，以及一键打开项目主页按钮。检查结果只在设置卡片内展示，不弹出更新或失败提示；无法连接 GitHub 时在最新版本位置显示「无法链接至 GitHub」。后端检查请求单飞合并（Condition 锁 + 单工作线程），启动与手动检查并发时不会重复发请求。
+- 开发包新增独立文档 `docs/ai-upgrade.md`（给 AI 的版本升级操作指南），并登记到源码发行白名单、文档索引与离线手册。
+- 文档、测试徽章与发行白名单同步 27 个顶层插件（13 核心 + 14 扩展）、`extractor` 2.5.0 与 `tag_library` 1.0.0；`TAG_LIBRARY_` 加入各测试环境清理。
+- 修复 0.18.0 前端回归：`workflow.js` 的顶层 `loraSearchSeq` 与 `presets-lora.js` 顶层 `let` 重名，导致后者整脚本 SyntaxError、`app.js` 初始化中断（「配置工作流」等按钮失效）；改名 `loraAddSearchSeq`，并新增跨脚本顶层声明冲突静态门禁。
+- 修复 `tag_library` 搜索对纯 FEFF / 含 NUL 查询触发 FTS5 异常返回 500：查询统一按共享 trim 集合归一化并移除 NUL。
+- 回归：Python 584 / JS 146 / 语法 44，0 跳过（含新增 test_tag_library.py、tag-library.test.cjs 与静态门禁；使用便携 Python 3.14.7 运行时验证）。
+
 ## 0.18.0
 
 - 后端巨石拆分（保持原路径与私有符号兼容的薄门面）：`intake_core/libraries.py` 拆为 `lib_io` / `lib_md` / `lib_dedupe` / `lib_registry` / `lib_styles` / `lib_prompts`；`intake_core/api.py` 拆为 `api_ingest` / `api_catalog` / `api_export`（测试对 `api.*` 的 monkeypatch 通过门面动态转发继续生效）；`extractor/terminal_core/store.py` 拆为 `store_core` / `store_volumes` / `store_search` / `store_settings` / `store_migrate` mixin；新增共享媒体底座 `agentbridge.media_meta`（有界容器读取、EXIF 子 IFD、图片尺寸、有限解压），gallery 直接复用、intake 宿主内可选复用并保留独立回退。

@@ -243,3 +243,10 @@ ul{list-style:none;margin:0;padding:0}
 .scanmain { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .scanmain strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scanmain .muted { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.picker-dialog{width:min(1180px,96vw);height:min(860px,92vh);max-width:none;max-height:none;padding:0;border:1px solid #2a3b58;border-radius:14px;background:#0f172a;color:#e6eefb;overflow:hidden}
+.picker-dialog[open]{display:flex;flex-direction:column}
+.picker-dialog::backdrop{background:rgba(3,8,18,.66)}
+.picker-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border-bottom:1px solid #2a3b58;flex:0 0 auto}
+.picker-head h2{margin:0;font-size:15px}
+.picker-frame{flex:1 1 auto;width:100%;border:0;background:#0f172a;min-height:0}

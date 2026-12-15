@@ -39,7 +39,7 @@ sys.path.insert(0, str(ROOT / "py"))
 from agentbridge import __version__, config, pathsafe, plugins, registry  # noqa: E402
 from agentbridge.comfy import ComfyClient  # noqa: E402
 from agentbridge.output import CliError  # noqa: E402
-from agentbridge.services import run_api  # noqa: E402
+from agentbridge.services import run_api, update  # noqa: E402
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 API: dict[tuple[str, str], callable] = {}
@@ -91,6 +91,7 @@ ADMIN_ONLY_GET = {
     "/api/images",
     "/api/gallery/file",
     "/api/net",
+    "/api/update/status",
     "/api/workflows",
     "/api/lora-list",
     "/api/lora-preview",
@@ -1208,6 +1209,16 @@ def api_config(q, body):
                           "default_workflow": raw.get("default_workflow")}})
 
 
+@route("GET", "/api/update/status")
+def api_update_status(q):
+    return ok(update.status())
+
+
+@route("POST", "/api/update/check")
+def api_update_check(q, body):
+    return ok(update.check_now())
+
+
 @route("GET", "/api/dev/status")
 def api_dev_status(q):
     from agentbridge.services import applog
@@ -2032,6 +2043,12 @@ def main(host: str | None = None, port: int | None = None, open_browser: bool = 
     elif host not in ("127.0.0.1", "::1", "localhost"):
         print(f"警告：监听地址是 {host}，请确认它只在可信网段内。", flush=True)
     print("Ctrl+C 退出", flush=True)
+
+    # 启动后尝试检查一次更新；后台线程、失败静默，不阻塞启动也不弹窗。
+    try:
+        update.start_check()
+    except Exception:
+        pass
 
     # 进度由实际消费者按需订阅，纯后台空闲时不连接 ComfyUI。
 

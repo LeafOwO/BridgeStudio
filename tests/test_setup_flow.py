@@ -61,6 +61,7 @@ class SetupFlowTests(unittest.TestCase):
         env = {
             'AGENT_BRIDGE_ROOT': str(self.app),
             'AGENT_BRIDGE_HOME': str(self.app),
+            'TAG_LIBRARY_HOME': str(self.app),
             'HOME': str(self.home),
             'USERPROFILE': str(self.home),
             'OneDrive': '',

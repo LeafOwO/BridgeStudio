@@ -178,7 +178,7 @@ function extractorPage() {
     calls.push({url,body:init.body && JSON.parse(init.body)});
     return {ok:true,json:async()=>({ok:true,data:replies.shift()})};
   };
-  const app=['app-core.js','app-render.js','app-actions.js','app-import.js','app.js']
+  const app=['app-core.js','app-render.js','app-actions.js','app-import.js','app-pick.js','app.js']
     .map(name=>read('extractor/static/'+name)).join('\n;\n');
   vm.runInNewContext(app+`
     renderEntries=()=>{};

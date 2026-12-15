@@ -1,0 +1,1921 @@
+{
+  "groups": [
+    {
+      "group": "作品与角色",
+      "items": [
+        {
+          "id": "game",
+          "label": "热门游戏",
+          "category": 3,
+          "icon": "",
+          "group": "works",
+          "drillDownCategory": 4,
+          "subGroups": [
+            {
+              "label": "热门游戏总榜",
+              "query": ""
+            },
+            {
+              "label": "原神 (Genshin Impact)",
+              "query": "genshin_impact"
+            },
+            {
+              "label": "崩坏：星穹铁道 (HSR)",
+              "query": "honkai:_star_rail"
+            },
+            {
+              "label": "崩坏3 (Honkai Impact 3rd)",
+              "query": "honkai_impact_3rd"
+            },
+            {
+              "label": "绝区零 (Zenless Zone Zero)",
+              "query": "zenless_zone_zero"
+            },
+            {
+              "label": "碧蓝档案 (Blue Archive)",
+              "query": "blue_archive"
+            },
+            {
+              "label": "明日方舟 (Arknights)",
+              "query": "arknights"
+            },
+            {
+              "label": "碧蓝航线 (Azur Lane)",
+              "query": "azur_lane"
+            },
+            {
+              "label": "少女前线 (Girls Frontline)",
+              "query": "girls'_frontline"
+            },
+            {
+              "label": "命运冠位指定 (Fate/Grand Order)",
+              "query": "fate/grand_order"
+            },
+            {
+              "label": "赛马娘 (Umamusume)",
+              "query": "umamusume"
+            },
+            {
+              "label": "舰队Collection (KanColle)",
+              "query": "kantai_collection"
+            },
+            {
+              "label": "世界计划 (Project Sekai)",
+              "query": "project_sekai"
+            },
+            {
+              "label": "碧蓝幻想 (Granblue Fantasy)",
+              "query": "granblue_fantasy"
+            },
+            {
+              "label": "胜利女神：妮姬 (NIKKE)",
+              "query": "goddess_of_victory:_nikke"
+            },
+            {
+              "label": "战双帕弥什 (PGR)",
+              "query": "punishing:_gray_raven"
+            },
+            {
+              "label": "重返未来1999",
+              "query": "reverse:1999"
+            },
+            {
+              "label": "边狱公司 (Limbus Company)",
+              "query": "limbus_company"
+            },
+            {
+              "label": "无期迷途 (Path to Nowhere)",
+              "query": "path_to_nowhere"
+            },
+            {
+              "label": "异界事务所 (Counter:Side)",
+              "query": "counter:side"
+            },
+            {
+              "label": "鸣潮 (Wuthering Waves)",
+              "query": "wuthering_waves"
+            },
+            {
+              "label": "幻塔 (Tower of Fantasy)",
+              "query": "tower_of_fantasy"
+            },
+            {
+              "label": "最后的起源 (Last Origin)",
+              "query": "last_origin"
+            },
+            {
+              "label": "BanG Dream! 少女乐团派对",
+              "query": "bang_dream!"
+            },
+            {
+              "label": "偶像大师 灰姑娘女孩",
+              "query": "idolmaster_cinderella_girls"
+            },
+            {
+              "label": "偶像大师 闪色彩",
+              "query": "idolmaster_shiny_colors"
+            },
+            {
+              "label": "偶像大师 (THE IDOLM@STER)",
+              "query": "idolmaster"
+            },
+            {
+              "label": "宝可梦 (Pokémon)",
+              "query": "pokemon"
+            },
+            {
+              "label": "艾尔登法环 (Elden Ring)",
+              "query": "elden_ring"
+            },
+            {
+              "label": "最终幻想 (Final Fantasy)",
+              "query": "final_fantasy"
+            },
+            {
+              "label": "火焰纹章 (Fire Emblem)",
+              "query": "fire_emblem"
+            },
+            {
+              "label": "塞尔达传说 (Zelda)",
+              "query": "the_legend_of_zelda"
+            },
+            {
+              "label": "尼尔 (NieR)",
+              "query": "nier"
+            },
+            {
+              "label": "女神异闻录 (Persona)",
+              "query": "persona"
+            },
+            {
+              "label": "黑暗之魂 (Dark Souls)",
+              "query": "dark_souls_(series)"
+            },
+            {
+              "label": "怪物猎人 (Monster Hunter)",
+              "query": "monster_hunter_(series)"
+            },
+            {
+              "label": "异度神剑 (Xenoblade)",
+              "query": "xenoblade_chronicles_(series)"
+            },
+            {
+              "label": "传说系列 (Tales of)",
+              "query": "tales_of_(series)"
+            },
+            {
+              "label": "王国之心 (Kingdom Hearts)",
+              "query": "kingdom_hearts"
+            },
+            {
+              "label": "弹丸论破 (Danganronpa)",
+              "query": "danganronpa_(series)"
+            },
+            {
+              "label": "英雄联盟 (League of Legends)",
+              "query": "league_of_legends"
+            },
+            {
+              "label": "守望先锋 (Overwatch)",
+              "query": "overwatch"
+            },
+            {
+              "label": "罪恶装备 (Guilty Gear)",
+              "query": "guilty_gear"
+            },
+            {
+              "label": "苍翼默示录 (BlazBlue)",
+              "query": "blazblue"
+            },
+            {
+              "label": "街头霸王 (Street Fighter)",
+              "query": "street_fighter"
+            },
+            {
+              "label": "铁拳 (Tekken)",
+              "query": "tekken"
+            },
+            {
+              "label": "死或生 (Dead or Alive)",
+              "query": "dead_or_alive"
+            },
+            {
+              "label": "闪乱神乐 (Senran Kagura)",
+              "query": "senran_kagura"
+            },
+            {
+              "label": "冒险岛 (MapleStory)",
+              "query": "maplestory"
+            },
+            {
+              "label": "地下城与勇士 (DNF)",
+              "query": "dungeon_and_fighter"
+            },
+            {
+              "label": "炼金工房 (Atelier)",
+              "query": "atelier_(series)"
+            },
+            {
+              "label": "海王星 (Neptunia)",
+              "query": "neptunia"
+            },
+            {
+              "label": "东方Project (Touhou)",
+              "query": "touhou"
+            },
+            {
+              "label": "魂之利刃 (SoulCalibur)",
+              "query": "soulcalibur"
+            },
+            {
+              "label": "黑色沙漠 (Black Desert)",
+              "query": "black_desert_online"
+            },
+            {
+              "label": "封印者 (Closers)",
+              "query": "closers"
+            }
+          ]
+        },
+        {
+          "id": "anime",
+          "label": "番剧动画",
+          "category": 3,
+          "icon": "",
+          "group": "works",
+          "drillDownCategory": 4,
+          "subGroups": [
+            {
+              "label": "热门番剧总榜",
+              "query": ""
+            },
+            {
+              "label": "孤独摇滚 (Bocchi the Rock!)",
+              "query": "bocchi_the_rock!"
+            },
+            {
+              "label": "间谍过家家 (SPY×FAMILY)",
+              "query": "spy_x_family"
+            },
+            {
+              "label": "链锯人 (Chainsaw Man)",
+              "query": "chainsaw_man"
+            },
+            {
+              "label": "咒术回战 (Jujutsu Kaisen)",
+              "query": "jujutsu_kaisen"
+            },
+            {
+              "label": "推しの子 (Oshi no Ko)",
+              "query": "oshi_no_ko"
+            },
+            {
+              "label": "葬送的芙莉莲 (Frieren)",
+              "query": "sousou_no_frieren"
+            },
+            {
+              "label": "莉可丽丝 (Lycoris Recoil)",
+              "query": "lycoris_recoil"
+            },
+            {
+              "label": "胆大党 (Dandadan)",
+              "query": "dandadan"
+            },
+            {
+              "label": "迷宫饭 (Dungeon Meshi)",
+              "query": "dungeon_meshi"
+            },
+            {
+              "label": "蓝色监狱 (Blue Lock)",
+              "query": "blue_lock"
+            },
+            {
+              "label": "更衣人偶坠入爱河",
+              "query": "sono_bisque_doll_wa_koi_wo_suru"
+            },
+            {
+              "label": "香格里拉边境",
+              "query": "shangri-la_frontier"
+            },
+            {
+              "label": "暗影大人 (Eminence in Shadow)",
+              "query": "kage_no_jitsuryokusha_ni_naritakute!"
+            },
+            {
+              "label": "鬼灭之刃",
+              "query": "kimetsu_no_yaiba"
+            },
+            {
+              "label": "海贼王 (One Piece)",
+              "query": "one_piece"
+            },
+            {
+              "label": "火影忍者 (Naruto)",
+              "query": "naruto_(series)"
+            },
+            {
+              "label": "龙珠 (Dragon Ball)",
+              "query": "dragon_ball"
+            },
+            {
+              "label": "我的英雄学院",
+              "query": "boku_no_hero_academia"
+            },
+            {
+              "label": "一拳超人 (One Punch Man)",
+              "query": "one-punch_man"
+            },
+            {
+              "label": "灵能百分百 (Mob Psycho)",
+              "query": "mob_psycho_100"
+            },
+            {
+              "label": "进击的巨人 (Attack on Titan)",
+              "query": "shingeki_no_kyojin"
+            },
+            {
+              "label": "斩·赤红之瞳 (Akame ga Kill)",
+              "query": "akame_ga_kill!"
+            },
+            {
+              "label": "Re:从零开始的异世界生活",
+              "query": "re:zero"
+            },
+            {
+              "label": "为美好的世界献上祝福 (Konosuba)",
+              "query": "kono_subarashii_sekai_ni_shukufuku_wo!"
+            },
+            {
+              "label": "无职转生",
+              "query": "mushoku_tensei"
+            },
+            {
+              "label": "关于我转生成为史莱姆",
+              "query": "tensei_shitara_slime_datta_ken"
+            },
+            {
+              "label": "不死者之王 (OVERLORD)",
+              "query": "overlord_(maruyama)"
+            },
+            {
+              "label": "刀剑神域 (SAO)",
+              "query": "sword_art_online"
+            },
+            {
+              "label": "来自深渊 (Made in Abyss)",
+              "query": "made_in_abyss"
+            },
+            {
+              "label": "辉夜大小姐想让我告白",
+              "query": "kaguya-sama_wa_kokurasetai_~tensai-tachi_no_renai_zunousen~"
+            },
+            {
+              "label": "五等分的新娘",
+              "query": "go-toubun_no_hanayome"
+            },
+            {
+              "label": "青春猪头少年 (Bunny Girl)",
+              "query": "seishun_buta_yarou"
+            },
+            {
+              "label": "约会大作战 (Date A Live)",
+              "query": "date_a_live"
+            },
+            {
+              "label": "欢迎来到实力至上主义教室",
+              "query": "youkoso_jitsuryoku_shijou_shugi_no_kyoushitsu_e"
+            },
+            {
+              "label": "我的青春恋爱物语 (俺ガイル)",
+              "query": "oregairu"
+            },
+            {
+              "label": "中二病也想谈恋爱",
+              "query": "chuunibyou"
+            },
+            {
+              "label": "新世纪福音战士 (EVA)",
+              "query": "neon_genesis_evangelion"
+            },
+            {
+              "label": "魔法少女小圆 (Madoka)",
+              "query": "mahou_shoujo_madoka_magica"
+            },
+            {
+              "label": "命运石之门 (Steins;Gate)",
+              "query": "steins;gate"
+            },
+            {
+              "label": "紫罗兰永恒花园 (Violet Evergarden)",
+              "query": "violet_evergarden"
+            },
+            {
+              "label": "斩服少女 (Kill la Kill)",
+              "query": "kill_la_kill"
+            },
+            {
+              "label": "DARLING in the FRANXX 国家队",
+              "query": "darling_in_the_franxx"
+            },
+            {
+              "label": "Vivy -萤石眼之歌-",
+              "query": "vivy"
+            },
+            {
+              "label": "86 -不存在的战区-",
+              "query": "86_-eightysix-"
+            },
+            {
+              "label": "Love Live! 学园偶像",
+              "query": "love_live!"
+            },
+            {
+              "label": "K-ON! 轻音少女",
+              "query": "k-on!"
+            },
+            {
+              "label": "幸运星 (Lucky Star)",
+              "query": "lucky_star"
+            },
+            {
+              "label": "小林家的龙女仆 (Dragon Maid)",
+              "query": "kobayashi-san_chi_no_maidragon"
+            },
+            {
+              "label": "摇曳露营 (Yuru Camp)",
+              "query": "yurucamp"
+            },
+            {
+              "label": "魔法禁书目录 (Index)",
+              "query": "toaru_majutsu_no_index"
+            }
+          ]
+        },
+        {
+          "id": "vtuber",
+          "label": "虚拟主播",
+          "category": 3,
+          "icon": "",
+          "group": "works",
+          "drillDownCategory": 4,
+          "subGroups": [
+            {
+              "label": "VTuber总榜",
+              "query": ""
+            },
+            {
+              "label": "Hololive 虚拟主播",
+              "query": "hololive"
+            },
+            {
+              "label": "彩虹社 (Nijisanji)",
+              "query": "nijisanji"
+            }
+          ]
+        },
+        {
+          "id": "character",
+          "label": "热门角色",
+          "category": 4,
+          "icon": "",
+          "group": "works"
+        },
+        {
+          "id": "copyright_all",
+          "label": "全部版权",
+          "category": 3,
+          "icon": "©",
+          "group": "works"
+        },
+        {
+          "id": "artist",
+          "label": "艺术画师",
+          "category": 1,
+          "icon": "",
+          "group": "works",
+          "subGroups": [
+            {
+              "label": "人气总榜 (Top Popular)",
+              "query": ""
+            },
+            {
+              "label": "赛璐璐/日系动画 (Cel Shading)",
+              "query": "cel"
+            },
+            {
+              "label": "厚涂/半写实 (Impasto)",
+              "query": "impasto"
+            },
+            {
+              "label": "水彩/清透 (Watercolor)",
+              "query": "watercolor"
+            },
+            {
+              "label": "柔光/梦幻 (Soft & Dreamy)",
+              "query": "soft"
+            },
+            {
+              "label": "立绘/角色设计 (Chara Design)",
+              "query": "charadesign"
+            },
+            {
+              "label": "暗黑/哥特 (Dark Gothic)",
+              "query": "dark"
+            },
+            {
+              "label": "漫画/同人 (Manga/Doujin)",
+              "query": "manga"
+            },
+            {
+              "label": "概念/科幻 (Concept/Sci-fi)",
+              "query": "concept"
+            },
+            {
+              "label": "中国画师 (Chinese Artists)",
+              "query": "cn"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "group": "外观",
+      "items": [
+        {
+          "id": "hair",
+          "label": "发型/发色",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "发色 (Hair Colors)",
+              "query": "_hair",
+              "matchMode": "suffix"
+            },
+            {
+              "label": "发型总览 (Hairstyles)",
+              "query": "hair"
+            },
+            {
+              "label": "双马尾 (Twintails)",
+              "query": "twintails"
+            },
+            {
+              "label": "马尾 (Ponytail)",
+              "query": "ponytail"
+            },
+            {
+              "label": "短发 (Short Hair)",
+              "query": "short_hair"
+            },
+            {
+              "label": "长发 (Long Hair)",
+              "query": "long_hair"
+            },
+            {
+              "label": "辫子 (Braids)",
+              "query": "braid"
+            },
+            {
+              "label": "刘海 (Bangs)",
+              "query": "bangs"
+            },
+            {
+              "label": "发饰 (Hair Ornament)",
+              "query": "hair_ornament"
+            },
+            {
+              "label": "遮眼 (Hair over eyes)",
+              "query": "hair_over"
+            }
+          ]
+        },
+        {
+          "id": "eyes",
+          "label": "瞳色/眼部",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "瞳色 (Eye Colors)",
+              "query": "_eyes",
+              "matchMode": "suffix"
+            },
+            {
+              "label": "异色瞳 (Heterochromia)",
+              "query": "heterochromia"
+            },
+            {
+              "label": "眼泪 (Tears)",
+              "query": "tears"
+            },
+            {
+              "label": "爱心瞳 (Heart Pupils)",
+              "query": "heart-shaped_pupils"
+            },
+            {
+              "label": "闭眼 (Closed Eyes)",
+              "query": "closed_eyes"
+            },
+            {
+              "label": "瞳孔样式 (Pupils)",
+              "query": "pupils"
+            }
+          ]
+        },
+        {
+          "id": "face",
+          "label": "面部表情",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "微笑 (Smile)",
+              "query": "smile"
+            },
+            {
+              "label": "脸红 (Blush)",
+              "query": "blush"
+            },
+            {
+              "label": "张嘴 (Open Mouth)",
+              "query": "open_mouth"
+            },
+            {
+              "label": "惊讶 (Surprised)",
+              "query": "surprised"
+            },
+            {
+              "label": "生气 (Angry)",
+              "query": "angry"
+            },
+            {
+              "label": "害羞 (Embarrassed)",
+              "query": "embarrassed"
+            },
+            {
+              "label": "哭泣 (Crying)",
+              "query": "crying"
+            },
+            {
+              "label": "眨眼 (Wink)",
+              "query": "wink"
+            }
+          ]
+        },
+        {
+          "id": "body_features",
+          "label": "身体特征",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "胸部 (Breasts)",
+              "query": "breasts"
+            },
+            {
+              "label": "大腿 (Thighs)",
+              "query": "thigh"
+            },
+            {
+              "label": "肚脐 (Navel)",
+              "query": "navel"
+            },
+            {
+              "label": "锁骨 (Collarbone)",
+              "query": "collarbone"
+            },
+            {
+              "label": "肌肉 (Muscles)",
+              "query": "muscle"
+            },
+            {
+              "label": "肤色 (Skin)",
+              "query": "skin"
+            },
+            {
+              "label": "纹身 (Tattoo)",
+              "query": "tattoo"
+            }
+          ]
+        },
+        {
+          "id": "non_human",
+          "label": "非人特征",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "兽耳 (Animal Ears)",
+              "query": "animal_ears"
+            },
+            {
+              "label": "猫耳 (Cat Ears)",
+              "query": "cat_ears"
+            },
+            {
+              "label": "狐耳 (Fox Ears)",
+              "query": "fox_ears"
+            },
+            {
+              "label": "兔耳 (Rabbit Ears)",
+              "query": "rabbit_ears"
+            },
+            {
+              "label": "尾巴 (Tail)",
+              "query": "tail"
+            },
+            {
+              "label": "翅膀 (Wings)",
+              "query": "wings"
+            },
+            {
+              "label": "犄角 (Horns)",
+              "query": "horns"
+            },
+            {
+              "label": "光环 (Halo)",
+              "query": "halo"
+            },
+            {
+              "label": "尖耳 (Pointy Ears)",
+              "query": "pointy_ears"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "group": "服装配饰",
+      "items": [
+        {
+          "id": "clothing_tops",
+          "label": "上装/全身",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "衬衫 (Shirt)",
+              "query": "shirt"
+            },
+            {
+              "label": "毛衣 (Sweater)",
+              "query": "sweater"
+            },
+            {
+              "label": "连衣裙 (Dress)",
+              "query": "dress"
+            },
+            {
+              "label": "夹克 (Jacket)",
+              "query": "jacket"
+            },
+            {
+              "label": "卫衣 (Hoodie)",
+              "query": "hoodie"
+            },
+            {
+              "label": "背心 (Tank Top)",
+              "query": "tank_top"
+            },
+            {
+              "label": "斗篷 (Cape)",
+              "query": "cape"
+            },
+            {
+              "label": "围裙 (Apron)",
+              "query": "apron"
+            }
+          ]
+        },
+        {
+          "id": "clothing_bottoms",
+          "label": "下装/腿部",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "短裙 (Skirt)",
+              "query": "skirt"
+            },
+            {
+              "label": "短裤 (Shorts)",
+              "query": "shorts"
+            },
+            {
+              "label": "长裤 (Pants)",
+              "query": "pants"
+            },
+            {
+              "label": "过膝袜 (Thighhighs)",
+              "query": "thighhighs"
+            },
+            {
+              "label": "长筒袜 (Stockings)",
+              "query": "stockings"
+            },
+            {
+              "label": "连裤袜 (Pantyhose)",
+              "query": "pantyhose"
+            },
+            {
+              "label": "靴子 (Boots)",
+              "query": "boots"
+            },
+            {
+              "label": "高跟鞋 (High Heels)",
+              "query": "high_heels"
+            }
+          ]
+        },
+        {
+          "id": "swimwear_lingerie",
+          "label": "泳装/内衣",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "比基尼 (Bikini)",
+              "query": "bikini"
+            },
+            {
+              "label": "连体泳衣 (One-piece)",
+              "query": "one-piece_swimsuit"
+            },
+            {
+              "label": "文胸 (Bra)",
+              "query": "bra"
+            },
+            {
+              "label": "内衣 (Underwear)",
+              "query": "underwear"
+            },
+            {
+              "label": "内裤 (Panties)",
+              "query": "panties"
+            },
+            {
+              "label": "女士内衣 (Lingerie)",
+              "query": "lingerie"
+            }
+          ]
+        },
+        {
+          "id": "theme_outfit",
+          "label": "主题套装",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "角色扮演 (Cosplay)",
+              "query": "cosplay"
+            },
+            {
+              "label": "校服 (School Uniform)",
+              "query": "school_uniform"
+            },
+            {
+              "label": "水手服 (Serafuku)",
+              "query": "serafuku"
+            },
+            {
+              "label": "女仆装 (Maid)",
+              "query": "maid"
+            },
+            {
+              "label": "旗袍 (Cheongsam)",
+              "query": "china_dress"
+            },
+            {
+              "label": "和服 (Kimono)",
+              "query": "kimono"
+            },
+            {
+              "label": "浴衣 (Yukata)",
+              "query": "yukata"
+            },
+            {
+              "label": "婚纱 (Wedding Dress)",
+              "query": "wedding_dress"
+            },
+            {
+              "label": "铠甲 (Armor)",
+              "query": "armor"
+            },
+            {
+              "label": "军装 (Military)",
+              "query": "military_uniform"
+            },
+            {
+              "label": "哥特 (Gothic)",
+              "query": "gothic"
+            },
+            {
+              "label": "萝莉塔 (Lolita)",
+              "query": "lolita_fashion"
+            },
+            {
+              "label": "护士 (Nurse)",
+              "query": "nurse"
+            },
+            {
+              "label": "修女 (Nun)",
+              "query": "nun"
+            },
+            {
+              "label": "巫女 (Miko)",
+              "query": "miko"
+            }
+          ]
+        },
+        {
+          "id": "accessories",
+          "label": "饰品/配件",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "帽子 (Hat)",
+              "query": "hat"
+            },
+            {
+              "label": "眼镜 (Glasses)",
+              "query": "glasses"
+            },
+            {
+              "label": "耳环 (Earrings)",
+              "query": "earrings"
+            },
+            {
+              "label": "项链 (Necklace)",
+              "query": "necklace"
+            },
+            {
+              "label": "项圈 (Choker)",
+              "query": "choker"
+            },
+            {
+              "label": "丝带 (Ribbon)",
+              "query": "ribbon"
+            },
+            {
+              "label": "手套 (Gloves)",
+              "query": "gloves"
+            },
+            {
+              "label": "围巾 (Scarf)",
+              "query": "scarf"
+            },
+            {
+              "label": "面纱 (Veil)",
+              "query": "veil"
+            },
+            {
+              "label": "头饰 (Headband)",
+              "query": "headband"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "group": "姿势动态",
+      "items": [
+        {
+          "id": "pose_standing",
+          "label": "站坐卧姿",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "站立 (Standing)",
+              "query": "standing"
+            },
+            {
+              "label": "坐姿 (Sitting)",
+              "query": "sitting"
+            },
+            {
+              "label": "跪姿 (Kneeling)",
+              "query": "kneeling"
+            },
+            {
+              "label": "躺卧 (Lying)",
+              "query": "lying"
+            },
+            {
+              "label": "蹲下 (Squatting)",
+              "query": "squatting"
+            },
+            {
+              "label": "靠墙 (Leaning)",
+              "query": "leaning"
+            },
+            {
+              "label": "漂浮 (Floating)",
+              "query": "floating"
+            },
+            {
+              "label": "跳跃 (Jumping)",
+              "query": "jumping"
+            }
+          ]
+        },
+        {
+          "id": "pose_arms",
+          "label": "手臂/手势",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "举手 (Arms Up)",
+              "query": "arms_up"
+            },
+            {
+              "label": "叉腰 (Hand on Hip)",
+              "query": "hand_on_hip"
+            },
+            {
+              "label": "比耶 (Peace Sign)",
+              "query": "peace_sign"
+            },
+            {
+              "label": "伸展 (Stretching)",
+              "query": "stretching"
+            },
+            {
+              "label": "拥抱 (Hug)",
+              "query": "hug"
+            },
+            {
+              "label": "交叉手臂 (Crossed Arms)",
+              "query": "crossed_arms"
+            },
+            {
+              "label": "手放背后 (Behind Back)",
+              "query": "arms_behind_back"
+            },
+            {
+              "label": "牵手 (Holding Hands)",
+              "query": "holding_hands"
+            }
+          ]
+        },
+        {
+          "id": "gaze",
+          "label": "视线/目光",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "看向观众 (At Viewer)",
+              "query": "looking_at_viewer"
+            },
+            {
+              "label": "看向远方 (Away)",
+              "query": "looking_away"
+            },
+            {
+              "label": "回眸 (Looking Back)",
+              "query": "looking_back"
+            },
+            {
+              "label": "向上看 (Looking Up)",
+              "query": "looking_up"
+            },
+            {
+              "label": "向下看 (Looking Down)",
+              "query": "looking_down"
+            },
+            {
+              "label": "侧目 (To the Side)",
+              "query": "looking_to_the_side"
+            }
+          ]
+        },
+        {
+          "id": "people_count",
+          "label": "人数/组合",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "单人 (Solo)",
+              "query": "solo"
+            },
+            {
+              "label": "1个女孩 (1girl)",
+              "query": "1girl"
+            },
+            {
+              "label": "2个女孩 (2girls)",
+              "query": "2girls"
+            },
+            {
+              "label": "多人 (Multiple)",
+              "query": "multiple_girls"
+            },
+            {
+              "label": "1个男孩 (1boy)",
+              "query": "1boy"
+            },
+            {
+              "label": "情侣 (Couple)",
+              "query": "couple"
+            },
+            {
+              "label": "百合 (Yuri)",
+              "query": "yuri"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "group": "环境场景",
+      "items": [
+        {
+          "id": "scene_indoor",
+          "label": "室内场景",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "室内 (Indoors)",
+              "query": "indoors"
+            },
+            {
+              "label": "教室 (Classroom)",
+              "query": "classroom"
+            },
+            {
+              "label": "卧室 (Bedroom)",
+              "query": "bedroom"
+            },
+            {
+              "label": "浴室 (Bathroom)",
+              "query": "bathroom"
+            },
+            {
+              "label": "厨房 (Kitchen)",
+              "query": "kitchen"
+            },
+            {
+              "label": "图书馆 (Library)",
+              "query": "library"
+            },
+            {
+              "label": "咖啡馆 (Cafe)",
+              "query": "cafe"
+            }
+          ]
+        },
+        {
+          "id": "scene_outdoor",
+          "label": "自然/户外",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "户外 (Outdoors)",
+              "query": "outdoors"
+            },
+            {
+              "label": "森林 (Forest)",
+              "query": "forest"
+            },
+            {
+              "label": "海滩 (Beach)",
+              "query": "beach"
+            },
+            {
+              "label": "山脉 (Mountain)",
+              "query": "mountain"
+            },
+            {
+              "label": "花园 (Garden)",
+              "query": "garden"
+            },
+            {
+              "label": "湖泊 (Lake)",
+              "query": "lake"
+            },
+            {
+              "label": "城市街景 (Cityscape)",
+              "query": "cityscape"
+            },
+            {
+              "label": "屋顶 (Rooftop)",
+              "query": "rooftop"
+            },
+            {
+              "label": "废墟 (Ruins)",
+              "query": "ruins"
+            },
+            {
+              "label": "水下 (Underwater)",
+              "query": "underwater"
+            }
+          ]
+        },
+        {
+          "id": "architecture",
+          "label": "建筑/场所",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "学校 (School)",
+              "query": "school"
+            },
+            {
+              "label": "神社 (Shrine)",
+              "query": "shrine"
+            },
+            {
+              "label": "塔 (Tower)",
+              "query": "tower"
+            },
+            {
+              "label": "桥 (Bridge)",
+              "query": "bridge"
+            },
+            {
+              "label": "城堡 (Castle)",
+              "query": "castle"
+            },
+            {
+              "label": "教堂 (Church)",
+              "query": "church"
+            }
+          ]
+        },
+        {
+          "id": "atmosphere",
+          "label": "天气/光照",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "日落 (Sunset)",
+              "query": "sunset"
+            },
+            {
+              "label": "日出 (Sunrise)",
+              "query": "sunrise"
+            },
+            {
+              "label": "夜晚 (Night)",
+              "query": "night"
+            },
+            {
+              "label": "雨天 (Rain)",
+              "query": "rain"
+            },
+            {
+              "label": "雪景 (Snow)",
+              "query": "snow"
+            },
+            {
+              "label": "逆光 (Backlighting)",
+              "query": "backlighting"
+            },
+            {
+              "label": "阳光 (Sunlight)",
+              "query": "sunlight"
+            },
+            {
+              "label": "月光 (Moonlight)",
+              "query": "moonlight"
+            },
+            {
+              "label": "星空 (Starry Sky)",
+              "query": "starry_sky"
+            },
+            {
+              "label": "樱花 (Cherry Blossoms)",
+              "query": "cherry_blossoms"
+            },
+            {
+              "label": "雾气 (Fog)",
+              "query": "fog"
+            }
+          ]
+        },
+        {
+          "id": "nature_items",
+          "label": "自然元素",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "花 (Flower)",
+              "query": "flower"
+            },
+            {
+              "label": "花瓣 (Petals)",
+              "query": "petals"
+            },
+            {
+              "label": "树木 (Tree)",
+              "query": "tree"
+            },
+            {
+              "label": "水面 (Water)",
+              "query": "water"
+            },
+            {
+              "label": "云彩 (Cloud)",
+              "query": "cloud"
+            },
+            {
+              "label": "蝴蝶 (Butterfly)",
+              "query": "butterfly"
+            },
+            {
+              "label": "鸟类 (Bird)",
+              "query": "bird"
+            },
+            {
+              "label": "猫 (Cat)",
+              "query": "cat"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "group": "构图风格",
+      "items": [
+        {
+          "id": "composition",
+          "label": "镜头/构图",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "特写 (Close-up)",
+              "query": "close-up"
+            },
+            {
+              "label": "肖像 (Portrait)",
+              "query": "portrait"
+            },
+            {
+              "label": "上半身 (Upper Body)",
+              "query": "upper_body"
+            },
+            {
+              "label": "牛仔镜头 (Cowboy Shot)",
+              "query": "cowboy_shot"
+            },
+            {
+              "label": "全身 (Full Body)",
+              "query": "full_body"
+            },
+            {
+              "label": "第一人称 (POV)",
+              "query": "pov"
+            },
+            {
+              "label": "俯视 (From Above)",
+              "query": "from_above"
+            },
+            {
+              "label": "仰视 (From Below)",
+              "query": "from_below"
+            },
+            {
+              "label": "背影 (From Behind)",
+              "query": "from_behind"
+            },
+            {
+              "label": "侧面 (From Side)",
+              "query": "from_side"
+            },
+            {
+              "label": "广角 (Wide Shot)",
+              "query": "wide_shot"
+            },
+            {
+              "label": "景深 (Depth of Field)",
+              "query": "depth_of_field"
+            }
+          ]
+        },
+        {
+          "id": "art_style",
+          "label": "画风风格",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "素描 (Sketch)",
+              "query": "sketch"
+            },
+            {
+              "label": "线稿 (Lineart)",
+              "query": "lineart"
+            },
+            {
+              "label": "单色 (Monochrome)",
+              "query": "monochrome"
+            },
+            {
+              "label": "水彩画 (Watercolor)",
+              "query": "watercolor"
+            },
+            {
+              "label": "油画 (Oil Painting)",
+              "query": "oil_painting"
+            },
+            {
+              "label": "像素风 (Pixel Art)",
+              "query": "pixel_art"
+            },
+            {
+              "label": "3D渲染 (3D)",
+              "query": "3d"
+            },
+            {
+              "label": "赛博朋克 (Cyberpunk)",
+              "query": "cyberpunk"
+            },
+            {
+              "label": "写实 (Realistic)",
+              "query": "realistic"
+            },
+            {
+              "label": "极简 (Minimalist)",
+              "query": "minimalism"
+            }
+          ]
+        },
+        {
+          "id": "effects",
+          "label": "特效",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "光粒子 (Particles)",
+              "query": "particles"
+            },
+            {
+              "label": "镜头光晕 (Lens Flare)",
+              "query": "lens_flare"
+            },
+            {
+              "label": "运动模糊 (Motion Blur)",
+              "query": "motion_blur"
+            },
+            {
+              "label": "色差 (Chromatic)",
+              "query": "chromatic_aberration"
+            },
+            {
+              "label": "光芒 (Light Rays)",
+              "query": "light_rays"
+            },
+            {
+              "label": "魔法阵 (Magic Circle)",
+              "query": "magic_circle"
+            },
+            {
+              "label": "火焰 (Fire)",
+              "query": "fire"
+            },
+            {
+              "label": "闪电 (Lightning)",
+              "query": "lightning"
+            },
+            {
+              "label": "气泡 (Bubble)",
+              "query": "bubble"
+            },
+            {
+              "label": "辉光 (Glowing)",
+              "query": "glowing"
+            }
+          ]
+        },
+        {
+          "id": "meta_tags",
+          "label": "元数据/质量",
+          "category": 5,
+          "icon": "",
+          "group": "meta",
+          "subGroups": [
+            {
+              "label": "高分辨率 (Highres)",
+              "query": "highres"
+            },
+            {
+              "label": "超高分辨率 (Absurdres)",
+              "query": "absurdres"
+            },
+            {
+              "label": "已翻译 (Translated)",
+              "query": "translated"
+            },
+            {
+              "label": "评论 (Commentary)",
+              "query": "commentary"
+            },
+            {
+              "label": "样本 (Sample)",
+              "query": "sample"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "group": "道具物品",
+      "items": [
+        {
+          "id": "weapons",
+          "label": "武器",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "剑 (Sword)",
+              "query": "sword"
+            },
+            {
+              "label": "枪械 (Gun)",
+              "query": "gun"
+            },
+            {
+              "label": "弓箭 (Bow)",
+              "query": "bow_(weapon)"
+            },
+            {
+              "label": "法杖 (Staff)",
+              "query": "staff"
+            },
+            {
+              "label": "盾牌 (Shield)",
+              "query": "shield"
+            },
+            {
+              "label": "大镰 (Scythe)",
+              "query": "scythe"
+            },
+            {
+              "label": "刀 (Katana)",
+              "query": "katana"
+            },
+            {
+              "label": "长枪 (Spear)",
+              "query": "spear"
+            }
+          ]
+        },
+        {
+          "id": "vehicles",
+          "label": "交通载具",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "汽车 (Car)",
+              "query": "car"
+            },
+            {
+              "label": "摩托车 (Motorcycle)",
+              "query": "motorcycle"
+            },
+            {
+              "label": "飞机 (Airplane)",
+              "query": "airplane"
+            },
+            {
+              "label": "船 (Boat)",
+              "query": "boat"
+            },
+            {
+              "label": "火车 (Train)",
+              "query": "train"
+            },
+            {
+              "label": "自行车 (Bicycle)",
+              "query": "bicycle"
+            },
+            {
+              "label": "坦克 (Tank)",
+              "query": "tank"
+            },
+            {
+              "label": "直升机 (Helicopter)",
+              "query": "helicopter"
+            }
+          ]
+        },
+        {
+          "id": "daily_items",
+          "label": "日常物品",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "手机 (Phone)",
+              "query": "phone"
+            },
+            {
+              "label": "书本 (Book)",
+              "query": "book"
+            },
+            {
+              "label": "雨伞 (Umbrella)",
+              "query": "umbrella"
+            },
+            {
+              "label": "包包 (Bag)",
+              "query": "bag"
+            },
+            {
+              "label": "杯子 (Cup)",
+              "query": "cup"
+            },
+            {
+              "label": "相机 (Camera)",
+              "query": "camera"
+            },
+            {
+              "label": "乐器 (Instrument)",
+              "query": "instrument"
+            },
+            {
+              "label": "镜子 (Mirror)",
+              "query": "mirror"
+            }
+          ]
+        },
+        {
+          "id": "food_drink",
+          "label": "食物/饮品",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "食物 (Food)",
+              "query": "food"
+            },
+            {
+              "label": "蛋糕 (Cake)",
+              "query": "cake"
+            },
+            {
+              "label": "冰淇淋 (Ice Cream)",
+              "query": "ice_cream"
+            },
+            {
+              "label": "茶 (Tea)",
+              "query": "tea"
+            },
+            {
+              "label": "咖啡 (Coffee)",
+              "query": "coffee"
+            },
+            {
+              "label": "酒类 (Alcohol)",
+              "query": "alcohol"
+            },
+            {
+              "label": "水果 (Fruit)",
+              "query": "fruit"
+            },
+            {
+              "label": "糖果 (Candy)",
+              "query": "candy"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "group": "R18",
+      "items": [
+        {
+          "id": "r18_body",
+          "label": "私密部位与性特征",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "阴茎 (Penis)",
+              "query": "penis"
+            },
+            {
+              "label": "外阴 (Pussy)",
+              "query": "pussy"
+            },
+            {
+              "label": "肛门 (Anus)",
+              "query": "anus"
+            },
+            {
+              "label": "睾丸 (Testicles)",
+              "query": "testicles"
+            },
+            {
+              "label": "阴蒂 (Clitoris)",
+              "query": "clitoris"
+            },
+            {
+              "label": "乳头 (Nipples)",
+              "query": "nipples"
+            },
+            {
+              "label": "阴毛 (Pubic Hair)",
+              "query": "pubic_hair"
+            },
+            {
+              "label": "乳晕 (Areolae)",
+              "query": "areolae"
+            },
+            {
+              "label": "勃起 (Erection)",
+              "query": "erection"
+            },
+            {
+              "label": "扶他 (Futanari)",
+              "query": "futanari"
+            }
+          ]
+        },
+        {
+          "id": "r18_acts",
+          "label": "性行为",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "性交 (Sex)",
+              "query": "sex"
+            },
+            {
+              "label": "口交 (Fellatio)",
+              "query": "fellatio"
+            },
+            {
+              "label": "肛交 (Anal)",
+              "query": "anal"
+            },
+            {
+              "label": "乳交 (Paizuri)",
+              "query": "paizuri"
+            },
+            {
+              "label": "手淫 (Masturbation)",
+              "query": "masturbation"
+            },
+            {
+              "label": "兽交 (Bestiality)",
+              "query": "bestiality"
+            }
+          ]
+        },
+        {
+          "id": "r18_exposure",
+          "label": "裸露与暴露状态",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "露乳 (Breasts Out)",
+              "query": "breasts_out"
+            },
+            {
+              "label": "乳头走光 (Nipple Slip)",
+              "query": "nipple_slip"
+            },
+            {
+              "label": "无上装 (Topless Female)",
+              "query": "topless_female"
+            },
+            {
+              "label": "露下乳 (Underboob)",
+              "query": "underboob"
+            },
+            {
+              "label": "侧乳 (Sideboob)",
+              "query": "sideboob"
+            }
+          ]
+        },
+        {
+          "id": "r18_items",
+          "label": "成人与性相关用品",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "性玩具 (Sex Toy)",
+              "query": "sex_toy"
+            },
+            {
+              "label": "假阳具 (Dildo)",
+              "query": "dildo"
+            },
+            {
+              "label": "按摩棒 (Vibrator)",
+              "query": "vibrator"
+            },
+            {
+              "label": "避孕套 (Condom)",
+              "query": "condom"
+            }
+          ]
+        },
+        {
+          "id": "r18_fluids",
+          "label": "性相关体液与分泌",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "精液 (Cum)",
+              "query": "cum"
+            },
+            {
+              "label": "爱液 (Pussy Juice)",
+              "query": "pussy_juice"
+            },
+            {
+              "label": "泌乳 (Lactation)",
+              "query": "lactation"
+            }
+          ]
+        },
+        {
+          "id": "r18_kink",
+          "label": "束缚与 BDSM",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "束缚 (Bondage)",
+              "query": "bondage"
+            },
+            {
+              "label": "BDSM (BDSM)",
+              "query": "bdsm"
+            }
+          ]
+        },
+        {
+          "id": "r18_themes",
+          "label": "性关系与情境",
+          "category": 0,
+          "icon": "",
+          "group": "general",
+          "subGroups": [
+            {
+              "label": "强暴 (Rape)",
+              "query": "rape"
+            },
+            {
+              "label": "乱伦 (Incest)",
+              "query": "incest"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

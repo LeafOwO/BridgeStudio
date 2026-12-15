@@ -42,7 +42,7 @@ def main():
     if not node:
         raise SystemExit('Full checks require Node.js. It is not required to launch the panel.')
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(
-        ('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'COMFY', 'PYTHON', 'NODE_', 'BRIDGE_DESKTOP_'))}
+        ('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'COMFY', 'PYTHON', 'NODE_', 'BRIDGE_DESKTOP_'))}
     env['NO_PROXY'] = '127.0.0.1,localhost'
     suites = sorted(p for p in files if (p.startswith('tests/test_') or '/tests/test_' in p) and p.endswith('.py'))
     scripts = sorted(p for p in files if p.endswith('.js'))

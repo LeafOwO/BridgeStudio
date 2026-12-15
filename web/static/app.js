@@ -5,7 +5,7 @@ function activateStudioTab(tab) {
   if (tab === 'lora' && state.wf && !state.loraWf) loadStack(state.wf);
   if (tab === 'gal') loadGallery(true);
   if (tab === 'stat') loadExtras();
-  if (tab === 'set') { loadConfig(); loadDev(); loadLm(); feLoadWfList(); }
+  if (tab === 'set') { loadConfig(); loadDev(); loadLm(); feLoadWfList(); loadUpdate(); }
 }
 
 $('#go').onclick=generate;

@@ -34,7 +34,7 @@ class CatalogTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix='hub-catalog-')
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
-        env = patch.dict(os.environ, {k: temp.name for k in ('AGENT_BRIDGE_HOME', 'HOME', 'USERPROFILE', 'LOCALAPPDATA')})
+        env = patch.dict(os.environ, {k: temp.name for k in ('AGENT_BRIDGE_HOME', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'TAG_LIBRARY_HOME')})
         env.start()
         self.addCleanup(env.stop)
         self.root, self.state = self.base / 'models', self.base / 'state'

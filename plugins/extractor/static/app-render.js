@@ -393,6 +393,8 @@ function anyModalOpen() {
     var node = $(modals[i]);
     if (node && !node.hidden) return true;
   }
+  var picker = document.getElementById('tagPickerBox');
+  if (picker && (picker.open || picker.hasAttribute('open'))) return true;
   return false;
 }
 

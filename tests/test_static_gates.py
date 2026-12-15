@@ -115,6 +115,53 @@ class StaticGateTests(unittest.TestCase):
                 for script in re.findall(r"<script\b[^>]*>([\s\S]*?)</script>", text, re.I):
                     self.assertIsNone(pattern.search(script), name)
 
+    def test_classic_scripts_have_no_cross_file_top_level_conflicts(self):
+        """同页普通 <script> 共享全局词法作用域：跨文件重复 let/const/class 会让后加载脚本整体不执行。"""
+        files = _files()
+        decl_re = re.compile(r"^(?:(async)\s+)?(function|var|let|const|class)\s+([A-Za-z_$][\w$]*)")
+        lexical = {"let", "const", "class"}
+
+        def declarations(text):
+            out = {}
+            for line in text.splitlines():
+                match = decl_re.match(line)
+                if match:
+                    kind = "function" if match.group(1) or match.group(2) == "function" else match.group(2)
+                    out[match.group(3)] = kind
+            return out
+
+        for page, data in sorted(files.items()):
+            if not page.endswith(".html") or page.startswith("tests/"):
+                continue
+            text = data.decode("utf-8")
+            base = page.rsplit("/", 1)[0]
+            seen = {}
+            for match in re.finditer(r"<script\b([^>]*)>", text, re.I):
+                attrs = match.group(1)
+                src_match = re.search(r"\bsrc=[\"']([^\"']+)[\"']", attrs, re.I)
+                if not src_match or re.search(r"\btype=[\"']module[\"']", attrs, re.I):
+                    continue
+                src = src_match.group(1)
+                if src.startswith(("https://", "http://", "//")):
+                    continue
+                if src.startswith("/static/"):
+                    target = "web/" + src.lstrip("/")
+                elif src.startswith("/plugin/"):
+                    plugin, _, rest = src[len("/plugin/"):].partition("/")
+                    target = f"plugins/{plugin}/static/{rest}"
+                else:
+                    target = f"{base}/{src}"
+                target = normpath(target)
+                if target not in files:
+                    continue
+                for name, kind in declarations(files[target].decode("utf-8-sig")).items():
+                    if name in seen:
+                        prev_kind, prev_target = seen[name]
+                        if prev_target != target and (kind in lexical or prev_kind in lexical):
+                            self.fail(f"{page}: {prev_target} ({prev_kind}) 与 {target} ({kind}) 重复声明 {name}")
+                    else:
+                        seen[name] = (kind, target)
+
     def test_classic_scripts_have_no_top_level_return(self):
         for name, data in _files().items():
             if not name.endswith(".js") or name.startswith("tests/"):

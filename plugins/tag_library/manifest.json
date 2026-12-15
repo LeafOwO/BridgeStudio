@@ -1,0 +1,10 @@
+{
+  "id": "tag_library",
+  "name": "画师与图鉴",
+  "version": "1.0.0",
+  "api": 2,
+  "min_framework_version": "0.18.0",
+  "entry": "plugin.py",
+  "description": "画师与图鉴：标签库浏览、五类取数、校对状态、数据导入与 Anima 外部词库本地导入，支持抽取器联动",
+  "author": "agent-bridge"
+}

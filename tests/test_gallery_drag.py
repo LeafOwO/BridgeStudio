@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TEMP = tempfile.TemporaryDirectory(prefix='gallery-drag-', dir=ROOT / 'tests')
 unittest.addModuleCleanup(TEMP.cleanup)
 HOME = Path(TEMP.name)
+os.environ.pop('TAG_LIBRARY_HOME', None)
 os.environ.update(AGENT_BRIDGE_ROOT=str(ROOT), AGENT_BRIDGE_HOME=str(HOME))
 sys.path[:0] = [str(ROOT / 'py'), str(ROOT / 'web')]
 import server

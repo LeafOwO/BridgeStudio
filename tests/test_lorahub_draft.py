@@ -9,7 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'py'))
 TEMP = tempfile.TemporaryDirectory()
 unittest.addModuleCleanup(TEMP.cleanup)
-os.environ.update(AGENT_BRIDGE_HOME=TEMP.name, AGENT_BRIDGE_ROOT=TEMP.name, HOME=TEMP.name)
+os.environ.update(AGENT_BRIDGE_HOME=TEMP.name, AGENT_BRIDGE_ROOT=TEMP.name, HOME=TEMP.name, TAG_LIBRARY_HOME=TEMP.name)
 from agentbridge import registry, config
 from agentbridge.output import CliError
 from agentbridge.services import run_api

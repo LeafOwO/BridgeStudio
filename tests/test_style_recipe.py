@@ -33,7 +33,7 @@ class StyleRecipeTests(unittest.TestCase):
         cfg["default_workflow"] = "demo"
         (self.home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
         env = patch.dict(os.environ, {"AGENT_BRIDGE_HOME": str(self.home),
-                                      "AGENT_BRIDGE_ROOT": str(ROOT)})
+                                      "AGENT_BRIDGE_ROOT": str(ROOT), "TAG_LIBRARY_HOME": str(self.home)})
         env.start()
         self.addCleanup(env.stop)
         for ctx in (

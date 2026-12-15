@@ -27,7 +27,7 @@ def setUpModule():
     env.start()
     unittest.addModuleCleanup(env.stop)
     for key in list(os.environ):
-        if key.upper().startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_')):
+        if key.upper().startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_')):
             del os.environ[key]
     tmp = workspace.name
     os.environ.update(AGENT_BRIDGE_ROOT=tmp, AGENT_BRIDGE_HOME=tmp, TMP=tmp, TEMP=tmp, TMPDIR=tmp)

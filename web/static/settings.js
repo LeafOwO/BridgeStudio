@@ -1,5 +1,5 @@
 // ---------- 插件 / 网络 ----------
-// 26 个顶层插件分两组展示：13 个核心底座模块 + 13 个扩展工作台。
+// 27 个顶层插件分两组展示：13 个核心底座模块 + 14 个扩展工作台。
 const CORE_PLUGIN_IDS = new Set(['studio','setup','workflow','toolflow','prompt','style','preset','lora','batch','run','queue','models','status']);
 async function loadExtras(){
   try{
@@ -86,6 +86,83 @@ $('#logoutBtn').onclick=async()=>{
 };
 $('#shareClose').onclick=()=>{ $('#share').classList.remove('on'); document.body.style.overflow=''; };
 $('#share').onclick=(e)=>{ if(e.target.id==='share'){ $('#share').classList.remove('on'); document.body.style.overflow=''; } };
+
+// ---------- 版本与更新 ----------
+// 只更新设置卡片文本，不弹更新提示或失败弹窗；手动检查与启动检查由服务端单飞合并。
+const UPDATE_PROJECT_URL = 'https://github.com/LeafOwO/BridgeStudio';
+let updateBusy = false;
+let updatePollTimer = 0;
+let updatePollCount = 0;
+
+function renderUpdate(d){
+  if(!d || typeof d !== 'object') return;
+  const status = d.status || 'idle';
+  let latest = '尚未检查';
+  let hint = '启动时会自动检查一次；结果只在这里显示，不会弹出提示。';
+  if(status === 'checking'){
+    latest = '检查中…';
+    hint = '正在检查更新…';
+  } else if(status === 'unreachable'){
+    latest = '无法链接至 GitHub';
+    hint = '暂时无法连接 GitHub；可稍后点击“检查更新”重试。';
+  } else if(status === 'ok'){
+    latest = d.latest_version || '—';
+    hint = d.has_update ? '发现新版本，可到项目主页查看。' : '已是最新版本。';
+  }
+  const curEl = $('#curVersion'), latestEl = $('#latestVersion'), hintEl = $('#updateHint');
+  if(curEl) curEl.textContent = d.current_version || curEl.textContent || '—';
+  if(latestEl) latestEl.textContent = latest;
+  if(hintEl) hintEl.textContent = hint;
+  const btn = $('#updateCheck');
+  if(btn){
+    btn.disabled = updateBusy || status === 'checking';
+    btn.textContent = status === 'checking' ? '检查中…' : '检查更新';
+  }
+}
+
+async function loadUpdate(trigger=false){
+  clearTimeout(updatePollTimer); updatePollTimer = 0;
+  if(updateBusy) return;
+  if(trigger) updatePollCount = 0;
+  updateBusy = true;
+  const btn = $('#updateCheck');
+  if(btn){ btn.disabled = true; btn.textContent = '检查中…'; }
+  let data = null;
+  try{
+    data = trigger
+      ? await api('/api/update/check', {method:'POST', body:'{}', timeout:15000})
+      : await api('/api/update/status', {timeout:8000});
+  }catch(e){
+    data = {status:'unreachable'};
+  }finally{
+    updateBusy = false;
+  }
+  if(!data.current_version){
+    const curEl = $('#curVersion');
+    data.current_version = curEl ? curEl.textContent : '';
+  }
+  renderUpdate(data);
+  if(data.status === 'checking'){
+    updatePollCount += 1;
+    if(updatePollCount <= 20) updatePollTimer = setTimeout(()=>loadUpdate(false), 700);
+  } else {
+    updatePollCount = 0;
+  }
+}
+
+function openProjectPage(){
+  const url = UPDATE_PROJECT_URL;
+  if(window.BridgeSDK && typeof window.BridgeSDK.safeOpen === 'function'){
+    if(window.BridgeSDK.safeOpen(url, {allowExternal:true})) return;
+    return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+const updateCheckBtn = $('#updateCheck');
+if(updateCheckBtn) updateCheckBtn.onclick = () => loadUpdate(true);
+const updateProjectBtn = $('#updateOpenProject');
+if(updateProjectBtn) updateProjectBtn.onclick = openProjectPage;
 
 // ---------- 设置页 ----------
 // 等宿主完成面板注册；只用本机权限信号，不查询插件的账号接口。

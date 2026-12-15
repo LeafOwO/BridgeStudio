@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<title>画师与图鉴 · Bridge Studio</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app" class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">✦</span>
+      <h1>画师与图鉴</h1>
+    </div>
+    <div id="topStatus" class="top-status" role="status">读取中…</div>
+    <div class="top-actions">
+      <button id="btnReload" class="btn" type="button">刷新</button>
+      <button id="btnImport" class="btn" type="button">数据导入</button>
+      <button id="btnSendTop" class="btn btn-primary" type="button" disabled>发送到抽取器</button>
+    </div>
+  </header>
+  <div id="pickerBar" class="picker-bar" hidden>从「画师与图鉴」选择标签后点击「加入抽取器」，将加入抽取器编辑框。</div>
+  <div id="notice" class="notice" role="alert" hidden></div>
+  <div class="layout">
+    <nav id="navIndex" class="col-index" aria-label="词库索引">
+      <div class="col-head">词库索引</div>
+      <div id="navTree" class="nav-tree"></div>
+    </nav>
+    <section class="col-sub" aria-label="核心分类">
+      <div class="col-head">
+        <span id="subHeadTitle">核心分类</span>
+        <span class="sync">SYNC: ACTIVE</span>
+      </div>
+      <div id="subNote" class="note"></div>
+      <input id="subFilter" class="input" type="search" placeholder="快速筛选..." autocomplete="off" spellcheck="false">
+      <div id="subList" class="sub-list"></div>
+    </section>
+    <main class="col-main">
+      <div class="main-head">
+        <div class="main-title">
+          <h2 id="mainTitle">选择左侧分类</h2>
+          <div id="mainMeta" class="meta"></div>
+        </div>
+        <div id="mainScope" class="scope"></div>
+      </div>
+      <div class="pool-row">
+        <input id="poolFilter" class="input" type="search" placeholder="池内过滤..." autocomplete="off" spellcheck="false">
+        <span class="muted">双击复制 · Ctrl/Cmd+单击多选</span>
+      </div>
+      <div id="selBar" class="sel-bar" hidden>
+        <div id="selChips" class="chips"></div>
+        <div class="sel-actions">
+          <span id="selCount" class="muted">已选 0 个</span>
+          <button id="btnCopyAll" class="btn" type="button">复制全部</button>
+          <button id="btnClearSel" class="btn" type="button">清空</button>
+          <button id="btnSendSel" class="btn btn-primary" type="button">发送到抽取器</button>
+          <button id="btnPickSel" class="btn btn-primary" type="button" hidden>加入抽取器</button>
+        </div>
+        <div id="selError" class="sel-error" role="alert"></div>
+      </div>
+      <div id="cardGrid" class="grid"></div>
+      <div id="gridSentinel" class="sentinel" hidden>加载更多…</div>
+      <div id="emptyState" class="empty" hidden></div>
+      <footer class="statusbar">
+        <span id="statusText" role="status">准备中…</span>
+        <span id="statusCounts" class="muted"></span>
+        <span id="statusBadges" class="badges"></span>
+        <span class="spacer"></span>
+        <button id="btnClearCache" class="linkbtn" type="button">清除标签缓存</button>
+      </footer>
+    </main>
+  </div>
+</div>
+
+<dialog id="importDialog" class="dialog">
+  <div class="dialog-box">
+    <div class="dialog-head">
+      <h2>数据导入</h2>
+      <button class="btn btn-icon" type="button" data-close="importDialog" aria-label="关闭">✕</button>
+    </div>
+    <div class="dialog-body">
+      <section class="panel">
+        <h3>标签数据集</h3>
+        <p class="hint">支持千绘 tags.sqlite / danbooru-dictionary / 插件快照 JSON / CSV / TSV / TXT（文本上限 8MB）。</p>
+        <div class="form-row">
+          <label>格式
+            <select id="importFormat">
+              <option value="auto">自动识别</option>
+              <option value="json">JSON</option>
+              <option value="csv">CSV</option>
+              <option value="tsv">TSV</option>
+              <option value="txt">TXT</option>
+              <option value="qianhui-tags-sqlite">千绘 tags.sqlite</option>
+              <option value="danbooru-dictionary">danbooru-dictionary</option>
+            </select>
+          </label>
+          <label>模式
+            <select id="importMode">
+              <option value="merge">合并（默认）</option>
+              <option value="replace">替换（清空后导入）</option>
+            </select>
+          </label>
+        </div>
+        <label class="check"><input id="importConfirmReplace" type="checkbox"> 确认替换清空现有标签数据</label>
+        <input id="importFile" type="file" accept=".json,.csv,.tsv,.txt">
+        <textarea id="importText" class="textarea" rows="5" placeholder="或粘贴 JSON / CSV / TSV / TXT 文本"></textarea>
+        <div class="row">
+          <button id="btnImportDry" class="btn" type="button">预演</button>
+          <button id="btnImportApply" class="btn btn-primary" type="button">开始导入</button>
+        </div>
+        <div id="importMsg" class="hint" aria-live="polite"></div>
+        <div id="jobBox" class="job-box" hidden>
+          <progress id="jobProgress" max="1" value="0"></progress>
+          <span id="jobText" class="muted"></span>
+          <button id="btnJobCancel" class="btn" type="button">取消任务</button>
+        </div>
+      </section>
+      <section id="pathPanel" class="panel" hidden>
+        <h3>本机路径导入 / 重建索引</h3>
+        <input id="importPath" class="input" type="text" placeholder="本机文件绝对路径（仅本机管理员）" spellcheck="false">
+        <div class="row">
+          <button id="btnPathDry" class="btn" type="button">预演路径文件</button>
+          <button id="btnPathApply" class="btn btn-primary" type="button">导入路径文件</button>
+          <button id="btnReindex" class="btn" type="button">重建索引</button>
+        </div>
+        <div id="pathMsg" class="hint" aria-live="polite"></div>
+      </section>
+      <section id="animaPanel" class="panel">
+        <h3>Anima 词库（外部词库，本地导入）</h3>
+        <p class="hint">本插件不随包分发该词库。作者：灵冻不冻（lingdongbudong）。上游仓库：<a href="https://github.com/lingdongbudong/Comfyui-Anima-Wardrobe-V6" target="_blank" rel="noopener noreferrer">Comfyui-Anima-Wardrobe-V6</a>。许可证：PolyForm Strict License 1.0.0；<a href="https://github.com/lingdongbudong/Comfyui-Anima-Wardrobe-V6/blob/main/NOTICE.md" target="_blank" rel="noopener noreferrer">NOTICE</a>。含 18+ 内容，仅限个人非商业本地使用，禁止再分发；商业、衍生或转载请联系原作者取得许可。本插件与上游无隶属或背书关系。请从上游项目 presets/anima_v4_pools.json 下载，或选择本地已有副本导入；旧版本副本请按各自 LICENSE/README 核对许可。</p>
+        <p class="hint">canon 预设按导入 JSON 原始键序展开，为独立 clean-room 实现，可能与上游节点输出顺序不同；需要上游节点原始输出请使用上游节点。</p>
+        <input id="animaFile" type="file" accept=".json">
+        <textarea id="animaText" class="textarea" rows="5" placeholder="或粘贴 Anima pools JSON（≤4MB）"></textarea>
+        <div class="row">
+          <button id="btnAnimaDry" class="btn" type="button">预演</button>
+          <button id="btnAnimaApply" class="btn btn-primary" type="button">导入替换 Anima 词库</button>
+        </div>
+        <div id="animaMsg" class="hint" aria-live="polite"></div>
+        <div id="animaMeta" class="meta"></div>
+      </section>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="sendDialog" class="dialog">
+  <div class="dialog-box dialog-small">
+    <div class="dialog-head">
+      <h2>发送到抽取器</h2>
+      <button class="btn btn-icon" type="button" data-close="sendDialog" aria-label="关闭">✕</button>
+    </div>
+    <div class="dialog-body">
+      <label>目标库
+        <select id="sendLibrary"></select>
+      </label>
+      <div class="hint">将发送以下文本：</div>
+      <pre id="sendPreview" class="preview"></pre>
+      <div class="row">
+        <button id="btnSendConfirm" class="btn btn-primary" type="button">确认发送</button>
+      </div>
+      <div id="sendMsg" class="hint" aria-live="polite"></div>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="decisionDialog" class="dialog">
+  <div class="dialog-box dialog-small">
+    <div class="dialog-head">
+      <h2 id="decisionTitle">校对详情</h2>
+      <button class="btn btn-icon" type="button" data-close="decisionDialog" aria-label="关闭">✕</button>
+    </div>
+    <div class="dialog-body">
+      <div id="decisionBody" class="decision-body"></div>
+    </div>
+  </div>
+</dialog>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="/static/bridge-sdk.js"></script>
+<script src="logic.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

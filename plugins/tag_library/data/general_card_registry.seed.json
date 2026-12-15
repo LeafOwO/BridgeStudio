@@ -1,0 +1,1323 @@
+{
+  "version": 1,
+  "generatedFrom": "constants/tagLibraryGeneralGroups.ts + constants/tagLibraryTaxonomy.ts",
+  "categories": [
+    "accessories",
+    "architecture",
+    "art_style",
+    "atmosphere",
+    "body_features",
+    "clothing_bottoms",
+    "clothing_tops",
+    "composition",
+    "daily_items",
+    "effects",
+    "eyes",
+    "face",
+    "food_drink",
+    "gaze",
+    "hair",
+    "meta_tags",
+    "nature_items",
+    "non_human",
+    "people_count",
+    "pose_arms",
+    "pose_standing",
+    "r18_acts",
+    "r18_body",
+    "r18_exposure",
+    "r18_fluids",
+    "r18_items",
+    "r18_kink",
+    "r18_themes",
+    "scene_indoor",
+    "scene_outdoor",
+    "swimwear_lingerie",
+    "theme_outfit",
+    "vehicles",
+    "weapons"
+  ],
+  "keys": {
+    "hair_colors": {
+      "category": "hair",
+      "label": "发色 (Hair Colors)"
+    },
+    "hair": {
+      "category": "hair",
+      "label": "发型总览 (Hairstyles)"
+    },
+    "hairstyles": {
+      "category": "hair",
+      "label": "发型总览 (Hairstyles)"
+    },
+    "twintails": {
+      "category": "hair",
+      "label": "双马尾 (Twintails)"
+    },
+    "ponytail": {
+      "category": "hair",
+      "label": "马尾 (Ponytail)"
+    },
+    "short_hair": {
+      "category": "hair",
+      "label": "短发 (Short Hair)"
+    },
+    "long_hair": {
+      "category": "hair",
+      "label": "长发 (Long Hair)"
+    },
+    "braid": {
+      "category": "hair",
+      "label": "辫子 (Braids)"
+    },
+    "braids": {
+      "category": "hair",
+      "label": "辫子 (Braids)"
+    },
+    "bangs": {
+      "category": "hair",
+      "label": "刘海 (Bangs)"
+    },
+    "hair_ornament": {
+      "category": "hair",
+      "label": "发饰 (Hair Ornament)"
+    },
+    "hair_over": {
+      "category": "hair",
+      "label": "遮眼 (Hair over eyes)"
+    },
+    "hair_over_eyes": {
+      "category": "hair",
+      "label": "遮眼 (Hair over eyes)"
+    },
+    "eye_colors": {
+      "category": "eyes",
+      "label": "瞳色 (Eye Colors)"
+    },
+    "heterochromia": {
+      "category": "eyes",
+      "label": "异色瞳 (Heterochromia)"
+    },
+    "tears": {
+      "category": "eyes",
+      "label": "眼泪 (Tears)"
+    },
+    "heart-shaped_pupils": {
+      "category": "eyes",
+      "label": "爱心瞳 (Heart Pupils)"
+    },
+    "heart_pupils": {
+      "category": "eyes",
+      "label": "爱心瞳 (Heart Pupils)"
+    },
+    "closed_eyes": {
+      "category": "eyes",
+      "label": "闭眼 (Closed Eyes)"
+    },
+    "pupils": {
+      "category": "eyes",
+      "label": "瞳孔样式 (Pupils)"
+    },
+    "smile": {
+      "category": "face",
+      "label": "微笑 (Smile)"
+    },
+    "blush": {
+      "category": "face",
+      "label": "脸红 (Blush)"
+    },
+    "open_mouth": {
+      "category": "face",
+      "label": "张嘴 (Open Mouth)"
+    },
+    "surprised": {
+      "category": "face",
+      "label": "惊讶 (Surprised)"
+    },
+    "angry": {
+      "category": "face",
+      "label": "生气 (Angry)"
+    },
+    "embarrassed": {
+      "category": "face",
+      "label": "害羞 (Embarrassed)"
+    },
+    "crying": {
+      "category": "face",
+      "label": "哭泣 (Crying)"
+    },
+    "wink": {
+      "category": "face",
+      "label": "眨眼 (Wink)"
+    },
+    "breasts": {
+      "category": "body_features",
+      "label": "胸部 (Breasts)"
+    },
+    "thigh": {
+      "category": "body_features",
+      "label": "大腿 (Thighs)"
+    },
+    "thighs": {
+      "category": "body_features",
+      "label": "大腿 (Thighs)"
+    },
+    "navel": {
+      "category": "body_features",
+      "label": "肚脐 (Navel)"
+    },
+    "collarbone": {
+      "category": "body_features",
+      "label": "锁骨 (Collarbone)"
+    },
+    "muscle": {
+      "category": "body_features",
+      "label": "肌肉 (Muscles)"
+    },
+    "muscles": {
+      "category": "body_features",
+      "label": "肌肉 (Muscles)"
+    },
+    "skin": {
+      "category": "body_features",
+      "label": "肤色 (Skin)"
+    },
+    "tattoo": {
+      "category": "body_features",
+      "label": "纹身 (Tattoo)"
+    },
+    "animal_ears": {
+      "category": "non_human",
+      "label": "兽耳 (Animal Ears)"
+    },
+    "cat_ears": {
+      "category": "non_human",
+      "label": "猫耳 (Cat Ears)"
+    },
+    "fox_ears": {
+      "category": "non_human",
+      "label": "狐耳 (Fox Ears)"
+    },
+    "rabbit_ears": {
+      "category": "non_human",
+      "label": "兔耳 (Rabbit Ears)"
+    },
+    "tail": {
+      "category": "non_human",
+      "label": "尾巴 (Tail)"
+    },
+    "wings": {
+      "category": "non_human",
+      "label": "翅膀 (Wings)"
+    },
+    "horns": {
+      "category": "non_human",
+      "label": "犄角 (Horns)"
+    },
+    "halo": {
+      "category": "non_human",
+      "label": "光环 (Halo)"
+    },
+    "pointy_ears": {
+      "category": "non_human",
+      "label": "尖耳 (Pointy Ears)"
+    },
+    "shirt": {
+      "category": "clothing_tops",
+      "label": "衬衫 (Shirt)"
+    },
+    "sweater": {
+      "category": "clothing_tops",
+      "label": "毛衣 (Sweater)"
+    },
+    "dress": {
+      "category": "clothing_tops",
+      "label": "连衣裙 (Dress)"
+    },
+    "jacket": {
+      "category": "clothing_tops",
+      "label": "夹克 (Jacket)"
+    },
+    "hoodie": {
+      "category": "clothing_tops",
+      "label": "卫衣 (Hoodie)"
+    },
+    "tank_top": {
+      "category": "clothing_tops",
+      "label": "背心 (Tank Top)"
+    },
+    "cape": {
+      "category": "clothing_tops",
+      "label": "斗篷 (Cape)"
+    },
+    "apron": {
+      "category": "clothing_tops",
+      "label": "围裙 (Apron)"
+    },
+    "skirt": {
+      "category": "clothing_bottoms",
+      "label": "短裙 (Skirt)"
+    },
+    "shorts": {
+      "category": "clothing_bottoms",
+      "label": "短裤 (Shorts)"
+    },
+    "pants": {
+      "category": "clothing_bottoms",
+      "label": "长裤 (Pants)"
+    },
+    "thighhighs": {
+      "category": "clothing_bottoms",
+      "label": "过膝袜 (Thighhighs)"
+    },
+    "stockings": {
+      "category": "clothing_bottoms",
+      "label": "长筒袜 (Stockings)"
+    },
+    "pantyhose": {
+      "category": "clothing_bottoms",
+      "label": "连裤袜 (Pantyhose)"
+    },
+    "boots": {
+      "category": "clothing_bottoms",
+      "label": "靴子 (Boots)"
+    },
+    "high_heels": {
+      "category": "clothing_bottoms",
+      "label": "高跟鞋 (High Heels)"
+    },
+    "bikini": {
+      "category": "swimwear_lingerie",
+      "label": "比基尼 (Bikini)"
+    },
+    "one-piece_swimsuit": {
+      "category": "swimwear_lingerie",
+      "label": "连体泳衣 (One-piece)"
+    },
+    "one-piece": {
+      "category": "swimwear_lingerie",
+      "label": "连体泳衣 (One-piece)"
+    },
+    "bra": {
+      "category": "swimwear_lingerie",
+      "label": "文胸 (Bra)"
+    },
+    "underwear": {
+      "category": "swimwear_lingerie",
+      "label": "内衣 (Underwear)"
+    },
+    "panties": {
+      "category": "swimwear_lingerie",
+      "label": "内裤 (Panties)"
+    },
+    "lingerie": {
+      "category": "swimwear_lingerie",
+      "label": "女士内衣 (Lingerie)"
+    },
+    "cosplay": {
+      "category": "theme_outfit",
+      "label": "角色扮演 (Cosplay)"
+    },
+    "school_uniform": {
+      "category": "theme_outfit",
+      "label": "校服 (School Uniform)"
+    },
+    "serafuku": {
+      "category": "theme_outfit",
+      "label": "水手服 (Serafuku)"
+    },
+    "maid": {
+      "category": "theme_outfit",
+      "label": "女仆装 (Maid)"
+    },
+    "china_dress": {
+      "category": "theme_outfit",
+      "label": "旗袍 (Cheongsam)"
+    },
+    "cheongsam": {
+      "category": "theme_outfit",
+      "label": "旗袍 (Cheongsam)"
+    },
+    "kimono": {
+      "category": "theme_outfit",
+      "label": "和服 (Kimono)"
+    },
+    "yukata": {
+      "category": "theme_outfit",
+      "label": "浴衣 (Yukata)"
+    },
+    "wedding_dress": {
+      "category": "theme_outfit",
+      "label": "婚纱 (Wedding Dress)"
+    },
+    "armor": {
+      "category": "theme_outfit",
+      "label": "铠甲 (Armor)"
+    },
+    "military_uniform": {
+      "category": "theme_outfit",
+      "label": "军装 (Military)"
+    },
+    "military": {
+      "category": "theme_outfit",
+      "label": "军装 (Military)"
+    },
+    "gothic": {
+      "category": "theme_outfit",
+      "label": "哥特 (Gothic)"
+    },
+    "lolita_fashion": {
+      "category": "theme_outfit",
+      "label": "萝莉塔 (Lolita)"
+    },
+    "lolita": {
+      "category": "theme_outfit",
+      "label": "萝莉塔 (Lolita)"
+    },
+    "nurse": {
+      "category": "theme_outfit",
+      "label": "护士 (Nurse)"
+    },
+    "nun": {
+      "category": "theme_outfit",
+      "label": "修女 (Nun)"
+    },
+    "miko": {
+      "category": "theme_outfit",
+      "label": "巫女 (Miko)"
+    },
+    "hat": {
+      "category": "accessories",
+      "label": "帽子 (Hat)"
+    },
+    "glasses": {
+      "category": "accessories",
+      "label": "眼镜 (Glasses)"
+    },
+    "earrings": {
+      "category": "accessories",
+      "label": "耳环 (Earrings)"
+    },
+    "necklace": {
+      "category": "accessories",
+      "label": "项链 (Necklace)"
+    },
+    "choker": {
+      "category": "accessories",
+      "label": "项圈 (Choker)"
+    },
+    "ribbon": {
+      "category": "accessories",
+      "label": "丝带 (Ribbon)"
+    },
+    "gloves": {
+      "category": "accessories",
+      "label": "手套 (Gloves)"
+    },
+    "scarf": {
+      "category": "accessories",
+      "label": "围巾 (Scarf)"
+    },
+    "veil": {
+      "category": "accessories",
+      "label": "面纱 (Veil)"
+    },
+    "headband": {
+      "category": "accessories",
+      "label": "头饰 (Headband)"
+    },
+    "standing": {
+      "category": "pose_standing",
+      "label": "站立 (Standing)"
+    },
+    "sitting": {
+      "category": "pose_standing",
+      "label": "坐姿 (Sitting)"
+    },
+    "kneeling": {
+      "category": "pose_standing",
+      "label": "跪姿 (Kneeling)"
+    },
+    "lying": {
+      "category": "pose_standing",
+      "label": "躺卧 (Lying)"
+    },
+    "squatting": {
+      "category": "pose_standing",
+      "label": "蹲下 (Squatting)"
+    },
+    "leaning": {
+      "category": "pose_standing",
+      "label": "靠墙 (Leaning)"
+    },
+    "floating": {
+      "category": "pose_standing",
+      "label": "漂浮 (Floating)"
+    },
+    "jumping": {
+      "category": "pose_standing",
+      "label": "跳跃 (Jumping)"
+    },
+    "arms_up": {
+      "category": "pose_arms",
+      "label": "举手 (Arms Up)"
+    },
+    "hand_on_hip": {
+      "category": "pose_arms",
+      "label": "叉腰 (Hand on Hip)"
+    },
+    "peace_sign": {
+      "category": "pose_arms",
+      "label": "比耶 (Peace Sign)"
+    },
+    "stretching": {
+      "category": "pose_arms",
+      "label": "伸展 (Stretching)"
+    },
+    "hug": {
+      "category": "pose_arms",
+      "label": "拥抱 (Hug)"
+    },
+    "crossed_arms": {
+      "category": "pose_arms",
+      "label": "交叉手臂 (Crossed Arms)"
+    },
+    "arms_behind_back": {
+      "category": "pose_arms",
+      "label": "手放背后 (Behind Back)"
+    },
+    "behind_back": {
+      "category": "pose_arms",
+      "label": "手放背后 (Behind Back)"
+    },
+    "holding_hands": {
+      "category": "pose_arms",
+      "label": "牵手 (Holding Hands)"
+    },
+    "looking_at_viewer": {
+      "category": "gaze",
+      "label": "看向观众 (At Viewer)"
+    },
+    "at_viewer": {
+      "category": "gaze",
+      "label": "看向观众 (At Viewer)"
+    },
+    "looking_away": {
+      "category": "gaze",
+      "label": "看向远方 (Away)"
+    },
+    "away": {
+      "category": "gaze",
+      "label": "看向远方 (Away)"
+    },
+    "looking_back": {
+      "category": "gaze",
+      "label": "回眸 (Looking Back)"
+    },
+    "looking_up": {
+      "category": "gaze",
+      "label": "向上看 (Looking Up)"
+    },
+    "looking_down": {
+      "category": "gaze",
+      "label": "向下看 (Looking Down)"
+    },
+    "looking_to_the_side": {
+      "category": "gaze",
+      "label": "侧目 (To the Side)"
+    },
+    "to_the_side": {
+      "category": "gaze",
+      "label": "侧目 (To the Side)"
+    },
+    "solo": {
+      "category": "people_count",
+      "label": "单人 (Solo)"
+    },
+    "1girl": {
+      "category": "people_count",
+      "label": "1个女孩 (1girl)"
+    },
+    "2girls": {
+      "category": "people_count",
+      "label": "2个女孩 (2girls)"
+    },
+    "multiple_girls": {
+      "category": "people_count",
+      "label": "多人 (Multiple)"
+    },
+    "multiple": {
+      "category": "people_count",
+      "label": "多人 (Multiple)"
+    },
+    "1boy": {
+      "category": "people_count",
+      "label": "1个男孩 (1boy)"
+    },
+    "couple": {
+      "category": "people_count",
+      "label": "情侣 (Couple)"
+    },
+    "yuri": {
+      "category": "people_count",
+      "label": "百合 (Yuri)"
+    },
+    "indoors": {
+      "category": "scene_indoor",
+      "label": "室内 (Indoors)"
+    },
+    "classroom": {
+      "category": "scene_indoor",
+      "label": "教室 (Classroom)"
+    },
+    "bedroom": {
+      "category": "scene_indoor",
+      "label": "卧室 (Bedroom)"
+    },
+    "bathroom": {
+      "category": "scene_indoor",
+      "label": "浴室 (Bathroom)"
+    },
+    "kitchen": {
+      "category": "scene_indoor",
+      "label": "厨房 (Kitchen)"
+    },
+    "library": {
+      "category": "scene_indoor",
+      "label": "图书馆 (Library)"
+    },
+    "cafe": {
+      "category": "scene_indoor",
+      "label": "咖啡馆 (Cafe)"
+    },
+    "outdoors": {
+      "category": "scene_outdoor",
+      "label": "户外 (Outdoors)"
+    },
+    "forest": {
+      "category": "scene_outdoor",
+      "label": "森林 (Forest)"
+    },
+    "beach": {
+      "category": "scene_outdoor",
+      "label": "海滩 (Beach)"
+    },
+    "mountain": {
+      "category": "scene_outdoor",
+      "label": "山脉 (Mountain)"
+    },
+    "garden": {
+      "category": "scene_outdoor",
+      "label": "花园 (Garden)"
+    },
+    "lake": {
+      "category": "scene_outdoor",
+      "label": "湖泊 (Lake)"
+    },
+    "cityscape": {
+      "category": "scene_outdoor",
+      "label": "城市街景 (Cityscape)"
+    },
+    "rooftop": {
+      "category": "scene_outdoor",
+      "label": "屋顶 (Rooftop)"
+    },
+    "ruins": {
+      "category": "scene_outdoor",
+      "label": "废墟 (Ruins)"
+    },
+    "underwater": {
+      "category": "scene_outdoor",
+      "label": "水下 (Underwater)"
+    },
+    "school": {
+      "category": "architecture",
+      "label": "学校 (School)"
+    },
+    "shrine": {
+      "category": "architecture",
+      "label": "神社 (Shrine)"
+    },
+    "tower": {
+      "category": "architecture",
+      "label": "塔 (Tower)"
+    },
+    "bridge": {
+      "category": "architecture",
+      "label": "桥 (Bridge)"
+    },
+    "castle": {
+      "category": "architecture",
+      "label": "城堡 (Castle)"
+    },
+    "church": {
+      "category": "architecture",
+      "label": "教堂 (Church)"
+    },
+    "sunset": {
+      "category": "atmosphere",
+      "label": "日落 (Sunset)"
+    },
+    "sunrise": {
+      "category": "atmosphere",
+      "label": "日出 (Sunrise)"
+    },
+    "night": {
+      "category": "atmosphere",
+      "label": "夜晚 (Night)"
+    },
+    "rain": {
+      "category": "atmosphere",
+      "label": "雨天 (Rain)"
+    },
+    "snow": {
+      "category": "atmosphere",
+      "label": "雪景 (Snow)"
+    },
+    "backlighting": {
+      "category": "atmosphere",
+      "label": "逆光 (Backlighting)"
+    },
+    "sunlight": {
+      "category": "atmosphere",
+      "label": "阳光 (Sunlight)"
+    },
+    "moonlight": {
+      "category": "atmosphere",
+      "label": "月光 (Moonlight)"
+    },
+    "starry_sky": {
+      "category": "atmosphere",
+      "label": "星空 (Starry Sky)"
+    },
+    "cherry_blossoms": {
+      "category": "atmosphere",
+      "label": "樱花 (Cherry Blossoms)"
+    },
+    "fog": {
+      "category": "atmosphere",
+      "label": "雾气 (Fog)"
+    },
+    "flower": {
+      "category": "nature_items",
+      "label": "花 (Flower)"
+    },
+    "petals": {
+      "category": "nature_items",
+      "label": "花瓣 (Petals)"
+    },
+    "tree": {
+      "category": "nature_items",
+      "label": "树木 (Tree)"
+    },
+    "water": {
+      "category": "nature_items",
+      "label": "水面 (Water)"
+    },
+    "cloud": {
+      "category": "nature_items",
+      "label": "云彩 (Cloud)"
+    },
+    "butterfly": {
+      "category": "nature_items",
+      "label": "蝴蝶 (Butterfly)"
+    },
+    "bird": {
+      "category": "nature_items",
+      "label": "鸟类 (Bird)"
+    },
+    "cat": {
+      "category": "nature_items",
+      "label": "猫 (Cat)"
+    },
+    "close-up": {
+      "category": "composition",
+      "label": "特写 (Close-up)"
+    },
+    "portrait": {
+      "category": "composition",
+      "label": "肖像 (Portrait)"
+    },
+    "upper_body": {
+      "category": "composition",
+      "label": "上半身 (Upper Body)"
+    },
+    "cowboy_shot": {
+      "category": "composition",
+      "label": "牛仔镜头 (Cowboy Shot)"
+    },
+    "full_body": {
+      "category": "composition",
+      "label": "全身 (Full Body)"
+    },
+    "pov": {
+      "category": "composition",
+      "label": "第一人称 (POV)"
+    },
+    "from_above": {
+      "category": "composition",
+      "label": "俯视 (From Above)"
+    },
+    "from_below": {
+      "category": "composition",
+      "label": "仰视 (From Below)"
+    },
+    "from_behind": {
+      "category": "composition",
+      "label": "背影 (From Behind)"
+    },
+    "from_side": {
+      "category": "composition",
+      "label": "侧面 (From Side)"
+    },
+    "wide_shot": {
+      "category": "composition",
+      "label": "广角 (Wide Shot)"
+    },
+    "depth_of_field": {
+      "category": "composition",
+      "label": "景深 (Depth of Field)"
+    },
+    "sketch": {
+      "category": "art_style",
+      "label": "素描 (Sketch)"
+    },
+    "lineart": {
+      "category": "art_style",
+      "label": "线稿 (Lineart)"
+    },
+    "monochrome": {
+      "category": "art_style",
+      "label": "单色 (Monochrome)"
+    },
+    "watercolor": {
+      "category": "art_style",
+      "label": "水彩画 (Watercolor)"
+    },
+    "oil_painting": {
+      "category": "art_style",
+      "label": "油画 (Oil Painting)"
+    },
+    "pixel_art": {
+      "category": "art_style",
+      "label": "像素风 (Pixel Art)"
+    },
+    "3d": {
+      "category": "art_style",
+      "label": "3D渲染 (3D)"
+    },
+    "cyberpunk": {
+      "category": "art_style",
+      "label": "赛博朋克 (Cyberpunk)"
+    },
+    "realistic": {
+      "category": "art_style",
+      "label": "写实 (Realistic)"
+    },
+    "minimalism": {
+      "category": "art_style",
+      "label": "极简 (Minimalist)"
+    },
+    "minimalist": {
+      "category": "art_style",
+      "label": "极简 (Minimalist)"
+    },
+    "particles": {
+      "category": "effects",
+      "label": "光粒子 (Particles)"
+    },
+    "lens_flare": {
+      "category": "effects",
+      "label": "镜头光晕 (Lens Flare)"
+    },
+    "motion_blur": {
+      "category": "effects",
+      "label": "运动模糊 (Motion Blur)"
+    },
+    "chromatic_aberration": {
+      "category": "effects",
+      "label": "色差 (Chromatic)"
+    },
+    "chromatic": {
+      "category": "effects",
+      "label": "色差 (Chromatic)"
+    },
+    "light_rays": {
+      "category": "effects",
+      "label": "光芒 (Light Rays)"
+    },
+    "magic_circle": {
+      "category": "effects",
+      "label": "魔法阵 (Magic Circle)"
+    },
+    "fire": {
+      "category": "effects",
+      "label": "火焰 (Fire)"
+    },
+    "lightning": {
+      "category": "effects",
+      "label": "闪电 (Lightning)"
+    },
+    "bubble": {
+      "category": "effects",
+      "label": "气泡 (Bubble)"
+    },
+    "glowing": {
+      "category": "effects",
+      "label": "辉光 (Glowing)"
+    },
+    "highres": {
+      "category": "meta_tags",
+      "label": "高分辨率 (Highres)"
+    },
+    "absurdres": {
+      "category": "meta_tags",
+      "label": "超高分辨率 (Absurdres)"
+    },
+    "translated": {
+      "category": "meta_tags",
+      "label": "已翻译 (Translated)"
+    },
+    "commentary": {
+      "category": "meta_tags",
+      "label": "评论 (Commentary)"
+    },
+    "sample": {
+      "category": "meta_tags",
+      "label": "样本 (Sample)"
+    },
+    "sword": {
+      "category": "weapons",
+      "label": "剑 (Sword)"
+    },
+    "gun": {
+      "category": "weapons",
+      "label": "枪械 (Gun)"
+    },
+    "bow_(weapon)": {
+      "category": "weapons",
+      "label": "弓箭 (Bow)"
+    },
+    "bow": {
+      "category": "weapons",
+      "label": "弓箭 (Bow)"
+    },
+    "staff": {
+      "category": "weapons",
+      "label": "法杖 (Staff)"
+    },
+    "shield": {
+      "category": "weapons",
+      "label": "盾牌 (Shield)"
+    },
+    "scythe": {
+      "category": "weapons",
+      "label": "大镰 (Scythe)"
+    },
+    "katana": {
+      "category": "weapons",
+      "label": "刀 (Katana)"
+    },
+    "spear": {
+      "category": "weapons",
+      "label": "长枪 (Spear)"
+    },
+    "car": {
+      "category": "vehicles",
+      "label": "汽车 (Car)"
+    },
+    "motorcycle": {
+      "category": "vehicles",
+      "label": "摩托车 (Motorcycle)"
+    },
+    "airplane": {
+      "category": "vehicles",
+      "label": "飞机 (Airplane)"
+    },
+    "boat": {
+      "category": "vehicles",
+      "label": "船 (Boat)"
+    },
+    "train": {
+      "category": "vehicles",
+      "label": "火车 (Train)"
+    },
+    "bicycle": {
+      "category": "vehicles",
+      "label": "自行车 (Bicycle)"
+    },
+    "tank": {
+      "category": "vehicles",
+      "label": "坦克 (Tank)"
+    },
+    "helicopter": {
+      "category": "vehicles",
+      "label": "直升机 (Helicopter)"
+    },
+    "phone": {
+      "category": "daily_items",
+      "label": "手机 (Phone)"
+    },
+    "book": {
+      "category": "daily_items",
+      "label": "书本 (Book)"
+    },
+    "umbrella": {
+      "category": "daily_items",
+      "label": "雨伞 (Umbrella)"
+    },
+    "bag": {
+      "category": "daily_items",
+      "label": "包包 (Bag)"
+    },
+    "cup": {
+      "category": "daily_items",
+      "label": "杯子 (Cup)"
+    },
+    "camera": {
+      "category": "daily_items",
+      "label": "相机 (Camera)"
+    },
+    "instrument": {
+      "category": "daily_items",
+      "label": "乐器 (Instrument)"
+    },
+    "mirror": {
+      "category": "daily_items",
+      "label": "镜子 (Mirror)"
+    },
+    "food": {
+      "category": "food_drink",
+      "label": "食物 (Food)"
+    },
+    "cake": {
+      "category": "food_drink",
+      "label": "蛋糕 (Cake)"
+    },
+    "ice_cream": {
+      "category": "food_drink",
+      "label": "冰淇淋 (Ice Cream)"
+    },
+    "tea": {
+      "category": "food_drink",
+      "label": "茶 (Tea)"
+    },
+    "coffee": {
+      "category": "food_drink",
+      "label": "咖啡 (Coffee)"
+    },
+    "alcohol": {
+      "category": "food_drink",
+      "label": "酒类 (Alcohol)"
+    },
+    "fruit": {
+      "category": "food_drink",
+      "label": "水果 (Fruit)"
+    },
+    "candy": {
+      "category": "food_drink",
+      "label": "糖果 (Candy)"
+    },
+    "penis": {
+      "category": "r18_body",
+      "label": "阴茎 (Penis)"
+    },
+    "pussy": {
+      "category": "r18_body",
+      "label": "外阴 (Pussy)"
+    },
+    "anus": {
+      "category": "r18_body",
+      "label": "肛门 (Anus)"
+    },
+    "testicles": {
+      "category": "r18_body",
+      "label": "睾丸 (Testicles)"
+    },
+    "clitoris": {
+      "category": "r18_body",
+      "label": "阴蒂 (Clitoris)"
+    },
+    "nipples": {
+      "category": "r18_body",
+      "label": "乳头 (Nipples)"
+    },
+    "pubic_hair": {
+      "category": "r18_body",
+      "label": "阴毛 (Pubic Hair)"
+    },
+    "areolae": {
+      "category": "r18_body",
+      "label": "乳晕 (Areolae)"
+    },
+    "erection": {
+      "category": "r18_body",
+      "label": "勃起 (Erection)"
+    },
+    "futanari": {
+      "category": "r18_body",
+      "label": "扶他 (Futanari)"
+    },
+    "sex": {
+      "category": "r18_acts",
+      "label": "性交 (Sex)"
+    },
+    "fellatio": {
+      "category": "r18_acts",
+      "label": "口交 (Fellatio)"
+    },
+    "anal": {
+      "category": "r18_acts",
+      "label": "肛交 (Anal)"
+    },
+    "paizuri": {
+      "category": "r18_acts",
+      "label": "乳交 (Paizuri)"
+    },
+    "masturbation": {
+      "category": "r18_acts",
+      "label": "手淫 (Masturbation)"
+    },
+    "bestiality": {
+      "category": "r18_acts",
+      "label": "兽交 (Bestiality)"
+    },
+    "breasts_out": {
+      "category": "r18_exposure",
+      "label": "露乳 (Breasts Out)"
+    },
+    "nipple_slip": {
+      "category": "r18_exposure",
+      "label": "乳头走光 (Nipple Slip)"
+    },
+    "topless_female": {
+      "category": "r18_exposure",
+      "label": "无上装 (Topless Female)"
+    },
+    "underboob": {
+      "category": "r18_exposure",
+      "label": "露下乳 (Underboob)"
+    },
+    "sideboob": {
+      "category": "r18_exposure",
+      "label": "侧乳 (Sideboob)"
+    },
+    "sex_toy": {
+      "category": "r18_items",
+      "label": "性玩具 (Sex Toy)"
+    },
+    "dildo": {
+      "category": "r18_items",
+      "label": "假阳具 (Dildo)"
+    },
+    "vibrator": {
+      "category": "r18_items",
+      "label": "按摩棒 (Vibrator)"
+    },
+    "condom": {
+      "category": "r18_items",
+      "label": "避孕套 (Condom)"
+    },
+    "cum": {
+      "category": "r18_fluids",
+      "label": "精液 (Cum)"
+    },
+    "pussy_juice": {
+      "category": "r18_fluids",
+      "label": "爱液 (Pussy Juice)"
+    },
+    "lactation": {
+      "category": "r18_fluids",
+      "label": "泌乳 (Lactation)"
+    },
+    "bondage": {
+      "category": "r18_kink",
+      "label": "束缚 (Bondage)"
+    },
+    "bdsm": {
+      "category": "r18_kink",
+      "label": "BDSM (BDSM)"
+    },
+    "rape": {
+      "category": "r18_themes",
+      "label": "强暴 (Rape)"
+    },
+    "incest": {
+      "category": "r18_themes",
+      "label": "乱伦 (Incest)"
+    }
+  },
+  "ambiguousKeys": [],
+  "longTails": [
+    {
+      "category": "hair",
+      "cardGroupKey": "hair_long_tail",
+      "cardGroup": "长尾标签 (Hair Long Tail)"
+    },
+    {
+      "category": "eyes",
+      "cardGroupKey": "eyes_long_tail",
+      "cardGroup": "长尾标签 (Eyes Long Tail)"
+    },
+    {
+      "category": "face",
+      "cardGroupKey": "face_long_tail",
+      "cardGroup": "长尾标签 (Face Long Tail)"
+    },
+    {
+      "category": "body_features",
+      "cardGroupKey": "body_features_long_tail",
+      "cardGroup": "长尾标签 (Body Features Long Tail)"
+    },
+    {
+      "category": "non_human",
+      "cardGroupKey": "non_human_long_tail",
+      "cardGroup": "长尾标签 (Non Human Long Tail)"
+    },
+    {
+      "category": "clothing_tops",
+      "cardGroupKey": "clothing_tops_long_tail",
+      "cardGroup": "长尾标签 (Clothing Tops Long Tail)"
+    },
+    {
+      "category": "clothing_bottoms",
+      "cardGroupKey": "clothing_bottoms_long_tail",
+      "cardGroup": "长尾标签 (Clothing Bottoms Long Tail)"
+    },
+    {
+      "category": "swimwear_lingerie",
+      "cardGroupKey": "swimwear_lingerie_long_tail",
+      "cardGroup": "长尾标签 (Swimwear Lingerie Long Tail)"
+    },
+    {
+      "category": "theme_outfit",
+      "cardGroupKey": "theme_outfit_long_tail",
+      "cardGroup": "长尾标签 (Theme Outfit Long Tail)"
+    },
+    {
+      "category": "accessories",
+      "cardGroupKey": "accessories_long_tail",
+      "cardGroup": "长尾标签 (Accessories Long Tail)"
+    },
+    {
+      "category": "pose_standing",
+      "cardGroupKey": "pose_standing_long_tail",
+      "cardGroup": "长尾标签 (Pose Standing Long Tail)"
+    },
+    {
+      "category": "pose_arms",
+      "cardGroupKey": "pose_arms_long_tail",
+      "cardGroup": "长尾标签 (Pose Arms Long Tail)"
+    },
+    {
+      "category": "gaze",
+      "cardGroupKey": "gaze_long_tail",
+      "cardGroup": "长尾标签 (Gaze Long Tail)"
+    },
+    {
+      "category": "people_count",
+      "cardGroupKey": "people_count_long_tail",
+      "cardGroup": "长尾标签 (People Count Long Tail)"
+    },
+    {
+      "category": "scene_indoor",
+      "cardGroupKey": "scene_indoor_long_tail",
+      "cardGroup": "长尾标签 (Scene Indoor Long Tail)"
+    },
+    {
+      "category": "scene_outdoor",
+      "cardGroupKey": "scene_outdoor_long_tail",
+      "cardGroup": "长尾标签 (Scene Outdoor Long Tail)"
+    },
+    {
+      "category": "architecture",
+      "cardGroupKey": "architecture_long_tail",
+      "cardGroup": "长尾标签 (Architecture Long Tail)"
+    },
+    {
+      "category": "atmosphere",
+      "cardGroupKey": "atmosphere_long_tail",
+      "cardGroup": "长尾标签 (Atmosphere Long Tail)"
+    },
+    {
+      "category": "nature_items",
+      "cardGroupKey": "nature_items_long_tail",
+      "cardGroup": "长尾标签 (Nature Items Long Tail)"
+    },
+    {
+      "category": "composition",
+      "cardGroupKey": "composition_long_tail",
+      "cardGroup": "长尾标签 (Composition Long Tail)"
+    },
+    {
+      "category": "art_style",
+      "cardGroupKey": "art_style_long_tail",
+      "cardGroup": "长尾标签 (Art Style Long Tail)"
+    },
+    {
+      "category": "effects",
+      "cardGroupKey": "effects_long_tail",
+      "cardGroup": "长尾标签 (Effects Long Tail)"
+    },
+    {
+      "category": "meta_tags",
+      "cardGroupKey": "meta_tags_long_tail",
+      "cardGroup": "长尾标签 (Meta Tags Long Tail)"
+    },
+    {
+      "category": "weapons",
+      "cardGroupKey": "weapons_long_tail",
+      "cardGroup": "长尾标签 (Weapons Long Tail)"
+    },
+    {
+      "category": "vehicles",
+      "cardGroupKey": "vehicles_long_tail",
+      "cardGroup": "长尾标签 (Vehicles Long Tail)"
+    },
+    {
+      "category": "daily_items",
+      "cardGroupKey": "daily_items_long_tail",
+      "cardGroup": "长尾标签 (Daily Items Long Tail)"
+    },
+    {
+      "category": "food_drink",
+      "cardGroupKey": "food_drink_long_tail",
+      "cardGroup": "长尾标签 (Food Drink Long Tail)"
+    },
+    {
+      "category": "r18_body",
+      "cardGroupKey": "r18_body_long_tail",
+      "cardGroup": "长尾标签 (R18 Body Long Tail)"
+    },
+    {
+      "category": "r18_acts",
+      "cardGroupKey": "r18_acts_long_tail",
+      "cardGroup": "长尾标签 (R18 Acts Long Tail)"
+    },
+    {
+      "category": "r18_exposure",
+      "cardGroupKey": "r18_exposure_long_tail",
+      "cardGroup": "长尾标签 (R18 Exposure Long Tail)"
+    },
+    {
+      "category": "r18_items",
+      "cardGroupKey": "r18_items_long_tail",
+      "cardGroup": "长尾标签 (R18 Items Long Tail)"
+    },
+    {
+      "category": "r18_fluids",
+      "cardGroupKey": "r18_fluids_long_tail",
+      "cardGroup": "长尾标签 (R18 Fluids Long Tail)"
+    },
+    {
+      "category": "r18_kink",
+      "cardGroupKey": "r18_kink_long_tail",
+      "cardGroup": "长尾标签 (R18 Kink Long Tail)"
+    },
+    {
+      "category": "r18_themes",
+      "cardGroupKey": "r18_themes_long_tail",
+      "cardGroup": "长尾标签 (R18 Themes Long Tail)"
+    }
+  ]
+}

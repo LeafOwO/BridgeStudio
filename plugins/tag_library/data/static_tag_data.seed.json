@@ -1,0 +1,1633 @@
+{
+  "version": 2,
+  "artistStyles": {
+    "wlop": {
+      "styles": [
+        "digital_art",
+        "thick_paint"
+      ],
+      "description": "数码厚涂，光影细腻，角色精致",
+      "confidence": "high"
+    },
+    "ask_(askywy)": {
+      "styles": [
+        "anime_style",
+        "cell_shade"
+      ],
+      "description": "动漫赛璐璐风，线条清晰",
+      "confidence": "high"
+    },
+    "ke-ta": {
+      "styles": [
+        "anime_style",
+        "cell_shade"
+      ],
+      "description": "清新动漫风，色彩明亮",
+      "confidence": "high"
+    },
+    "sho_(sho_lwlw)": {
+      "styles": [
+        "watercolor",
+        "digital_art"
+      ],
+      "description": "水彩质感，柔和梦幻",
+      "confidence": "high"
+    },
+    "namie": {
+      "styles": [
+        "anime_style",
+        "cell_shade"
+      ],
+      "description": "精致赛璐璐，细节丰富",
+      "confidence": "high"
+    },
+    "hiten": {
+      "styles": [
+        "digital_art",
+        "thick_paint"
+      ],
+      "description": "数码厚涂，氛围感强",
+      "confidence": "high"
+    },
+    "redjuice": {
+      "styles": [
+        "digital_art",
+        "realistic"
+      ],
+      "description": "数码写实，机械感",
+      "confidence": "high"
+    },
+    "shiokara": {
+      "styles": [
+        "anime_style",
+        "cell_shade"
+      ],
+      "description": "可爱动漫风",
+      "confidence": "high"
+    },
+    "fuzichoco": {
+      "styles": [
+        "watercolor",
+        "digital_art"
+      ],
+      "description": "水彩质感，色彩绚丽",
+      "confidence": "high"
+    },
+    "krenz": {
+      "styles": [
+        "digital_art",
+        "thick_paint"
+      ],
+      "description": "教学向厚涂，结构清晰",
+      "confidence": "high"
+    },
+    "mika_( mikapika09 )": {
+      "styles": [
+        "anime_style",
+        "cell_shade"
+      ],
+      "description": "可爱动漫风，色彩鲜艳",
+      "confidence": "high"
+    },
+    "tiger_(tigerprinto)": {
+      "styles": [
+        "digital_art",
+        "thick_paint"
+      ],
+      "description": "厚涂风格，质感强烈",
+      "confidence": "medium"
+    }
+  },
+  "characterCopyrights": {
+    "lumine": [
+      "genshin_impact"
+    ],
+    "aether": [
+      "genshin_impact"
+    ],
+    "raiden_shogun": [
+      "genshin_impact"
+    ],
+    "nahida": [
+      "genshin_impact"
+    ],
+    "furina": [
+      "genshin_impact"
+    ],
+    "hu_tao": [
+      "genshin_impact"
+    ],
+    "ganyu": [
+      "genshin_impact"
+    ],
+    "keqing": [
+      "genshin_impact"
+    ],
+    "kafka": [
+      "honkai:_star_rail"
+    ],
+    "firefly": [
+      "honkai:_star_rail"
+    ],
+    "stelle": [
+      "honkai:_star_rail"
+    ],
+    "caelus": [
+      "honkai:_star_rail"
+    ],
+    "hakurei_reimu": [
+      "touhou"
+    ],
+    "kirisame_marisa": [
+      "touhou"
+    ],
+    "cirno": [
+      "touhou"
+    ],
+    "izayoi_sakuya": [
+      "touhou"
+    ],
+    "remilia_scarlet": [
+      "touhou"
+    ],
+    "flandre_scarlet": [
+      "touhou"
+    ],
+    "rem": [
+      "re:zero_kara_hajimeru_isekai_seikatsu"
+    ],
+    "ram": [
+      "re:zero_kara_hajimeru_isekai_seikatsu"
+    ],
+    "emilia": [
+      "re:zero_kara_hajimeru_isekai_seikatsu"
+    ],
+    "beatrice_(re:zero)": [
+      "re:zero_kara_hajimeru_isekai_seikatsu"
+    ],
+    "hatsune_miku": [
+      "vocaloid"
+    ],
+    "kagamine_rin": [
+      "vocaloid"
+    ],
+    "kagamine_len": [
+      "vocaloid"
+    ]
+  },
+  "copyrights": {
+    "genshin_impact": {
+      "name": "原神",
+      "type": "game",
+      "officialName": "原神",
+      "description": "开放世界冒险游戏",
+      "studio": "米哈游",
+      "confidence": "high"
+    },
+    "honkai:_star_rail": {
+      "name": "崩坏：星穹铁道",
+      "type": "game",
+      "officialName": "崩坏：星穹铁道",
+      "description": "银河冒险RPG",
+      "studio": "米哈游",
+      "confidence": "high"
+    },
+    "honkai_impact_3rd": {
+      "name": "崩坏3",
+      "type": "game",
+      "officialName": "崩坏3",
+      "description": "3D动作手游",
+      "studio": "米哈游",
+      "confidence": "high"
+    },
+    "blue_archive": {
+      "name": "碧蓝档案",
+      "type": "game",
+      "officialName": "碧蓝档案",
+      "description": "学园都市RPG",
+      "studio": "Nexon",
+      "confidence": "high"
+    },
+    "arknights": {
+      "name": "明日方舟",
+      "type": "game",
+      "officialName": "明日方舟",
+      "description": "塔防策略手游",
+      "studio": "鹰角网络",
+      "confidence": "high"
+    },
+    "azur_lane": {
+      "name": "碧蓝航线",
+      "type": "game",
+      "officialName": "碧蓝航线",
+      "description": "舰船拟人手游",
+      "studio": "Manjuu",
+      "confidence": "high"
+    },
+    "girls'_frontline": {
+      "name": "少女前线",
+      "type": "game",
+      "officialName": "少女前线",
+      "description": "战术养成手游",
+      "studio": "散爆网络",
+      "confidence": "high"
+    },
+    "fate/grand_order": {
+      "name": "FGO",
+      "type": "game",
+      "officialName": "命运-冠位指定",
+      "description": " Fate系列手游",
+      "studio": "TYPE-MOON",
+      "confidence": "high"
+    },
+    "pokemon": {
+      "name": "宝可梦",
+      "type": "game",
+      "officialName": "宝可梦",
+      "description": "怪物收集RPG",
+      "studio": "Game Freak",
+      "confidence": "high"
+    },
+    "final_fantasy": {
+      "name": "最终幻想",
+      "type": "game"
+    },
+    "umamusume": {
+      "name": "赛马娘",
+      "type": "game",
+      "officialName": "赛马娘",
+      "description": "赛马拟人养成",
+      "studio": "Cygames",
+      "confidence": "high"
+    },
+    "project_sekai": {
+      "name": "世界计划",
+      "type": "game",
+      "officialName": "世界计划",
+      "description": "音乐节奏游戏",
+      "studio": "SEGA",
+      "confidence": "high"
+    },
+    "love_live!": {
+      "name": "Love Live!",
+      "type": "game"
+    },
+    "idolmaster": {
+      "name": "偶像大师",
+      "type": "game"
+    },
+    "touhou": {
+      "name": "东方Project",
+      "type": "anime",
+      "officialName": "东方Project",
+      "description": "同人弹幕射击系列",
+      "studio": "ZUN",
+      "confidence": "high",
+      "enhancedType": "game"
+    },
+    "kantai_collection": {
+      "name": "舰队Collection",
+      "type": "anime"
+    },
+    "vocaloid": {
+      "name": "VOCALOID",
+      "type": "anime",
+      "officialName": "VOCALOID",
+      "description": "虚拟歌姬软件",
+      "studio": "YAMAHA",
+      "confidence": "high",
+      "enhancedType": "other"
+    },
+    "hololive": {
+      "name": "Hololive",
+      "type": "anime",
+      "officialName": "Hololive",
+      "description": "VTuber事务所",
+      "studio": "Cover",
+      "confidence": "high",
+      "enhancedType": "vtuber"
+    },
+    "nijisanji": {
+      "name": "彩虹社",
+      "type": "anime",
+      "officialName": "彩虹社",
+      "description": "VTuber事务所",
+      "studio": "Anycolor",
+      "confidence": "high",
+      "enhancedType": "vtuber"
+    },
+    "one_piece": {
+      "name": "海贼王",
+      "type": "anime",
+      "officialName": "海贼王",
+      "description": "大海冒险",
+      "studio": "Toei Animation",
+      "confidence": "high"
+    },
+    "naruto_(series)": {
+      "name": "火影忍者",
+      "type": "anime"
+    },
+    "kimetsu_no_yaiba": {
+      "name": "鬼灭之刃",
+      "type": "anime",
+      "officialName": "鬼灭之刃",
+      "description": "猎鬼少年物语",
+      "studio": "ufotable",
+      "confidence": "high"
+    },
+    "jujutsu_kaisen": {
+      "name": "咒术回战",
+      "type": "anime",
+      "officialName": "咒术回战",
+      "description": "咒术师战斗",
+      "studio": "MAPPA",
+      "confidence": "high"
+    },
+    "chainsaw_man": {
+      "name": "链锯人",
+      "type": "anime",
+      "officialName": "链锯人",
+      "description": "恶魔猎人动作",
+      "studio": "MAPPA",
+      "confidence": "high"
+    },
+    "spy_x_family": {
+      "name": "间谍过家家",
+      "type": "anime",
+      "officialName": "间谍过家家",
+      "description": "间谍家庭喜剧",
+      "studio": "WIT Studio",
+      "confidence": "high"
+    },
+    "bocchi_the_rock!": {
+      "name": "孤独摇滚!",
+      "type": "anime",
+      "officialName": "孤独摇滚!",
+      "description": "乐队成长物语",
+      "studio": "CloverWorks",
+      "confidence": "high"
+    },
+    "shingeki_no_kyojin": {
+      "name": "进击的巨人",
+      "type": "anime",
+      "officialName": "进击的巨人",
+      "description": "人类与巨人战争",
+      "studio": "MAPPA",
+      "confidence": "high"
+    },
+    "re:zero_kara_hajimeru_isekai_seikatsu": {
+      "name": "Re:从零开始",
+      "type": "anime",
+      "officialName": "Re:从零开始的异世界生活",
+      "description": "死亡回归异世界",
+      "studio": "White Fox",
+      "confidence": "high"
+    },
+    "frieren": {
+      "name": "葬送的芙莉莲",
+      "type": "anime",
+      "officialName": "葬送的芙莉莲",
+      "description": "勇者后日谈",
+      "studio": "Madhouse",
+      "confidence": "high"
+    },
+    "original": {
+      "name": "原创",
+      "type": "other",
+      "officialName": "原创",
+      "description": "画师原创作品",
+      "confidence": "high"
+    },
+    "zenless_zone_zero": {
+      "name": "绝区零",
+      "type": "game",
+      "officialName": "绝区零",
+      "description": "都市动作游戏",
+      "studio": "米哈游",
+      "confidence": "high"
+    }
+  },
+  "localTranslations": {
+    "solo": "单人",
+    "1girl": "1个女孩",
+    "2girls": "2个女孩",
+    "1boy": "1个男孩",
+    "multiple_girls": "多个女孩",
+    "couple": "情侣",
+    "group": "群像",
+    "blonde_hair": "金发",
+    "blue_hair": "蓝发",
+    "red_hair": "红发",
+    "green_hair": "绿发",
+    "pink_hair": "粉发",
+    "white_hair": "白发",
+    "black_hair": "黑发",
+    "purple_hair": "紫发",
+    "silver_hair": "银发",
+    "blue_eyes": "蓝瞳",
+    "red_eyes": "红瞳",
+    "green_eyes": "绿瞳",
+    "purple_eyes": "紫瞳",
+    "yellow_eyes": "金瞳",
+    "heterochromia": "异色瞳",
+    "dress": "连衣裙",
+    "skirt": "裙子",
+    "school_uniform": "校服",
+    "bikini": "比基尼",
+    "swimsuit": "泳装",
+    "kimono": "和服",
+    "maid": "女仆装",
+    "serafuku": "水手服",
+    "wedding_dress": "婚纱",
+    "smile": "微笑",
+    "blush": "脸红",
+    "tears": "眼泪",
+    "open_mouth": "张嘴",
+    "closed_eyes": "闭眼",
+    "looking_at_viewer": "看向观众",
+    "outdoors": "户外",
+    "indoors": "室内",
+    "sky": "天空",
+    "night": "夜晚",
+    "sunset": "日落",
+    "beach": "海滩",
+    "city": "城市",
+    "forest": "森林",
+    "water": "水",
+    "highres": "高分辨率",
+    "absurdres": "超高分辨率",
+    "masterpiece": "杰作",
+    "best_quality": "最佳质量"
+  },
+  "categoryItems": [
+    {
+      "itemId": "game",
+      "subGroupLabel": "热门游戏总榜",
+      "kind": "copyrights",
+      "names": [
+        "genshin_impact",
+        "honkai:_star_rail",
+        "honkai_impact_3rd",
+        "zenless_zone_zero",
+        "blue_archive",
+        "arknights",
+        "azur_lane",
+        "girls'_frontline",
+        "fate/grand_order",
+        "kantai_collection",
+        "pokemon",
+        "umamusume",
+        "elden_ring",
+        "final_fantasy",
+        "fire_emblem",
+        "the_legend_of_zelda",
+        "idolmaster",
+        "project_sekai",
+        "granblue_fantasy",
+        "league_of_legends",
+        "overwatch",
+        "nier:automata",
+        "nier_(series)",
+        "persona_5",
+        "touhou",
+        "goddess_of_victory:_nikke",
+        "punishing:_gray_raven",
+        "reverse:1999",
+        "limbus_company",
+        "path_to_nowhere",
+        "counter:side",
+        "wuthering_waves",
+        "dark_souls_(series)",
+        "monster_hunter_(series)",
+        "xenoblade_chronicles_(series)",
+        "tales_of_(series)",
+        "kingdom_hearts",
+        "danganronpa_(series)",
+        "idolmaster_cinderella_girls",
+        "idolmaster_shiny_colors",
+        "bang_dream!",
+        "last_origin",
+        "tower_of_fantasy",
+        "black_desert_online",
+        "maplestory",
+        "dungeon_and_fighter",
+        "closers",
+        "soulcalibur",
+        "guilty_gear",
+        "blazblue",
+        "street_fighter",
+        "tekken",
+        "dead_or_alive",
+        "senran_kagura",
+        "atelier_(series)",
+        "neptunia_(series)"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "原神 (Genshin Impact)",
+      "kind": "copyrights",
+      "names": [
+        "genshin_impact"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "崩坏：星穹铁道 (HSR)",
+      "kind": "copyrights",
+      "names": [
+        "honkai:_star_rail"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "崩坏3 (Honkai Impact 3rd)",
+      "kind": "copyrights",
+      "names": [
+        "honkai_impact_3rd"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "绝区零 (Zenless Zone Zero)",
+      "kind": "copyrights",
+      "names": [
+        "zenless_zone_zero"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "碧蓝档案 (Blue Archive)",
+      "kind": "copyrights",
+      "names": [
+        "blue_archive"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "明日方舟 (Arknights)",
+      "kind": "copyrights",
+      "names": [
+        "arknights"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "碧蓝航线 (Azur Lane)",
+      "kind": "copyrights",
+      "names": [
+        "azur_lane"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "少女前线 (Girls Frontline)",
+      "kind": "copyrights",
+      "names": [
+        "girls'_frontline"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "命运冠位指定 (Fate/Grand Order)",
+      "kind": "copyrights",
+      "names": [
+        "fate/grand_order"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "赛马娘 (Umamusume)",
+      "kind": "copyrights",
+      "names": [
+        "umamusume"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "舰队Collection (KanColle)",
+      "kind": "copyrights",
+      "names": [
+        "kantai_collection"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "世界计划 (Project Sekai)",
+      "kind": "copyrights",
+      "names": [
+        "project_sekai"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "碧蓝幻想 (Granblue Fantasy)",
+      "kind": "copyrights",
+      "names": [
+        "granblue_fantasy"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "胜利女神：妮姬 (NIKKE)",
+      "kind": "copyrights",
+      "names": [
+        "goddess_of_victory:_nikke"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "战双帕弥什 (PGR)",
+      "kind": "copyrights",
+      "names": [
+        "punishing:_gray_raven"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "重返未来1999",
+      "kind": "copyrights",
+      "names": [
+        "reverse:1999"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "边狱公司 (Limbus Company)",
+      "kind": "copyrights",
+      "names": [
+        "limbus_company"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "无期迷途 (Path to Nowhere)",
+      "kind": "copyrights",
+      "names": [
+        "path_to_nowhere"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "异界事务所 (Counter:Side)",
+      "kind": "copyrights",
+      "names": [
+        "counter:side"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "鸣潮 (Wuthering Waves)",
+      "kind": "copyrights",
+      "names": [
+        "wuthering_waves"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "幻塔 (Tower of Fantasy)",
+      "kind": "copyrights",
+      "names": [
+        "tower_of_fantasy"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "最后的起源 (Last Origin)",
+      "kind": "copyrights",
+      "names": [
+        "last_origin"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "BanG Dream! 少女乐团派对",
+      "kind": "copyrights",
+      "names": [
+        "bang_dream!"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "偶像大师 灰姑娘女孩",
+      "kind": "copyrights",
+      "names": [
+        "idolmaster_cinderella_girls"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "偶像大师 闪色彩",
+      "kind": "copyrights",
+      "names": [
+        "idolmaster_shiny_colors"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "偶像大师 (THE IDOLM@STER)",
+      "kind": "copyrights",
+      "names": [
+        "idolmaster",
+        "idolmaster_million_live!"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "宝可梦 (Pokémon)",
+      "kind": "copyrights",
+      "names": [
+        "pokemon"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "艾尔登法环 (Elden Ring)",
+      "kind": "copyrights",
+      "names": [
+        "elden_ring"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "最终幻想 (Final Fantasy)",
+      "kind": "copyrights",
+      "names": [
+        "final_fantasy",
+        "final_fantasy_vii",
+        "final_fantasy_xiv"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "火焰纹章 (Fire Emblem)",
+      "kind": "copyrights",
+      "names": [
+        "fire_emblem",
+        "fire_emblem:_three_houses",
+        "fire_emblem_engage"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "塞尔达传说 (Zelda)",
+      "kind": "copyrights",
+      "names": [
+        "the_legend_of_zelda",
+        "the_legend_of_zelda:_breath_of_the_wild",
+        "the_legend_of_zelda:_tears_of_the_kingdom"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "尼尔 (NieR)",
+      "kind": "copyrights",
+      "names": [
+        "nier:automata",
+        "nier_(series)"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "女神异闻录 (Persona)",
+      "kind": "copyrights",
+      "names": [
+        "persona_5",
+        "persona_4",
+        "persona_3"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "黑暗之魂 (Dark Souls)",
+      "kind": "copyrights",
+      "names": [
+        "dark_souls_(series)",
+        "dark_souls_iii"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "怪物猎人 (Monster Hunter)",
+      "kind": "copyrights",
+      "names": [
+        "monster_hunter_(series)",
+        "monster_hunter:_world",
+        "monster_hunter_rise"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "异度神剑 (Xenoblade)",
+      "kind": "copyrights",
+      "names": [
+        "xenoblade_chronicles_(series)",
+        "xenoblade_chronicles_2",
+        "xenoblade_chronicles_3"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "传说系列 (Tales of)",
+      "kind": "copyrights",
+      "names": [
+        "tales_of_(series)",
+        "tales_of_arise"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "王国之心 (Kingdom Hearts)",
+      "kind": "copyrights",
+      "names": [
+        "kingdom_hearts"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "弹丸论破 (Danganronpa)",
+      "kind": "copyrights",
+      "names": [
+        "danganronpa_(series)"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "英雄联盟 (League of Legends)",
+      "kind": "copyrights",
+      "names": [
+        "league_of_legends"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "守望先锋 (Overwatch)",
+      "kind": "copyrights",
+      "names": [
+        "overwatch"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "罪恶装备 (Guilty Gear)",
+      "kind": "copyrights",
+      "names": [
+        "guilty_gear"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "苍翼默示录 (BlazBlue)",
+      "kind": "copyrights",
+      "names": [
+        "blazblue"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "街头霸王 (Street Fighter)",
+      "kind": "copyrights",
+      "names": [
+        "street_fighter"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "铁拳 (Tekken)",
+      "kind": "copyrights",
+      "names": [
+        "tekken"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "死或生 (Dead or Alive)",
+      "kind": "copyrights",
+      "names": [
+        "dead_or_alive"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "闪乱神乐 (Senran Kagura)",
+      "kind": "copyrights",
+      "names": [
+        "senran_kagura"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "冒险岛 (MapleStory)",
+      "kind": "copyrights",
+      "names": [
+        "maplestory"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "地下城与勇士 (DNF)",
+      "kind": "copyrights",
+      "names": [
+        "dungeon_and_fighter"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "炼金工房 (Atelier)",
+      "kind": "copyrights",
+      "names": [
+        "atelier_(series)"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "海王星 (Neptunia)",
+      "kind": "copyrights",
+      "names": [
+        "neptunia_(series)"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "东方Project (Touhou)",
+      "kind": "copyrights",
+      "names": [
+        "touhou"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "魂之利刃 (SoulCalibur)",
+      "kind": "copyrights",
+      "names": [
+        "soulcalibur"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "黑色沙漠 (Black Desert)",
+      "kind": "copyrights",
+      "names": [
+        "black_desert_online"
+      ]
+    },
+    {
+      "itemId": "game",
+      "subGroupLabel": "封印者 (Closers)",
+      "kind": "copyrights",
+      "names": [
+        "closers"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "热门番剧总榜",
+      "kind": "copyrights",
+      "names": [
+        "bocchi_the_rock!",
+        "spy_x_family",
+        "chainsaw_man",
+        "jujutsu_kaisen",
+        "oshi_no_ko",
+        "sousou_no_frieren",
+        "lycoris_recoil",
+        "sword_art_online",
+        "shingeki_no_kyojin",
+        "kimetsu_no_yaiba",
+        "one_piece",
+        "naruto_(series)",
+        "dragon_ball",
+        "neon_genesis_evangelion",
+        "mahou_shoujo_madoka_magica",
+        "love_live!",
+        "re:zero_kara_hajimeru_isekai_seikatsu",
+        "kono_subarashii_sekai_ni_shukufuku_wo!",
+        "mushoku_tensei",
+        "violet_evergarden",
+        "steins;gate",
+        "boku_no_hero_academia",
+        "dandadan",
+        "dungeon_meshi",
+        "blue_lock",
+        "sono_bisque_doll_wa_koi_wo_suru",
+        "kaguya-sama_wa_kokurasetai_~tensai-tachi_no_renai_zunousen~",
+        "go-toubun_no_hanayome",
+        "seishun_buta_yarou",
+        "youkoso_jitsuryoku_shijou_shugi_no_kyoushitsu_e",
+        "date_a_live",
+        "kage_no_jitsuryokusha_ni_naritakute!",
+        "tensei_shitara_slime_datta_ken",
+        "overlord_(maruyama)",
+        "made_in_abyss",
+        "mob_psycho_100",
+        "one-punch_man",
+        "kill_la_kill",
+        "darling_in_the_franxx",
+        "yahari_ore_no_seishun_love_comedy_wa_machigatteiru.",
+        "toaru_majutsu_no_index",
+        "k-on!",
+        "lucky_star",
+        "chuunibyou_demo_koi_ga_shitai!",
+        "kobayashi-san_chi_no_maidragon",
+        "yurucamp",
+        "akame_ga_kill!",
+        "vivy:_fluorite_eye's_song",
+        "86_-eightysix-",
+        "shangri-la_frontier"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "孤独摇滚 (Bocchi the Rock!)",
+      "kind": "copyrights",
+      "names": [
+        "bocchi_the_rock!"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "间谍过家家 (SPY×FAMILY)",
+      "kind": "copyrights",
+      "names": [
+        "spy_x_family"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "链锯人 (Chainsaw Man)",
+      "kind": "copyrights",
+      "names": [
+        "chainsaw_man"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "咒术回战 (Jujutsu Kaisen)",
+      "kind": "copyrights",
+      "names": [
+        "jujutsu_kaisen"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "推しの子 (Oshi no Ko)",
+      "kind": "copyrights",
+      "names": [
+        "oshi_no_ko"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "葬送的芙莉莲 (Frieren)",
+      "kind": "copyrights",
+      "names": [
+        "sousou_no_frieren"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "莉可丽丝 (Lycoris Recoil)",
+      "kind": "copyrights",
+      "names": [
+        "lycoris_recoil"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "胆大党 (Dandadan)",
+      "kind": "copyrights",
+      "names": [
+        "dandadan"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "迷宫饭 (Dungeon Meshi)",
+      "kind": "copyrights",
+      "names": [
+        "dungeon_meshi"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "蓝色监狱 (Blue Lock)",
+      "kind": "copyrights",
+      "names": [
+        "blue_lock"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "更衣人偶坠入爱河",
+      "kind": "copyrights",
+      "names": [
+        "sono_bisque_doll_wa_koi_wo_suru"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "香格里拉边境",
+      "kind": "copyrights",
+      "names": [
+        "shangri-la_frontier"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "暗影大人 (Eminence in Shadow)",
+      "kind": "copyrights",
+      "names": [
+        "kage_no_jitsuryokusha_ni_naritakute!"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "鬼灭之刃",
+      "kind": "copyrights",
+      "names": [
+        "kimetsu_no_yaiba"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "海贼王 (One Piece)",
+      "kind": "copyrights",
+      "names": [
+        "one_piece"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "火影忍者 (Naruto)",
+      "kind": "copyrights",
+      "names": [
+        "naruto_(series)",
+        "naruto_shippuuden",
+        "boruto_(series)"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "龙珠 (Dragon Ball)",
+      "kind": "copyrights",
+      "names": [
+        "dragon_ball"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "我的英雄学院",
+      "kind": "copyrights",
+      "names": [
+        "boku_no_hero_academia"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "一拳超人 (One Punch Man)",
+      "kind": "copyrights",
+      "names": [
+        "one-punch_man"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "灵能百分百 (Mob Psycho)",
+      "kind": "copyrights",
+      "names": [
+        "mob_psycho_100"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "进击的巨人 (Attack on Titan)",
+      "kind": "copyrights",
+      "names": [
+        "shingeki_no_kyojin"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "斩·赤红之瞳 (Akame ga Kill)",
+      "kind": "copyrights",
+      "names": [
+        "akame_ga_kill!"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "Re:从零开始的异世界生活",
+      "kind": "copyrights",
+      "names": [
+        "re:zero_kara_hajimeru_isekai_seikatsu"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "为美好的世界献上祝福 (Konosuba)",
+      "kind": "copyrights",
+      "names": [
+        "kono_subarashii_sekai_ni_shukufuku_wo!"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "无职转生",
+      "kind": "copyrights",
+      "names": [
+        "mushoku_tensei"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "关于我转生成为史莱姆",
+      "kind": "copyrights",
+      "names": [
+        "tensei_shitara_slime_datta_ken"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "不死者之王 (OVERLORD)",
+      "kind": "copyrights",
+      "names": [
+        "overlord_(maruyama)"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "刀剑神域 (SAO)",
+      "kind": "copyrights",
+      "names": [
+        "sword_art_online"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "来自深渊 (Made in Abyss)",
+      "kind": "copyrights",
+      "names": [
+        "made_in_abyss"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "辉夜大小姐想让我告白",
+      "kind": "copyrights",
+      "names": [
+        "kaguya-sama_wa_kokurasetai_~tensai-tachi_no_renai_zunousen~"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "五等分的新娘",
+      "kind": "copyrights",
+      "names": [
+        "go-toubun_no_hanayome"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "青春猪头少年 (Bunny Girl)",
+      "kind": "copyrights",
+      "names": [
+        "seishun_buta_yarou"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "约会大作战 (Date A Live)",
+      "kind": "copyrights",
+      "names": [
+        "date_a_live"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "欢迎来到实力至上主义教室",
+      "kind": "copyrights",
+      "names": [
+        "youkoso_jitsuryoku_shijou_shugi_no_kyoushitsu_e"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "我的青春恋爱物语 (俺ガイル)",
+      "kind": "copyrights",
+      "names": [
+        "yahari_ore_no_seishun_love_comedy_wa_machigatteiru."
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "中二病也想谈恋爱",
+      "kind": "copyrights",
+      "names": [
+        "chuunibyou_demo_koi_ga_shitai!"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "新世纪福音战士 (EVA)",
+      "kind": "copyrights",
+      "names": [
+        "neon_genesis_evangelion"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "魔法少女小圆 (Madoka)",
+      "kind": "copyrights",
+      "names": [
+        "mahou_shoujo_madoka_magica"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "命运石之门 (Steins;Gate)",
+      "kind": "copyrights",
+      "names": [
+        "steins;gate"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "紫罗兰永恒花园 (Violet Evergarden)",
+      "kind": "copyrights",
+      "names": [
+        "violet_evergarden"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "斩服少女 (Kill la Kill)",
+      "kind": "copyrights",
+      "names": [
+        "kill_la_kill"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "DARLING in the FRANXX 国家队",
+      "kind": "copyrights",
+      "names": [
+        "darling_in_the_franxx"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "Vivy -萤石眼之歌-",
+      "kind": "copyrights",
+      "names": [
+        "vivy:_fluorite_eye's_song"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "86 -不存在的战区-",
+      "kind": "copyrights",
+      "names": [
+        "86_-eightysix-"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "Love Live! 学园偶像",
+      "kind": "copyrights",
+      "names": [
+        "love_live!",
+        "love_live!_sunshine!!",
+        "love_live!_superstar!!"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "K-ON! 轻音少女",
+      "kind": "copyrights",
+      "names": [
+        "k-on!"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "幸运星 (Lucky Star)",
+      "kind": "copyrights",
+      "names": [
+        "lucky_star"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "小林家的龙女仆 (Dragon Maid)",
+      "kind": "copyrights",
+      "names": [
+        "kobayashi-san_chi_no_maidragon"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "摇曳露营 (Yuru Camp)",
+      "kind": "copyrights",
+      "names": [
+        "yurucamp"
+      ]
+    },
+    {
+      "itemId": "anime",
+      "subGroupLabel": "魔法禁书目录 (Index)",
+      "kind": "copyrights",
+      "names": [
+        "toaru_majutsu_no_index",
+        "toaru_kagaku_no_railgun"
+      ]
+    },
+    {
+      "itemId": "vtuber",
+      "subGroupLabel": "VTuber总榜",
+      "kind": "copyrights",
+      "names": [
+        "hololive",
+        "nijisanji",
+        "vspo!",
+        "vshojo",
+        "indie_virtual_youtuber"
+      ]
+    },
+    {
+      "itemId": "vtuber",
+      "subGroupLabel": "Hololive 虚拟主播",
+      "kind": "copyrights",
+      "names": [
+        "hololive"
+      ]
+    },
+    {
+      "itemId": "vtuber",
+      "subGroupLabel": "彩虹社 (Nijisanji)",
+      "kind": "copyrights",
+      "names": [
+        "nijisanji"
+      ]
+    },
+    {
+      "itemId": "artist",
+      "subGroupLabel": "赛璐璐/日系动画 (Cel Shading)",
+      "kind": "artists",
+      "names": [
+        "kantoku",
+        "misoni_comi",
+        "mitsuba_choco",
+        "anmi",
+        "hiten_(hitenkei)",
+        "morikura_en",
+        "shirabi",
+        "rella",
+        "tiv",
+        "yuuki_hagure",
+        "sayori_(neko_works)",
+        "sasouraaaa",
+        "necomi_(nekomi04)"
+      ]
+    },
+    {
+      "itemId": "artist",
+      "subGroupLabel": "厚涂/半写实 (Impasto)",
+      "kind": "artists",
+      "names": [
+        "wlop",
+        "sakimichan",
+        "zumidraws",
+        "krenz_cushart",
+        "guweiz",
+        "dishwasher1910",
+        "ross_tran",
+        "artgerm",
+        "zeronis",
+        "nixeu",
+        "bo_chen",
+        "cutesexyrobutts"
+      ]
+    },
+    {
+      "itemId": "artist",
+      "subGroupLabel": "水彩/清透 (Watercolor)",
+      "kind": "artists",
+      "names": [
+        "fuzichoco",
+        "lf_monchi",
+        "mika_pikazo",
+        "pomu_(irasutosu)",
+        "ciloranko",
+        "torino_aqua",
+        "ask_(askzy)",
+        "gomzi",
+        "sola7764",
+        "ningen_mame"
+      ]
+    },
+    {
+      "itemId": "artist",
+      "subGroupLabel": "柔光/梦幻 (Soft & Dreamy)",
+      "kind": "artists",
+      "names": [
+        "ke-ta",
+        "oyari_ashito",
+        "refeia",
+        "bob_(biyonbiyon)",
+        "mocha_(cotton)",
+        "necojishi",
+        "baku-p",
+        "karory",
+        "twinbox_(circle)",
+        "rurudo"
+      ]
+    },
+    {
+      "itemId": "artist",
+      "subGroupLabel": "立绘/角色设计 (Chara Design)",
+      "kind": "artists",
+      "names": [
+        "hara_(harayutaka)",
+        "horiguchi_yukiko",
+        "itou_noiji",
+        "tony_taka",
+        "redjuice",
+        "koyama_hirokazu",
+        "takeuchi_takashi",
+        "raita",
+        "shizue_ito",
+        "kuroboshi_kouhaku"
+      ]
+    },
+    {
+      "itemId": "artist",
+      "subGroupLabel": "暗黑/哥特 (Dark Gothic)",
+      "kind": "artists",
+      "names": [
+        "demizu_posuka",
+        "banishment",
+        "asanagi",
+        "belko",
+        "ttk_(milkyway)",
+        "saitom",
+        "ogami_kazuki",
+        "oouso_(usotsukiya)"
+      ]
+    },
+    {
+      "itemId": "artist",
+      "subGroupLabel": "漫画/同人 (Manga/Doujin)",
+      "kind": "artists",
+      "names": [
+        "takeda_hiromitsu",
+        "shindol",
+        "noise",
+        "fue",
+        "ooyari_ashito",
+        "kurogane_ken",
+        "homunculus",
+        "methonium",
+        "distance",
+        "nagi_ichi"
+      ]
+    },
+    {
+      "itemId": "artist",
+      "subGroupLabel": "概念/科幻 (Concept/Sci-fi)",
+      "kind": "artists",
+      "names": [
+        "lack",
+        "swd3e2",
+        "yoshiku_(oden_ya)",
+        "ma_clou",
+        "litra",
+        "nauribon",
+        "kayahara",
+        "mogumo"
+      ]
+    },
+    {
+      "itemId": "artist",
+      "subGroupLabel": "中国画师 (Chinese Artists)",
+      "kind": "artists",
+      "names": [
+        "torino_aqua",
+        "ciloranko",
+        "krenz_cushart",
+        "bo_chen",
+        "liduke",
+        "ying_yi_bu_shi_zhui_feng_zhe",
+        "shengtian_lore",
+        "infukun",
+        "ttosom",
+        "bai_qi-qsr"
+      ]
+    }
+  ],
+  "searchAliases": {
+    "honkai_impact_3rd": [
+      "honkai_impact"
+    ]
+  }
+}

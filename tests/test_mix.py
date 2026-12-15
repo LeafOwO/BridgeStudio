@@ -31,7 +31,7 @@ class MixTests(unittest.TestCase):
             path.write_bytes(content)
         stack.enter_context(patch.dict(os.environ))
         for key in list(os.environ):
-            if key.startswith(('AGENT_BRIDGE_', 'EXTRACTOR_', 'INTAKE_', 'COMFY_')):
+            if key.startswith(('AGENT_BRIDGE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'INTAKE_', 'COMFY_')):
                 del os.environ[key]
         for key in ('HOME', 'USERPROFILE', 'TMP', 'TEMP', 'TMPDIR', 'LOCALAPPDATA', 'APPDATA', 'AGENT_BRIDGE_HOME'):
             os.environ[key] = str(cls.base)

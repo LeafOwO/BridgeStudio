@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 HOME = tempfile.TemporaryDirectory(dir=ROOT / 'tests')
 unittest.addModuleCleanup(HOME.cleanup)
-with patch.dict(os.environ, AGENT_BRIDGE_HOME=HOME.name, AGENT_BRIDGE_ROOT=str(ROOT)):
+with patch.dict(os.environ, AGENT_BRIDGE_HOME=HOME.name, AGENT_BRIDGE_ROOT=str(ROOT), TAG_LIBRARY_HOME=HOME.name):
     sys.path.insert(0, str(ROOT / 'py'))
     try:
         from agentbridge.output import CliError

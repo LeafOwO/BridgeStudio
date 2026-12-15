@@ -180,7 +180,7 @@ class RerollHTTP(unittest.TestCase):
                 atomic(app / 'plugins' / name / src.name, src.read_bytes())
         stack.enter_context(patch.dict(os.environ))
         for key in tuple(os.environ):
-            if (key.upper().startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'COMFY'))
+            if (key.upper().startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'COMFY'))
                     or key.upper().endswith('_PROXY')):
                 del os.environ[key]
         for key in ('TMP', 'TEMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA'):
