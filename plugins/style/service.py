@@ -39,6 +39,8 @@ from agentbridge.output import CliError, E_BAD_PARAM, E_NOT_FOUND, emit_ok
 FILE_NAME = "style.json"
 UNDO_NAME = "style.undo.json"
 _LOCK = threading.RLock()
+_LOAD_CACHE: dict[tuple, dict] = {}
+_LOAD_CACHE_LOCK = threading.Lock()
 
 
 def _locked(fn):
@@ -61,13 +63,26 @@ def _undo_path() -> Path:
 
 def _load() -> dict:
     f = _path()
-    if not f.exists():
+    try:
+        info = f.stat()
+    except OSError:
         return {}
+    key = (str(f), int(info.st_mtime_ns), int(info.st_size))
+    with _LOAD_CACHE_LOCK:
+        hit = _LOAD_CACHE.get(key)
+    if hit is not None:
+        return dict(hit)
     try:
         data = json.loads(f.read_text(encoding="utf-8-sig"))
-        return data if isinstance(data, dict) else {}
     except Exception as exc:
         raise CliError(E_BAD_PARAM, f"画风文件不是合法 JSON：{f}", hint=str(exc))
+    if not isinstance(data, dict):
+        return {}
+    with _LOAD_CACHE_LOCK:
+        if len(_LOAD_CACHE) >= 32:
+            _LOAD_CACHE.clear()
+        _LOAD_CACHE[key] = data
+    return dict(data)
 
 
 def _write_json_atomic(f: Path, data: dict) -> None:
@@ -129,9 +144,9 @@ def _upsert(entries: list[dict], name: str, value) -> None:
     })
 
 
-def resolve_style(name: str, _chain: tuple[str, ...] = ()) -> dict:
+def resolve_style(name: str, _chain: tuple[str, ...] = (), _data: dict | None = None) -> dict:
     """展开继承链，得到最终 {workflow, lora, params, chain}。"""
-    data = _load()
+    data = _data if _data is not None else _load()
     if name not in data:
         raise CliError(
             E_NOT_FOUND,
@@ -143,7 +158,7 @@ def resolve_style(name: str, _chain: tuple[str, ...] = ()) -> dict:
 
     item = data[name]
     parent_name = str(item.get("extends") or "").strip()
-    parent = resolve_style(parent_name, (*_chain, name)) if parent_name else None
+    parent = resolve_style(parent_name, (*_chain, name), data) if parent_name else None
     out_chain = [*(parent or {}).get("chain", []), name]
 
     workflow = str(item.get("workflow") or (parent or {}).get("workflow") or "").strip()
@@ -188,13 +203,14 @@ def _stack_key(entries: list[dict]) -> tuple:
 
 # ---------------- 查询 ----------------
 
-def list_styles(workflow: str | None = None) -> list[dict]:
-    data = _load()
+def _list_styles(data: dict, workflow: str | None = None) -> list[dict]:
     rows = []
+    resolved: dict[str, dict | CliError] = {}
     for name in data:
         row = {"name": name, "workflow": data[name].get("workflow"), "created": data[name].get("created")}
         try:
-            r = resolve_style(name)
+            r = resolve_style(name, _data=data)
+            resolved[name] = r
             row.update(
                 workflow=r["workflow"],
                 extends=r["extends"],
@@ -203,12 +219,17 @@ def list_styles(workflow: str | None = None) -> list[dict]:
                 param_keys=sorted(r["params"]),
             )
         except CliError as exc:
+            resolved[name] = exc
             row.update(error=exc.message)
         if workflow and row.get("workflow") not in (None, "", workflow):
             continue
         rows.append(row)
     rows.sort(key=lambda x: (x.get("workflow") or "", x["name"]))
     return rows
+
+
+def list_styles(workflow: str | None = None) -> list[dict]:
+    return _list_styles(_load(), workflow)
 
 
 def match_current(workflow: str) -> list[str]:
@@ -219,9 +240,10 @@ def match_current(workflow: str) -> list[str]:
     entries, _src = lora_svc.current_stack(spec)
     key = _stack_key(entries)
     hits = []
-    for name in _load():
+    data = _load()
+    for name in data:
         try:
-            r = resolve_style(name)
+            r = resolve_style(name, _data=data)
         except CliError:
             continue
         if r["workflow"] == workflow and _stack_key(r["lora"]) == key:
@@ -305,8 +327,25 @@ def apply_style(name: str, workflow: str | None = None, dry_run: bool = False) -
         for k, v in r["params"].items():
             defaults[k] = v
 
-    registry.update_spec_file(wf, mutate)
+    undo_path = _undo_path()
+    before_undo = undo_path.read_bytes() if undo_path.is_file() else None
+    # 先写可撤销快照，再改工作流；若改工作流失败，恢复旧 undo 文件避免脏记录。
     _write_undo(wf, name, snap)
+    try:
+        registry.update_spec_file(wf, mutate)
+    except BaseException:
+        if before_undo is None:
+            try:
+                undo_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        else:
+            try:
+                previous = json.loads(before_undo.decode('utf-8-sig'))
+            except Exception:
+                previous = {}
+            _write_json_atomic(undo_path, previous if isinstance(previous, dict) else {})
+        raise
 
     return {
         "name": name,
@@ -654,14 +693,29 @@ def _q(query: dict, key: str) -> str:
 
 def _api_list(query):
     wf = _q(query, "wf") or None
-    items = list_styles(wf)
+    data = _load()
+    items = _list_styles(data, wf)
     workflows = sorted({i["workflow"] for i in items if i.get("workflow")})
-    current = {}
-    for w in workflows:
+    # 一次展开全部画风，再按工作流分组比对当前栈，避免每个工作流重复读盘/解析。
+    by_workflow: dict[str, list[tuple[str, tuple]]] = {}
+    for name in data:
         try:
-            current[w] = match_current(w)
-        except Exception:
-            current[w] = []
+            r = resolve_style(name, _data=data)
+        except CliError:
+            continue
+        if r.get("workflow"):
+            by_workflow.setdefault(str(r["workflow"]), []).append((name, _stack_key(r["lora"])))
+    current = {}
+    if workflows:
+        from agentbridge.services import lora as lora_svc
+        for w in workflows:
+            try:
+                spec = registry.get(w)
+                entries, _src = lora_svc.current_stack(spec)
+                key = _stack_key(entries)
+                current[w] = [name for name, stack_key in by_workflow.get(w, []) if stack_key == key]
+            except Exception:
+                current[w] = []
     return {"items": items, "workflows": workflows, "current": current}
 
 

@@ -123,7 +123,7 @@ class HTTP(unittest.TestCase):
                 connection.close()
         self.assertIn('civitai_hub', {p['id'] for p in plugins.panels()})
         routes = [(m, p, f) for m, p, f in plugins.all_routes() if p.startswith('/api/civitai_hub/')]
-        self.assertEqual(len(routes), 20)
+        self.assertEqual(len(routes), 21)
         with plugins.request_context('admin', '192.0.2.10'):
             for _, _, handler in routes:
                 self.assertTrue(handler.local_browser_only)

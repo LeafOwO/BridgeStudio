@@ -89,14 +89,26 @@ def _default_for(info: dict, name: str):
 
 
 def convert(ui: dict, object_info: dict, *, strict: bool = True) -> dict:
-    nodes = {int(n["id"]): n for n in (ui.get("nodes") or []) if isinstance(n, dict)}
-    link_map = _links(ui)
+    warnings: list[str] = []
+    nodes: dict[int, dict] = {}
+    for raw in (ui.get("nodes") or []) if isinstance(ui, dict) else []:
+        if not isinstance(raw, dict):
+            continue
+        try:
+            nid = int(raw.get("id"))
+        except (TypeError, ValueError):
+            continue
+        typ = raw.get("type")
+        if not isinstance(typ, str) or not typ.strip():
+            warnings.append(f"节点 {nid} 缺少 type，已跳过")
+            continue
+        nodes[nid] = raw
+    link_map = _links(ui if isinstance(ui, dict) else {})
     stats = {
         "ui_nodes": len(nodes), "api_nodes": 0, "bypassed": 0, "muted": 0,
         "reroutes": 0, "primitives": 0, "setget": 0, "subgraphs": 0,
-        "dropped_links": 0, "empty_bypass": 0,
+        "dropped_links": 0,
     }
-    warnings: list[str] = []
     blocking_warning = False
     unsupported: list[dict] = []
     missing: set[str] = set()
@@ -296,10 +308,7 @@ def convert(ui: dict, object_info: dict, *, strict: bool = True) -> dict:
             warnings.append(f"节点 {nid} 有必填输入缺失，导入后无法运行")
 
     stats["api_nodes"] = len(api)
-    stats["empty_bypass"] = sum(
-        1 for n in api.values() if n.get("_meta", {}).get("_bypass")
-    )
-    blocking = bool(missing) or blocking_warning or stats["empty_bypass"] > 0
+    blocking = bool(missing) or blocking_warning
     status = "blocked" if blocking else "ok"
     if strict and status != "ok":
         return {

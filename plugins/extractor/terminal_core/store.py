@@ -784,15 +784,76 @@ class TerminalStore:
         rows = item["entries"]
         if favorite is not None:
             rows = [r for r in rows if (r["id"] in favs) == bool(favorite)]
-        if query:
-            needle = normalize_text(str(query))
-            matched = []
-            for row in rows:
+        if not query:
+            return rows
+        needle = normalize_text(str(query))
+        if not needle:
+            return rows
+        lib = item["meta"]
+        directory = self._library_dir(lib)
+        matched_ids: set[str] = set()
+        by_jsonl: dict[str, dict[int, list[dict]]] = {}
+        by_volume: dict[str, dict[int, list[dict]]] = {}
+        fallback: list[dict] = []
+        for row in rows:
+            loc = row.get("loc") or {}
+            kind, file = loc.get("type"), str(loc.get("file") or "")
+            try:
+                index = int(loc.get("line") if kind == "jsonl" else loc.get("block"))
+            except (TypeError, ValueError):
+                index = -1
+            if kind == "jsonl" and file and index >= 0:
+                by_jsonl.setdefault(file, {}).setdefault(index, []).append(row)
+            elif kind == "volume" and file and index >= 0:
+                by_volume.setdefault(file, {}).setdefault(index, []).append(row)
+            else:
+                fallback.append(row)
+        # JSONL：每个文件只顺序读一遍，不再对每条记录从第 0 行重开。
+        for name, needed in by_jsonl.items():
+            fp = directory / name
+            try:
+                found: dict[int, bool] = {}
+                with open(fp, "r", encoding="utf-8-sig") as fh:
+                    for lineno, line in enumerate(fh):
+                        targets = needed.get(lineno)
+                        if targets is None:
+                            continue
+                        if not line.strip():
+                            found[lineno] = False
+                            continue
+                        obj = json.loads(line)
+                        body = obj if isinstance(obj, str) else obj.get("text")
+                        found[lineno] = (isinstance(body, str) and
+                                         needle in normalize_text(prepare_body(body)))
+                for index, group in needed.items():
+                    hit = found.get(index)
+                    if hit:
+                        matched_ids.update(row["id"] for row in group)
+                    elif hit is None:
+                        fallback.extend(group)
+            except (OSError, ValueError, IndexError, json.JSONDecodeError):
+                fallback.extend(row for group in needed.values() for row in group)
+        # 手动卷：每个文件只读一次并切块，按块号核对命中。
+        for name, needed in by_volume.items():
+            fp = directory / name
+            try:
+                blocks = re.split(r"\n[^\S\n]*\n", fp.read_text(encoding="utf-8-sig"))
+                for index, group in needed.items():
+                    if 0 <= index < len(blocks):
+                        body = prepare_body(blocks[index])
+                        if needle in normalize_text(body):
+                            matched_ids.update(row["id"] for row in group)
+                    # 越界块与旧实现一样跳过
+            except (OSError, UnicodeDecodeError):
+                fallback.extend(row for group in needed.values() for row in group)
+        for row in fallback:
+            try:
                 body = self._read_body(item, row)
-                if needle in normalize_text(body):
-                    matched.append(row)
-            rows = matched
-        return rows
+            except TerminalCoreError:
+                continue
+            if needle in normalize_text(body):
+                matched_ids.add(row["id"])
+        return [row for row in rows if row["id"] in matched_ids]
 
     def list_entries(
         self,
@@ -1078,6 +1139,55 @@ class TerminalStore:
             backup_dir=self.root / "backups",
         )
 
+    def _append_many(self, lib: dict, bodies: list[str]) -> None:
+        """批量导入：同一卷/同一 JSONL 只写一次并 fsync，避免逐条重写。"""
+        if not bodies:
+            return
+        directory = self._library_dir(lib)
+        ensure_dir(directory)
+        if lib.get("storage") != "volumes":
+            lines = "".join(
+                json.dumps({"text": body, "added_at": _now()}, ensure_ascii=False) + "\n"
+                for body in bodies
+            )
+            append_line(directory / "entries.jsonl", lines, backup_dir=self.root / "backups")
+            return
+        blanks = [body for body in bodies if has_blank_line(body)]
+        normal = [body for body in bodies if not has_blank_line(body)]
+        if blanks:
+            lines = "".join(
+                json.dumps({"text": body, "added_at": _now()}, ensure_ascii=False) + "\n"
+                for body in blanks
+            )
+            append_line(directory / "entries.jsonl", lines, backup_dir=self.root / "backups")
+        if not normal:
+            return
+        volumes = self._volume_files(directory)
+        last = volumes[-1] if volumes else None
+        offset = 0
+        if last is not None:
+            try:
+                raw = last[2].read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeDecodeError) as exc:
+                raise TerminalCoreError(E_DATA_CORRUPT, f"手动卷读取失败：{last[2].name}") from exc
+            blocks = [b for b in re.split(r"\n[^\S\n]*\n", raw) if b.strip()]
+            capacity = self.volume_size - len(blocks)
+            if capacity > 0:
+                taken = normal[:capacity]
+                text = raw.rstrip("\n")
+                addition = "\n\n".join(taken)
+                atomic_write_text(last[2], (text + "\n\n" + addition + "\n") if text else addition + "\n")
+                offset = len(taken)
+            start = last[1] + 1
+        else:
+            start = 1
+        while offset < len(normal):
+            chunk = normal[offset:offset + self.volume_size]
+            end = start + self.volume_size - 1
+            atomic_write_text(directory / f"manual-C{start}-{end}.txt", "\n\n".join(chunk) + "\n")
+            start = end + 1
+            offset += len(chunk)
+
     def _sync_library_count(self, cache: dict, lib_id: str, count: int) -> None:
         for lib in cache["raw"]["libraries"]:
             if lib.get("id") == lib_id:
@@ -1188,60 +1298,65 @@ class TerminalStore:
         """更新设置。`dry_run=True` 只返回合并后的结果，不落盘。
 
         真正写入前把旧 settings.json 备份到 backups/<id>/（写 ROLLBACK.json），
-        失败可用 `rollback_backup()` 恢复。
+        失败可用 `rollback_backup()` 恢复。读写合并全程在锁内完成，避免并发覆盖。
         """
         if not isinstance(patch, dict):
             raise TerminalCoreError(E_BAD_PARAM, "settings 必须是对象")
         unknown = sorted(set(patch) - set(SETTING_KEYS))
         if unknown:
             raise TerminalCoreError(E_BAD_PARAM, f"不支持的设置项：{', '.join(unknown)}")
-        current = self.get_settings()
-        for key, value in patch.items():
-            if key == "page_size":
-                try:
-                    n = int(value)
-                except (TypeError, ValueError):
-                    raise TerminalCoreError(E_BAD_PARAM, "page_size 必须是整数")
-                if not 1 <= n <= MAX_PAGE:
-                    raise TerminalCoreError(E_BAD_PARAM, f"page_size 超出范围 1..{MAX_PAGE}")
-                current[key] = n
-            elif key == "slot_profile":
-                s = str(value or "").strip()
-                if not re.match(r"^[A-Za-z0-9_.\-]{1,64}$", s):
-                    raise TerminalCoreError(E_BAD_PARAM, "slot_profile 名称不合法")
-                current[key] = s
-            elif key == "default_workflow":
-                s = str(value or "").strip()
-                if len(s) > 128 or (s and not re.match(r"^[A-Za-z0-9_.\-]{1,128}$", s)):
-                    raise TerminalCoreError(E_BAD_PARAM, "default_workflow 名称不合法")
-                current[key] = s
-            elif key == "scan_dirs":
-                if isinstance(value, (list, tuple)):
-                    lines = [str(x) for x in value]
+
+        def merged(base: dict) -> dict:
+            current = dict(base)
+            for key, value in patch.items():
+                if key == "page_size":
+                    try:
+                        n = int(value)
+                    except (TypeError, ValueError):
+                        raise TerminalCoreError(E_BAD_PARAM, "page_size 必须是整数")
+                    if not 1 <= n <= MAX_PAGE:
+                        raise TerminalCoreError(E_BAD_PARAM, f"page_size 超出范围 1..{MAX_PAGE}")
+                    current[key] = n
+                elif key == "slot_profile":
+                    s = str(value or "").strip()
+                    if not re.match(r"^[A-Za-z0-9_.\-]{1,64}$", s):
+                        raise TerminalCoreError(E_BAD_PARAM, "slot_profile 名称不合法")
+                    current[key] = s
+                elif key == "default_workflow":
+                    s = str(value or "").strip()
+                    if len(s) > 128 or (s and not re.match(r"^[A-Za-z0-9_.\-]{1,128}$", s)):
+                        raise TerminalCoreError(E_BAD_PARAM, "default_workflow 名称不合法")
+                    current[key] = s
+                elif key == "scan_dirs":
+                    if isinstance(value, (list, tuple)):
+                        lines = [str(x) for x in value]
+                    else:
+                        lines = re.split(r"[\r\n;]+", str(value or ""))
+                    dirs = []
+                    for line in lines:
+                        text = str(line or "").strip()
+                        if not text:
+                            continue
+                        if len(text) > MAX_PATH_CHARS:
+                            raise TerminalCoreError(E_BAD_PARAM, "scan_dirs 里有路径过长")
+                        if text not in dirs:
+                            dirs.append(text)
+                    if len(dirs) > 20:
+                        raise TerminalCoreError(E_BAD_PARAM, "scan_dirs 最多 20 个目录")
+                    current[key] = "\n".join(dirs)
                 else:
-                    lines = re.split(r"[\r\n;]+", str(value or ""))
-                dirs = []
-                for line in lines:
-                    text = str(line or "").strip()
-                    if not text:
-                        continue
-                    if len(text) > MAX_PATH_CHARS:
-                        raise TerminalCoreError(E_BAD_PARAM, "scan_dirs 里有路径过长")
-                    if text not in dirs:
-                        dirs.append(text)
-                if len(dirs) > 20:
-                    raise TerminalCoreError(E_BAD_PARAM, "scan_dirs 最多 20 个目录")
-                current[key] = "\n".join(dirs)
-            else:
-                s = str(value if value is not None else "").strip()
-                if len(s) > 200:
-                    raise TerminalCoreError(E_BAD_PARAM, f"{key} 过长（上限 200）")
-                current[key] = s
-        current["schema_version"] = SCHEMA_VERSION
+                    s = str(value if value is not None else "").strip()
+                    if len(s) > 200:
+                        raise TerminalCoreError(E_BAD_PARAM, f"{key} 过长（上限 200）")
+                    current[key] = s
+            current["schema_version"] = SCHEMA_VERSION
+            return current
+
         if dry_run:
-            return {**current, "dry_run": True, "backup_id": None}
+            return {**merged(self.get_settings()), "dry_run": True, "backup_id": None}
         with self._lock:
             self._ensure_layout()
+            current = merged(self.get_settings())
             backup_id = None
             if self.settings_path.exists():
                 backup_id = self._backup_paths([self.settings_path], "settings")
@@ -1720,11 +1835,7 @@ class TerminalStore:
             else:
                 if to_add:
                     self._backup_library(lib, "import")
-                    for body in to_add:
-                        if lib.get("storage") == "volumes":
-                            self._append_manual(lib, body)
-                        else:
-                            self._append_jsonl(lib, body)
+                    self._append_many(lib, to_add)
                     existing["meta"]["count"] = len(existing["entries"]) + len(to_add)
                     existing["meta"]["source_digest"] = digest if not existing_ids else existing["meta"].get("source_digest", "")
                     self._sync_library_count(cache, lib["id"], existing["meta"]["count"])
@@ -1885,38 +1996,49 @@ class TerminalStore:
         if not files:
             raise TerminalCoreError(E_NOT_FOUND, "源目录里没有 manual-C*.txt")
 
-        cache = self._ensure_index()
-        lib = self._resolve_library(cache, None)
-        item = cache["libraries"][lib["id"]]
-        existing = set(item["by_id"])
-        new_bodies: list[str] = []
-        seen = set(existing)
-        for body in bodies:
-            eid = entry_id(lib["id"], body)
-            if eid in seen:
-                continue
-            seen.add(eid)
-            new_bodies.append(body)
+        def pending_for(cache: dict) -> tuple[dict, dict, list[str]]:
+            lib = self._resolve_library(cache, None)
+            item = cache["libraries"][lib["id"]]
+            seen = set(item["by_id"])
+            new_bodies: list[str] = []
+            for body in bodies:
+                eid = entry_id(lib["id"], body)
+                if eid in seen:
+                    continue
+                seen.add(eid)
+                new_bodies.append(body)
+            return lib, item, new_bodies
 
-        result = {
-            "dry_run": bool(dry_run),
-            "source": str(src),
-            "target_library": lib["id"],
-            "files": files,
-            "entries": total,
-            "added": len(new_bodies),
-            "duplicates": total - len(new_bodies),
-        }
         if dry_run:
-            return result
+            cache = self._ensure_index()
+            lib, _item, new_bodies = pending_for(cache)
+            return {
+                "dry_run": True,
+                "source": str(src),
+                "target_library": lib["id"],
+                "files": files,
+                "entries": total,
+                "added": len(new_bodies),
+                "duplicates": total - len(new_bodies),
+            }
 
         self._registry_check()
         with self._lock:
             self._ensure_layout()
+            cache = self._ensure_index()
+            lib, item, new_bodies = pending_for(cache)
+            result = {
+                "dry_run": False,
+                "source": str(src),
+                "target_library": lib["id"],
+                "files": files,
+                "entries": total,
+                "added": len(new_bodies),
+                "duplicates": total - len(new_bodies),
+            }
             backup_id = self._backup_library(lib, "migrate")
             before = len(item["entries"])
-            for body in new_bodies:
-                self._append_manual(lib, body)
+            self._append_many(lib, new_bodies)
             count = before + len(new_bodies)
             item["meta"]["count"] = count
             self._sync_library_count(cache, lib["id"], count)
@@ -1932,8 +2054,8 @@ class TerminalStore:
                 False,
             )
             self._invalidate()
-        result.update({"backup_id": backup_id, "target_count": count})
-        return result
+            result.update({"backup_id": backup_id, "target_count": count})
+            return result
 
     # ------------------------------------------------------------------ 发送辅助
     def render(self, library_id: str, entry_id_value: str, render: dict | None = None) -> dict:

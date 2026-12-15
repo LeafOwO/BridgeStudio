@@ -13,6 +13,16 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+from agentbridge import sqlite_util
+
+
+_LEDGER_SCHEMA = ('CREATE TABLE IF NOT EXISTS actions (digest TEXT PRIMARY KEY, owner TEXT NOT NULL, '
+                  'state TEXT NOT NULL, changed REAL NOT NULL)')
+
+
+def _ensure_ledger_schema(db, path):
+    sqlite_util.ensure_schema(db, path, 'buzz.actions', lambda conn: conn.execute(_LEDGER_SCHEMA))
+
 
 _KINDS = ('claim', 'react', 'follow')
 _REWARDS = {
@@ -377,7 +387,7 @@ class Buzz:
         try:
             if not self._path.exists():
                 return {}
-            with closing(sqlite3.connect(self._path.as_uri() + '?mode=ro', uri=True, timeout=0)) as db:
+            with closing(sqlite_util.connect(self._path, readonly=True, timeout=5.0)) as db:
                 if db.execute("SELECT 1 FROM actions WHERE owner=? AND state='pending'", (owner,)).fetchone():
                     return {t: 'ledger_conflict' for t in tokens.values()}
                 marks = ','.join('?' for _ in tokens)
@@ -386,26 +396,105 @@ class Buzz:
         except (OSError, sqlite3.Error):
             return {t: 'ledger_unavailable' for t in tokens.values()}
 
+    def reconcile(self, body):
+        """显式人工对账：用 `_proof()` 核对账号真实状态，解锁陈旧 pending/unknown。
+
+        绝不自动重发；只更新账本状态：已设置 -> succeeded，明确未设置 -> not_sent，
+        无法证明 -> 保持 unknown 等待下次对账。返回仅含数量，不回传目标/账号信息。
+        """
+        targets = _targets(body)
+        if targets is None:
+            return _blocked('bad_request')
+        account = body['account_id'], body.get('host', 'com')
+        now = self._now()
+        today = _day(now)
+        try:
+            client = self._client(*account)
+            uid = client.me().get('id')
+            if not _id(uid):
+                return _blocked('identity_unknown')
+            owner = _hash(str(uid))
+            if not self._path.exists():
+                rows = []
+            else:
+                with closing(sqlite_util.connect(self._path, readonly=True, timeout=5.0)) as db:
+                    rows = db.execute(
+                        "SELECT digest,state,changed FROM actions "
+                        "WHERE owner=? AND state IN ('pending','unknown')", (owner,)
+                    ).fetchall()
+            if not rows:
+                return {'status': 'ok', 'checked': 0, 'updated': 0, 'remaining': 0,
+                        'succeeded': 0, 'not_sent': 0, 'unknown': 0}
+            cache, updates = {}, []
+            unresolved = 0
+            for digest, state, changed in rows:
+                stamp = float(changed or now)
+                days = list(dict.fromkeys(
+                    (today, _day(stamp), _day(stamp - 86400), _day(stamp + 86400))))
+                matched = None
+                for target in targets:
+                    kind = target[0]
+                    if kind == 'claim':
+                        for day in days:
+                            if self._digest(owner, day, target) == digest:
+                                matched = (day, target)
+                                break
+                    elif self._digest(owner, today, target) == digest:
+                        matched = (today, target)
+                    if matched:
+                        break
+                if matched is None:
+                    unresolved += 1
+                    continue
+                day, target = matched
+                state_now = _proof(client, uid, day, target, cache)
+                if state_now is True:
+                    updates.append((digest, 'succeeded'))
+                elif state_now is False:
+                    updates.append((digest, 'not_sent'))
+                else:
+                    unresolved += 1
+            if updates:
+                with closing(sqlite_util.connect(self._path, timeout=5.0)) as db:
+                    db.execute('PRAGMA synchronous=FULL')
+                    _ensure_ledger_schema(db, self._path)
+                    with sqlite_util.immediate_tx(db):
+                        for digest, new_state in updates:
+                            db.execute(
+                                "UPDATE actions SET state=?,changed=? WHERE digest=? AND owner=? "
+                                "AND state IN ('pending','unknown')",
+                                (new_state, self._now(), digest, owner),
+                            )
+            succeeded = sum(1 for _, st in updates if st == 'succeeded')
+            not_sent = sum(1 for _, st in updates if st == 'not_sent')
+            remaining = len(rows) - len(updates)
+            return {'status': 'ok' if remaining == 0 else 'partial', 'checked': len(rows),
+                    'updated': len(updates), 'remaining': remaining,
+                    'succeeded': succeeded, 'not_sent': not_sent, 'unknown': remaining}
+        except (OSError, sqlite3.Error):
+            return _blocked('ledger_unavailable')
+        except Exception as exc:
+            return _blocked(_error(exc))
+
     def _ledger(self, run, target, finish=None):
         owner = _hash(str(run['uid']))
         token = self._digest(owner, run['day'], target)
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self._path, timeout=0)) as db, db:
+        with closing(sqlite_util.connect(self._path, timeout=5.0)) as db:
             db.execute('PRAGMA synchronous=FULL')
-            db.execute('BEGIN IMMEDIATE')
-            db.execute('CREATE TABLE IF NOT EXISTS actions (digest TEXT PRIMARY KEY, owner TEXT NOT NULL, '
-                       'state TEXT NOT NULL, changed REAL NOT NULL)')
-            if finish is None:
-                db.execute("DELETE FROM actions WHERE digest=? AND state='not_sent'", (token,))
-                if db.execute("SELECT 1 FROM actions WHERE digest=? OR (owner=? AND state='pending')",
-                              (token, owner)).fetchone():
-                    return False
-                db.execute("INSERT INTO actions VALUES (?,?,'pending',?)", (token, owner, self._now()))
-            else:
-                row = db.execute("UPDATE actions SET state=?,changed=? WHERE digest=? AND state='pending'",
-                                 (finish, self._now(), token))
-                if row.rowcount != 1:
-                    raise RuntimeError('ledger_changed')
+            _ensure_ledger_schema(db, self._path)
+            with sqlite_util.immediate_tx(db):
+                if finish is None:
+                    db.execute("DELETE FROM actions WHERE digest=? AND state='not_sent'", (token,))
+                    if db.execute("SELECT 1 FROM actions WHERE digest=? OR (owner=? AND state='pending')",
+                                  (token, owner)).fetchone():
+                        return False
+                    db.execute("INSERT INTO actions VALUES (?,?,'pending',?)", (token, owner, self._now()))
+                else:
+                    row = db.execute("UPDATE actions SET state=?,changed=? WHERE digest=? AND state='pending'",
+                                     (finish, self._now(), token))
+                    if row.rowcount != 1:
+                        raise RuntimeError('ledger_changed')
         return True
 
     def _step(self, run, item):

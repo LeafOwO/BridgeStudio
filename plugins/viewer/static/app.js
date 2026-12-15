@@ -27,6 +27,16 @@
     } catch (e) { return url; }
   }
 
+  function revokeLocalUrls() {
+    if (!state || !Array.isArray(state.items)) return;
+    state.items.forEach(function (row) {
+      if (row && row.localFile && typeof row.url === 'string' && row.url.indexOf('blob:') === 0) {
+        try { URL.revokeObjectURL(row.url); } catch (e) { /* ignore */ }
+      }
+    });
+  }
+  window.addEventListener('beforeunload', revokeLocalUrls);
+
   function toast(msg) {
     var t = $('toast');
     if (!t) return;

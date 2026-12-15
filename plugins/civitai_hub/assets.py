@@ -6,7 +6,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from agentbridge import plugins
+from agentbridge import plugins, sqlite_util
 from agentbridge.output import CliError
 from . import normalize
 
@@ -88,28 +88,32 @@ def _origin(image):
                 **{k: normalize.identifier(src.get(k)) for k in ('model_id', 'version_id', 'post_id')})
 
 
+_SOURCE_SCHEMA = '''CREATE TABLE IF NOT EXISTS source_records (
+    id INTEGER PRIMARY KEY, scope TEXT NOT NULL, asset_id INTEGER NOT NULL,
+    site TEXT NOT NULL, image_id INTEGER NOT NULL, username TEXT NOT NULL,
+    model_id INTEGER, version_id INTEGER, post_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(scope, asset_id, site, image_id))'''
+
+
 def _save_source(state_dir, scope, asset_id, source):
     root = Path(state_dir)
     root.mkdir(parents=True, exist_ok=True)
     path = root / 'source_records.sqlite3'
     if path.is_symlink():
         raise OSError('Invalid source store')
-    with closing(sqlite3.connect(path, timeout=3)) as db, db:
-        db.execute('BEGIN IMMEDIATE')
-        db.execute('''CREATE TABLE IF NOT EXISTS source_records (
-            id INTEGER PRIMARY KEY, scope TEXT NOT NULL, asset_id INTEGER NOT NULL,
-            site TEXT NOT NULL, image_id INTEGER NOT NULL, username TEXT NOT NULL,
-            model_id INTEGER, version_id INTEGER, post_id INTEGER,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE(scope, asset_id, site, image_id))''')
-        params = dict(source, scope=scope, asset_id=asset_id)
-        inserted = db.execute('''INSERT INTO source_records
-            (scope, asset_id, site, image_id, username, model_id, version_id, post_id)
-            VALUES (:scope, :asset_id, :site, :image_id, :username, :model_id, :version_id, :post_id)
-            ON CONFLICT(scope, asset_id, site, image_id) DO NOTHING''', params)
-        key = db.execute('''SELECT id FROM source_records WHERE scope=:scope AND asset_id=:asset_id
-                            AND site=:site AND image_id=:image_id''', params).fetchone()[0]
-        return dict(saved=True, id=key, duplicate=inserted.rowcount == 0)
+    with closing(sqlite_util.connect(path, timeout=5.0)) as db:
+        sqlite_util.ensure_schema(db, path, 'civitai_hub.source_records',
+                                  lambda conn: conn.execute(_SOURCE_SCHEMA))
+        with sqlite_util.immediate_tx(db):
+            params = dict(source, scope=scope, asset_id=asset_id)
+            inserted = db.execute('''INSERT INTO source_records
+                (scope, asset_id, site, image_id, username, model_id, version_id, post_id)
+                VALUES (:scope, :asset_id, :site, :image_id, :username, :model_id, :version_id, :post_id)
+                ON CONFLICT(scope, asset_id, site, image_id) DO NOTHING''', params)
+            key = db.execute('''SELECT id FROM source_records WHERE scope=:scope AND asset_id=:asset_id
+                                AND site=:site AND image_id=:image_id''', params).fetchone()[0]
+    return dict(saved=True, id=key, duplicate=inserted.rowcount == 0)
 
 
 def _payload(body, fields):

@@ -1428,6 +1428,62 @@ _INDEX_CACHE: dict[str, tuple] = {}
 _INDEX_CACHE_LIMIT = 48
 _INDEX_LOCK = threading.Lock()
 
+# 画风列表缓存：按 (path, mtime_ns, size) 复用 md 解析与样图 SHA-1，避免每次请求重读/重算。
+_STYLE_INFO_CACHE: dict[tuple, dict] = {}
+_STYLE_SHA1_CACHE: dict[tuple, str] = {}
+_STYLE_IMAGE_BY_SHA1: dict[str, str] = {}
+_STYLE_CACHE_LIMIT = 2048
+_STYLE_CACHE_LOCK = threading.Lock()
+
+
+def _file_cache_key(path: Path) -> tuple | None:
+    try:
+        st = Path(path).stat()
+    except OSError:
+        return None
+    return (str(Path(path)), int(st.st_mtime_ns), int(st.st_size))
+
+
+def _cached_md_info(md_path: Path) -> dict:
+    key = _file_cache_key(md_path)
+    if key is None:
+        raise OSError(f"无法读取画风档案：{md_path}")
+    with _STYLE_CACHE_LOCK:
+        hit = _STYLE_INFO_CACHE.get(key)
+    if hit is not None:
+        return hit
+    info = read_md(md_path)
+    with _STYLE_CACHE_LOCK:
+        if len(_STYLE_INFO_CACHE) >= _STYLE_CACHE_LIMIT:
+            _STYLE_INFO_CACHE.clear()
+        _STYLE_INFO_CACHE[key] = info
+    return info
+
+
+def _cached_sha1(image_path: Path) -> str:
+    key = _file_cache_key(image_path)
+    if key is None:
+        return ""
+    with _STYLE_CACHE_LOCK:
+        hit = _STYLE_SHA1_CACHE.get(key)
+    if hit is not None:
+        return hit
+    try:
+        value = _sha1_file(image_path)
+    except OSError:
+        return ""
+    with _STYLE_CACHE_LOCK:
+        if len(_STYLE_SHA1_CACHE) >= _STYLE_CACHE_LIMIT:
+            _STYLE_SHA1_CACHE.clear()
+        _STYLE_SHA1_CACHE[key] = value
+    return value
+
+
+def style_image_for_sha1(sha1: str) -> str:
+    """缩略图懒生成用：最近一次 styles 扫描登记的 sha1 → 样图路径。"""
+    with _STYLE_CACHE_LOCK:
+        return _STYLE_IMAGE_BY_SHA1.get(str(sha1 or "").lower(), "")
+
 
 def _file_signature(path: Path) -> tuple:
     try:
@@ -2917,6 +2973,141 @@ def _resolve_style_image(vault: Path, lib_dir: Path, relative: str) -> Path | No
     return None
 
 
+def _thumb_encoder(thumbs, state):
+    if thumbs is None or state is None:
+        return False
+    try:
+        thumbs.pillow_image()
+        return True
+    except Exception:  # noqa: BLE001 - 缺 Pillow 时列表仍可用
+        return False
+
+
+def _style_item(md_path: Path, lib: dict, lib_dir: Path, vault: Path, *,
+                state: Path | None, token: str, thumbs, style_index: dict,
+                can_encode: bool, with_thumbs: bool) -> dict | None:
+    try:
+        info = _cached_md_info(md_path)
+    except OSError:
+        return None
+    groups = []
+    for group in info["groups"]:
+        active = [l for l in group["loras"] if l.get("active", True)]
+        if not active:
+            continue
+        groups.append({
+            "stage": group["stage"],
+            "loras": [
+                {
+                    "name": l["name"],
+                    "model_weight": l["model_weight"],
+                    "clip_weight": l["clip_weight"],
+                }
+                for l in active
+            ],
+            "loras_text": " ".join(
+                f"<lora:{l['name']}:{_fmt_w(l['model_weight'])}:{_fmt_w(l['clip_weight'])}>"
+                for l in active
+            ),
+            "loras_rows": "\n".join(
+                f"{l['name']}:{_fmt_w(l['model_weight'])}:{_fmt_w(l['clip_weight'])}"
+                for l in active
+            ),
+        })
+    image = info.get("image") or ""
+    sha1 = ""
+    image_path = _resolve_style_image(vault, lib_dir, image)
+    if image_path is not None:
+        sha1 = _cached_sha1(image_path)
+    if not image and not info.get("asset_sha256"):
+        # md 没写「示例图」：用 style-index.json 按 md 文件名回填（F2）
+        entry = style_index.get(md_path.name)
+        if isinstance(entry, dict):
+            image = str(entry.get("image") or "")
+            sha1 = str(entry.get("sha1") or "").strip().lower()
+        image_path = _resolve_style_image(vault, lib_dir, image)
+        if image_path is not None:
+            sha1 = _cached_sha1(image_path) or sha1
+    if image_path is not None and sha1:
+        with _STYLE_CACHE_LOCK:
+            if len(_STYLE_IMAGE_BY_SHA1) >= _STYLE_CACHE_LIMIT:
+                _STYLE_IMAGE_BY_SHA1.clear()
+            _STYLE_IMAGE_BY_SHA1[sha1] = str(image_path)
+    item = {
+        "file": md_path.name,
+        "path": _rel_posix(md_path, vault),
+        "library_id": str(lib.get("id") or ""),
+        "library_name": str(lib.get("name") or lib.get("id") or ""),
+        "library_type": "style-md",
+        "external": bool(lib.get("external")),
+        "title": info["title"],
+        "model": info["model"],
+        "trigger": info.get("trigger") or "",
+        "note": info.get("note") or "",
+        "groups": groups,
+        "all_loras": [
+            {
+                "name": l["name"],
+                "model_weight": l["model_weight"],
+                "clip_weight": l["clip_weight"],
+                "active": bool(l.get("active", True)),
+                "local": l.get("local") if isinstance(l.get("local"), bool) else None,
+            }
+            for l in info.get("all_loras") or []
+        ],
+        "positive": info["positive"],
+        "negative": info["negative"],
+        "pinned": bool(info["pinned"]),
+        "image": image,
+        "sha1": sha1,
+        "thumb_url": "",
+    }
+    try:
+        item["mtime"] = float(md_path.stat().st_mtime)
+    except OSError:
+        item["mtime"] = 0.0
+    if with_thumbs and thumbs is not None and state is not None:
+        try:
+            if image_path is not None and sha1:
+                # 懒缩略图：有缓存直接指向；没有缓存也返回 URL，由 /thumb 按需编码。
+                cached_thumb = thumbs.thumb_path(Path(state), sha1).is_file()
+                if cached_thumb or can_encode:
+                    item["thumb_url"] = thumbs.thumb_url(sha1, token)
+            elif info.get('asset_sha256'):
+                item['thumb_url'] = '/api/intake/thumb?h=' + info['asset_sha256']
+            elif sha1 and thumbs.thumb_path(Path(state), sha1).is_file():
+                # 图不在盘上但索引里的缩略图已生成：仍给可取回的 URL
+                item["thumb_url"] = thumbs.thumb_url(sha1, token)
+        except Exception:
+            pass
+    return item
+
+
+def style_item_for_path(vault: Path, lib: dict, md_path: Path, *, state: Path | None = None,
+                        token: str = "", with_thumbs: bool = False) -> dict | None:
+    """单条画风投影（style-check 等单文件场景用，不扫全库）。"""
+    vault = Path(vault)
+    _bind_vault(vault)
+    if not isinstance(lib, dict) or md_path.name in SKIP_MD:
+        return None
+    try:
+        lib_dir = _resolve_lib(lib, vault)
+    except CliError:
+        return None
+    thumbs = None
+    if with_thumbs and state is not None:
+        try:
+            from . import thumbs as thumbs_mod
+            thumbs = thumbs_mod
+        except Exception:
+            thumbs = None
+    can_encode = _thumb_encoder(thumbs, state) if thumbs is not None else False
+    style_index = load_style_index(state) if state is not None else {}
+    return _style_item(md_path, lib, lib_dir, vault, state=state, token=token,
+                       thumbs=thumbs, style_index=style_index,
+                       can_encode=can_encode, with_thumbs=with_thumbs)
+
+
 def list_styles(vault: Path, registry: list[dict], *, state: Path | None = None,
                 token: str = "") -> list[dict]:
     vault = Path(vault)
@@ -2928,6 +3119,7 @@ def list_styles(vault: Path, registry: list[dict], *, state: Path | None = None,
             thumbs = thumbs_mod
         except Exception:
             thumbs = None
+    can_encode = _thumb_encoder(thumbs, state)
     # backfill 的产物：md 名 → {image, sha1}；只在 md 自己没写「示例图」时兜底
     style_index = load_style_index(state) if state is not None else {}
 
@@ -2946,101 +3138,11 @@ def list_styles(vault: Path, registry: list[dict], *, state: Path | None = None,
         for md_path in sorted(lib_dir.glob("*.md"), key=lambda p: p.name):
             if md_path.name in SKIP_MD:
                 continue
-            try:
-                info = read_md(md_path)
-            except OSError:
-                continue
-            groups = []
-            for group in info["groups"]:
-                active = [l for l in group["loras"] if l.get("active", True)]
-                if not active:
-                    continue
-                groups.append({
-                    "stage": group["stage"],
-                    "loras": [
-                        {
-                            "name": l["name"],
-                            "model_weight": l["model_weight"],
-                            "clip_weight": l["clip_weight"],
-                        }
-                        for l in active
-                    ],
-                    "loras_text": " ".join(
-                        f"<lora:{l['name']}:{_fmt_w(l['model_weight'])}:{_fmt_w(l['clip_weight'])}>"
-                        for l in active
-                    ),
-                    "loras_rows": "\n".join(
-                        f"{l['name']}:{_fmt_w(l['model_weight'])}:{_fmt_w(l['clip_weight'])}"
-                        for l in active
-                    ),
-                })
-            image = info.get("image") or ""
-            sha1 = ""
-            image_path = _resolve_style_image(vault, lib_dir, image)
-            if image_path is not None:
-                try:
-                    sha1 = _sha1_file(image_path)
-                except OSError:
-                    sha1 = ""
-            if not image and not info.get("asset_sha256"):
-                # md 没写「示例图」：用 style-index.json 按 md 文件名回填（F2）
-                entry = style_index.get(md_path.name)
-                if isinstance(entry, dict):
-                    image = str(entry.get("image") or "")
-                    sha1 = str(entry.get("sha1") or "").strip().lower()
-                image_path = _resolve_style_image(vault, lib_dir, image)
-                if image_path is not None:
-                    try:
-                        sha1 = _sha1_file(image_path)
-                    except OSError:
-                        pass
-            item = {
-                "file": md_path.name,
-                "path": _rel_posix(md_path, vault),
-                "library_id": str(lib.get("id") or ""),
-                "library_name": str(lib.get("name") or lib.get("id") or ""),
-                "library_type": "style-md",
-                "external": bool(lib.get("external")),
-                "title": info["title"],
-                "model": info["model"],
-                "trigger": info.get("trigger") or "",
-                "note": info.get("note") or "",
-                "groups": groups,
-                "all_loras": [
-                    {
-                        "name": l["name"],
-                        "model_weight": l["model_weight"],
-                        "clip_weight": l["clip_weight"],
-                        "active": bool(l.get("active", True)),
-                        "local": l.get("local") if isinstance(l.get("local"), bool) else None,
-                    }
-                    for l in info.get("all_loras") or []
-                ],
-                "positive": info["positive"],
-                "negative": info["negative"],
-                "pinned": bool(info["pinned"]),
-                "image": image,
-                "sha1": sha1,
-                "thumb_url": "",
-            }
-            try:
-                item["mtime"] = float(md_path.stat().st_mtime)
-            except OSError:
-                item["mtime"] = 0.0
-            if thumbs is not None:
-                try:
-                    if image_path is not None:
-                        made = thumbs.make_thumb(image_path, Path(state))
-                        if made.get("ok"):
-                            item["thumb_url"] = thumbs.thumb_url(made["sha1"], token)
-                    elif info.get('asset_sha256'):
-                        item['thumb_url'] = '/api/intake/thumb?h=' + info['asset_sha256']
-                    elif sha1 and thumbs.thumb_path(Path(state), sha1).is_file():
-                        # 图不在盘上但索引里的缩略图已生成：仍给可取回的 URL
-                        item["thumb_url"] = thumbs.thumb_url(sha1, token)
-                except Exception:
-                    pass
-            items.append(item)
+            item = _style_item(md_path, lib, lib_dir, vault, state=state, token=token,
+                               thumbs=thumbs, style_index=style_index,
+                               can_encode=can_encode, with_thumbs=True)
+            if item is not None:
+                items.append(item)
     items.sort(key=lambda it: it["file"], reverse=True)
     items.sort(key=lambda it: 0 if it["pinned"] else 1)
     return items

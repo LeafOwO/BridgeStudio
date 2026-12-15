@@ -125,7 +125,7 @@
       <div class="row"><button id="execute" class="primary" disabled>确认执行（0）</button><button id="cancelBuzz" disabled>取消任务</button></div>
       <div class="block">
         <label for="runId">运行记录</label>
-        <div class="row"><input class="grow" id="runId" maxlength="160" autocomplete="off" placeholder="运行 ID"><button id="checkBuzz">查询状态 / 对账</button></div>
+        <div class="row"><input class="grow" id="runId" maxlength="160" autocomplete="off" placeholder="运行 ID"><button id="checkBuzz">查询状态 / 对账</button><button id="reconcileBuzz" title="只读核对上游状态，不重发任何操作">人工核对陈旧记录</button></div>
         <div id="receipt" aria-live="polite"></div>
       </div>
     </section>

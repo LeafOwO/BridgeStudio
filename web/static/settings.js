@@ -274,4 +274,11 @@ async function feSave(){
 $('#feLoad').onclick = feLoad;
 $('#feAdd').onclick = () => { feFields.push({key:'', type:'text', node:'', input:''}); feRender(); };
 $('#feSave').onclick = feSave;
+$('#feOpenToolflow').onclick = () => {
+  if (window.agentBridgePanels && typeof window.agentBridgePanels.open === 'function') {
+    window.agentBridgePanels.open('toolflow');
+  } else {
+    window.open('/plugin/toolflow/', '_blank', 'noopener,noreferrer');
+  }
+};
 

@@ -41,6 +41,18 @@
     });
   }
   var IS_STANDALONE = MODE === 'standalone';
+  // 宿主 iframe 内嵌态：生图/图库由主创作台承担，这里折叠这两个 Tab，避免重复入口；
+  // standalone 独立服务与直开页面保持完整功能。
+  if (MODE === 'embedded') {
+    ['tab-gen', 'tab-gal'].forEach(function (id) {
+      var node = byId(id);
+      if (node) node.hidden = true;
+    });
+    ['panel-gen', 'panel-gal'].forEach(function (id) {
+      var node = byId(id);
+      if (node) node.hidden = true;
+    });
+  }
 
   /* ---------------- DOM 引用 ---------------- */
 
@@ -51,7 +63,9 @@
   var authCopy = byId('auth-copy');
   var authClose = byId('auth-close');
 
-  var tabButtons = Array.prototype.slice.call(document.querySelectorAll('.tab'));
+  var tabButtons = Array.prototype.slice.call(document.querySelectorAll('.tab')).filter(function (button) {
+    return !button.hidden;
+  });
   var panels = Array.prototype.slice.call(document.querySelectorAll('.panel'));
 
   var dropzone = byId('dropzone');

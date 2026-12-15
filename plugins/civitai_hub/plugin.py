@@ -2,9 +2,6 @@
 from __future__ import annotations
 
 import base64
-import ctypes as _ct
-from ctypes import wintypes as _wt
-import hashlib
 import os
 import re
 import secrets
@@ -12,6 +9,7 @@ import threading
 import time
 
 from agentbridge.output import CliError
+from agentbridge.win_dpapi import dpapi as _shared_dpapi
 
 from . import assets, buzz, client, daily, media
 from .generate import GenerationService
@@ -44,32 +42,7 @@ def _positive_id(value):
 
 def _dpapi(value: bytes, host: str, decrypt=False) -> bytes:
     """Windows current-user DPAPI; the host is bound as entropy."""
-    if os.name != "nt":
-        raise OSError("DPAPI unavailable")
-
-    class Blob(_ct.Structure):
-        _fields_ = [("length", _wt.DWORD), ("data", _ct.c_void_p)]
-
-    def make(raw):
-        buf = _ct.create_string_buffer(raw)
-        return Blob(len(raw), _ct.cast(buf, _ct.c_void_p)), buf
-
-    source, source_buf = make(value)
-    entropy, entropy_buf = make(hashlib.sha256(("civitai_hub:" + host).encode()).digest())
-    result = Blob()
-    crypt = _ct.WinDLL("crypt32", use_last_error=True)
-    call = crypt.CryptUnprotectData if decrypt else crypt.CryptProtectData
-    call.argtypes = [_ct.POINTER(Blob), _ct.c_void_p, _ct.POINTER(Blob), _ct.c_void_p,
-                     _ct.c_void_p, _wt.DWORD, _ct.POINTER(Blob)]
-    call.restype = _wt.BOOL
-    if not call(_ct.byref(source), None, _ct.byref(entropy), None, None, 1, _ct.byref(result)):
-        raise OSError("DPAPI unavailable")
-    try:
-        return _ct.string_at(result.data, result.length)
-    finally:
-        if result.data:
-            _ct.memset(result.data, 0, result.length)
-            _ct.windll.kernel32.LocalFree(_ct.c_void_p(result.data))
+    return _shared_dpapi(value, "civitai_hub:" + host, decrypt=decrypt)
 
 
 def _page(result):
@@ -424,6 +397,7 @@ def setup(ctx):
         ("POST", "/api/civitai_hub/buzz/execute"): _guard(ctx, lambda q, b: hub.buzz.execute(b), write=True),
         ("GET", "/api/civitai_hub/buzz/status"): _guard(ctx, lambda q: hub.buzz.status({"run_id": _first_query(q, "run_id")})),
         ("POST", "/api/civitai_hub/buzz/cancel"): _guard(ctx, lambda q, b: hub.buzz.cancel(b), write=True),
+        ("POST", "/api/civitai_hub/buzz/reconcile"): _guard(ctx, lambda q, b: hub.buzz.reconcile(b), write=True),
         ("GET", "/api/civitai_hub/libraries"): _guard(ctx, lambda q: assets.libraries()),
         ("POST", "/api/civitai_hub/libraries"): _guard(ctx, lambda q, b: assets.libraries(), write=True),
         ("GET", "/api/civitai_hub/styles"): _guard(ctx, _styles),

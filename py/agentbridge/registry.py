@@ -74,48 +74,50 @@ def _wf_dirs() -> list[tuple[Path, str]]:
 def load_all(refresh: bool = False) -> dict[str, dict]:
     """加载全部工作流描述。坏文件只跳过，不抛错，原因见 `load_errors()`。"""
     global _cache, _errors
-    if _cache is not None and not refresh:
-        return _cache
-    items: dict[str, dict] = {}
-    errors: list[dict] = []
-    for folder, source in _wf_dirs():
-        if not folder.is_dir():
-            continue
-        for fp in sorted(folder.glob("*.json")):
-            if fp.name.startswith("_") or ".api." in fp.name.lower() or ".raw." in fp.name.lower():
+    with _write_lock:
+        if _cache is not None and not refresh:
+            return _cache
+        items: dict[str, dict] = {}
+        errors: list[dict] = []
+        for folder, source in _wf_dirs():
+            if not folder.is_dir():
                 continue
-            try:
-                spec = json.loads(fp.read_text(encoding="utf-8-sig"))
-            except Exception as exc:
-                errors.append({"file": fp.name, "error": f"JSON 解析失败：{exc}"})
-                continue
-            if not isinstance(spec, dict):
-                errors.append({"file": fp.name, "error": "顶层必须是对象"})
-                continue
-            missing = [k for k in REQUIRED if k not in spec]
-            if missing:
-                errors.append({"file": fp.name, "error": f"缺少必填键：{missing}"})
-                continue
-            spec_id = str(spec.get("id") or "")
-            if not valid_id(spec_id) or spec_id != fp.stem:
-                errors.append(
-                    {"file": fp.name, "error": f"id 不合法或与文件名不一致：{spec_id!r} != {fp.stem!r}"}
-                )
-                continue
-            spec.setdefault("name", spec["id"])
-            spec.setdefault("description", "")
-            spec["_file"] = str(fp)
-            spec["_source"] = source
-            items[str(spec["id"])] = spec
-    _cache = items
-    _errors = errors
-    return items
+            for fp in sorted(folder.glob("*.json")):
+                if fp.name.startswith("_") or ".api." in fp.name.lower() or ".raw." in fp.name.lower():
+                    continue
+                try:
+                    spec = json.loads(fp.read_text(encoding="utf-8-sig"))
+                except Exception as exc:
+                    errors.append({"file": fp.name, "error": f"JSON 解析失败：{exc}"})
+                    continue
+                if not isinstance(spec, dict):
+                    errors.append({"file": fp.name, "error": "顶层必须是对象"})
+                    continue
+                missing = [k for k in REQUIRED if k not in spec]
+                if missing:
+                    errors.append({"file": fp.name, "error": f"缺少必填键：{missing}"})
+                    continue
+                spec_id = str(spec.get("id") or "")
+                if not valid_id(spec_id) or spec_id != fp.stem:
+                    errors.append(
+                        {"file": fp.name, "error": f"id 不合法或与文件名不一致：{spec_id!r} != {fp.stem!r}"}
+                    )
+                    continue
+                spec.setdefault("name", spec["id"])
+                spec.setdefault("description", "")
+                spec["_file"] = str(fp)
+                spec["_source"] = source
+                items[str(spec["id"])] = spec
+        _cache = items
+        _errors = errors
+        return items
 
 
 def load_errors() -> list[dict]:
     """上一次 `load_all()` 跳过的坏文件列表。"""
-    load_all()
-    return _errors
+    with _write_lock:
+        load_all()
+        return list(_errors)
 
 
 

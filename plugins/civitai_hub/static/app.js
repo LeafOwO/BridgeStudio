@@ -519,6 +519,7 @@
     $('scan').disabled = $('targets').disabled = buzzBusy || running;
     $('cancelBuzz').disabled = !ticket || !running || cancelSent;
     $('checkBuzz').disabled = buzzBusy; $('runId').readOnly = running || buzzBusy;
+    $('reconcileBuzz').disabled = buzzBusy || running;
   }
   function invalidateScan() {
     scan = null; choices = []; $('tasks').replaceChildren(); $('rewards').replaceChildren(); manual([]);
@@ -638,6 +639,24 @@
       else note('buzzNote','已发送取消请求，请对账确认最终状态。','warn');
     } catch (err) { if (version === buzzVersion && running) note('buzzNote',`${err.message} · 取消结果未知，请对账。`,'warn'); }
     finally { updateBuzz(); }
+  };
+  $('reconcileBuzz').onclick = async () => {
+    if (buzzBusy || running || !visible() || page !== 'buzz') return;
+    if (!account?.verified || !account.account_id) return note('buzzNote','需要已验证的官方账号。','warn');
+    let targets;
+    try { targets = readTargets(); }
+    catch (err) { return note('buzzNote',err.message,'warn'); }
+    if (!window.confirm('用只读查询核对陈旧账本记录？只更新本地账本状态，绝不重发任何社交操作。')) return;
+    const version = ++buzzVersion;
+    buzzBusy = true; updateBuzz(); note('buzzNote','正在只读核对陈旧账本记录…');
+    try {
+      const data = await request('buzz/reconcile',{account_id:account.account_id,host:'com',targets});
+      if (version !== buzzVersion) return;
+      const remaining = Number(data.remaining || 0), updated = Number(data.updated || 0), checked = Number(data.checked || 0);
+      note('buzzNote',`核对完成：检查 ${checked} 项，更新 ${updated} 项，剩余 ${remaining} 项待核实。`, remaining ? 'warn' : 'ok');
+    } catch (err) {
+      if (version === buzzVersion) note('buzzNote',`${err.message} · 账本未改动，请核对后重试。`,'warn');
+    } finally { if (version === buzzVersion) { buzzBusy = false; updateBuzz(); } }
   };
   $('checkBuzz').onclick = async () => {
     if (buzzBusy) return;

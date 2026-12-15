@@ -7,10 +7,10 @@ import os
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from urllib.parse import urlencode
 
-from agentbridge import config, plugins
+from agentbridge import config, plugins, sqlite_util
 from agentbridge.output import CliError
 from agentbridge.services import gallery
 from . import folders, metadata
@@ -105,18 +105,41 @@ def annotations(query=None):
         return {}, False
 
 
+_SHELF_SCHEMA = (
+    '''CREATE TABLE IF NOT EXISTS media (
+        scope TEXT, relative TEXT, version TEXT, parser INTEGER, auto TEXT,
+        manual TEXT, PRIMARY KEY(scope, relative, version))''',
+    '''CREATE TABLE IF NOT EXISTS stars (
+        scope TEXT, relative TEXT, PRIMARY KEY(scope, relative))''',
+)
+_PREVIEWS_SCHEMA = '''CREATE TABLE IF NOT EXISTS previews(
+    scope TEXT, relative TEXT, version TEXT, created INTEGER, data BLOB,
+    PRIMARY KEY(scope,relative))'''
+
+
+def _ensure_schema(db, path, key, statements):
+    sqlite_util.ensure_schema(
+        db, path, key,
+        lambda conn: [conn.execute(sql) for sql in statements],
+    )
+
+
 @contextmanager
 def database():
-    db = sqlite3.connect(config.state_dir('gallery') / 'shelf.sqlite3', timeout=4)
+    path = config.state_dir('gallery') / 'shelf.sqlite3'
+    db = sqlite_util.connect(path, timeout=10.0)
     try:
         db.row_factory = sqlite3.Row
-        with db:
-            db.execute('''CREATE TABLE IF NOT EXISTS media (
-                scope TEXT, relative TEXT, version TEXT, parser INTEGER, auto TEXT,
-                manual TEXT, PRIMARY KEY(scope, relative, version))''')
-            db.execute('''CREATE TABLE IF NOT EXISTS stars (
-                scope TEXT, relative TEXT, PRIMARY KEY(scope, relative))''')
+        _ensure_schema(db, path, 'gallery.shelf.v1', _SHELF_SCHEMA)
+        try:
             yield db
+        except BaseException:
+            if db.in_transaction:
+                db.rollback()
+            raise
+        else:
+            if db.in_transaction:
+                db.commit()
     finally:
         db.close()
 
@@ -438,29 +461,27 @@ def thumbnail(q):
     keys = identity(q)
     path = folders.resolve(*keys)
     require(path.suffix.lower() in gallery.IMG_EXT)
+    cache_path = config.state_dir('gallery') / 'previews.sqlite3'
     # Use a small independent cache, never the originals or the annotation DB.
     # Source registration and file generation are checked even on a cache hit.
+    # Pixel encoding happens outside any SQLite transaction/connection.
     with _THUMBS:
-        db = sqlite3.connect(config.state_dir('gallery') / 'previews.sqlite3', timeout=3)
-        try:
-            with db:
-                db.execute('''CREATE TABLE IF NOT EXISTS previews(
-                    scope TEXT, relative TEXT, version TEXT, created INTEGER, data BLOB,
-                    PRIMARY KEY(scope,relative))''')
-                hit = db.execute('SELECT data FROM previews WHERE scope=? AND relative=? AND version=?', keys).fetchone()
-                if hit:
-                    blob = hit[0]
-                else:
-                    blob = _make_webp(folders.resolve(*keys), keys[2])
-                    folders.resolve(*keys)
-                    if len(blob) <= 262144:
+        with closing(sqlite_util.connect(cache_path, timeout=5.0)) as db:
+            _ensure_schema(db, cache_path, 'gallery.previews.v1', (_PREVIEWS_SCHEMA,))
+            hit = db.execute('SELECT data FROM previews WHERE scope=? AND relative=? AND version=?', keys).fetchone()
+        if hit:
+            blob = hit[0]
+        else:
+            blob = _make_webp(path, keys[2])
+            if len(blob) <= 262144:
+                with closing(sqlite_util.connect(cache_path, timeout=5.0)) as db:
+                    _ensure_schema(db, cache_path, 'gallery.previews.v1', (_PREVIEWS_SCHEMA,))
+                    with sqlite_util.immediate_tx(db):
                         db.execute('INSERT OR REPLACE INTO previews VALUES(?,?,?,?,?)', (*keys, time.time_ns(), blob))
                         # Keep at most 1,024 thumbnails even across many source folders.
                         if db.execute('SELECT count(*) FROM previews').fetchone()[0] > 1024:
                             db.execute('''DELETE FROM previews WHERE rowid IN (
                                 SELECT rowid FROM previews ORDER BY created LIMIT 64)''')
-        finally:
-            db.close()
         folders.resolve(*keys)
     return 200, {'Content-Type': 'image/webp', 'Cache-Control': 'private, no-cache'}, blob
 

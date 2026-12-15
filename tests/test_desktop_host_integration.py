@@ -138,7 +138,8 @@ class HostIntegration(unittest.TestCase):
         def scope():
             return plugins.call_capability('gallery.list', {}, plugin='gallery')['result']['scope']
         original = scope()
-        with patch.dict(config.load(), {'output_dir':str(HOME / 'second')}):
+        base_cfg = config.load()
+        with patch.object(config, 'load', return_value={**base_cfg, 'output_dir': str(HOME / 'second')}):
             self.assertNotEqual(original, scope())
         self.assertEqual(scope(), original)
 

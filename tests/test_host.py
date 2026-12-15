@@ -92,7 +92,9 @@ class HostTests(unittest.TestCase):
                 self.assertIn(status, (200, 403))
                 self.assertNotIn('Set-Cookie', response)
                 self.assertFalse(body == (self.server.STATIC_DIR / 'index.html').read_bytes())
-        with patch.dict(self.server.config.load(), web_allowed_cidrs=['192.0.2.0/24']):
+        base_cfg = self.server.config.load()
+        with patch.object(self.server.config, 'load',
+                          return_value={**base_cfg, 'web_allowed_cidrs': ['192.0.2.0/24']}):
             status, response, _ = self._local_request(peer='192.0.2.3')
             self.assertEqual(status, 200)
             self.assertNotIn('Set-Cookie', response)
@@ -101,7 +103,8 @@ class HostTests(unittest.TestCase):
         status, response, _ = self._local_request('/static/index.html', {'Forwarded': ''})
         self.assertEqual(status, 200)
         self.assertNotIn('Set-Cookie', response)
-        with patch.dict(self.server.config.load(), local_auto_login=False):
+        with patch.object(self.server.config, 'load',
+                          return_value={**base_cfg, 'local_auto_login': False}):
             self.assertNotIn('Set-Cookie', self._local_request()[1])
 
     def test_csp_headers_mime_origin_and_cookie_rules(self):

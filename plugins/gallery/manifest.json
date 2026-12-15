@@ -6,5 +6,5 @@
   "description": "多目录图片与视频、生成参数、提示词补录、检索、收藏和回收恢复",
   "author": "agent-bridge",
   "entry": "plugin.py",
-  "min_framework_version": "0.14.0"
+  "min_framework_version": "0.17.0"
 }

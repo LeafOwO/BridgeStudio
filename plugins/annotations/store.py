@@ -5,6 +5,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from agentbridge import sqlite_util
 from agentbridge.output import CliError
 
 TYPES = {'gallery', 'vault', 'upload', 'asset', 'intake-style', 'prompt', 'style', 'extractor', 'preset'}
@@ -55,26 +56,33 @@ class Store:
     def __init__(self, directory):
         self.path = Path(directory) / 'annotations.sqlite3'
 
+    @staticmethod
+    def _schema(db):
+        db.execute('''CREATE TABLE IF NOT EXISTS notes (
+            type TEXT NOT NULL, id TEXT NOT NULL, favorite INTEGER NOT NULL,
+            color TEXT NOT NULL, tags TEXT NOT NULL, note TEXT NOT NULL,
+            translation TEXT NOT NULL, digest TEXT NOT NULL, target TEXT NOT NULL,
+            updated INTEGER NOT NULL, PRIMARY KEY(type,id))''')
+        db.execute('CREATE INDEX IF NOT EXISTS recent ON notes(updated DESC,type,id)')
+        db.execute('''CREATE TABLE IF NOT EXISTS preferences (
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1), base_url TEXT, model TEXT, target TEXT)''')
+        db.execute('''CREATE TABLE IF NOT EXISTS credential (
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision TEXT, protected BLOB, needs_key INTEGER NOT NULL DEFAULT 0)''')
+        if not any(row[1] == 'needs_key' for row in db.execute('PRAGMA table_info(credential)')):
+            db.execute('ALTER TABLE credential ADD COLUMN needs_key INTEGER NOT NULL DEFAULT 0')
+
     @contextmanager
     def connection(self, write=False):
-        db = sqlite3.connect(self.path, timeout=3)
+        db = sqlite_util.connect(self.path, timeout=5.0)
         db.row_factory = sqlite3.Row
         try:
-            with db:
-                db.execute('''CREATE TABLE IF NOT EXISTS notes (
-                    type TEXT NOT NULL, id TEXT NOT NULL, favorite INTEGER NOT NULL,
-                    color TEXT NOT NULL, tags TEXT NOT NULL, note TEXT NOT NULL,
-                    translation TEXT NOT NULL, digest TEXT NOT NULL, target TEXT NOT NULL,
-                    updated INTEGER NOT NULL, PRIMARY KEY(type,id))''')
-                db.execute('CREATE INDEX IF NOT EXISTS recent ON notes(updated DESC,type,id)')
-                db.execute('''CREATE TABLE IF NOT EXISTS preferences (
-                    singleton INTEGER PRIMARY KEY CHECK(singleton=1), base_url TEXT, model TEXT, target TEXT)''')
-                db.execute('''CREATE TABLE IF NOT EXISTS credential (
-                    singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision TEXT, protected BLOB, needs_key INTEGER NOT NULL DEFAULT 0)''')
-                db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
-                if write and not any(row[1]=='needs_key' for row in db.execute('PRAGMA table_info(credential)')):
-                    db.execute('ALTER TABLE credential ADD COLUMN needs_key INTEGER NOT NULL DEFAULT 0')
-                yield db
+            sqlite_util.ensure_schema(db, self.path, 'annotations.v1', self._schema)
+            if write:
+                with sqlite_util.immediate_tx(db):
+                    yield db
+            else:
+                with sqlite_util.read_tx(db):
+                    yield db
         finally:
             db.close()
 

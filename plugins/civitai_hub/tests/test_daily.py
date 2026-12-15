@@ -13,6 +13,9 @@ from urllib.parse import parse_qs, urlsplit
 
 
 # Do not import the Studio entry point or instantiate a real account store.
+_ROOT = Path(__file__).resolve().parents[3]
+if str(_ROOT / 'py') not in sys.path:
+    sys.path.insert(0, str(_ROOT / 'py'))
 _pkg = types.ModuleType('_daily_offline_hub')
 _pkg.__path__ = [str(Path(__file__).resolve().parents[1])]
 sys.modules[_pkg.__name__] = _pkg

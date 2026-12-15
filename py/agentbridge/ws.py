@@ -38,6 +38,8 @@ class WSClient:
         self.timeout = timeout
         self.sock: socket.socket | None = None
         self._buf = bytearray()
+        self._frag_opcode: int | None = None
+        self._frag_chunks: list[bytes] = []
 
     # ---------- 握手 ----------
 
@@ -51,44 +53,48 @@ class WSClient:
                 raw.close()
                 raise
         self.sock = raw
-        self.sock.settimeout(self.timeout)
-        key = base64.b64encode(os.urandom(16)).decode()
-        host_header = f"[{self.host}]" if ":" in self.host else self.host
-        default_port = 443 if self.secure else 80
-        host_value = host_header if self.port == default_port else f"{host_header}:{self.port}"
-        req = (
-            f"GET {self.path} HTTP/1.1\r\n"
-            f"Host: {host_value}\r\n"
-            "Upgrade: websocket\r\n"
-            "Connection: Upgrade\r\n"
-            f"Sec-WebSocket-Key: {key}\r\n"
-            "Sec-WebSocket-Version: 13\r\n"
-            "\r\n"
-        )
-        self.sock.sendall(req.encode())
+        try:
+            self.sock.settimeout(self.timeout)
+            key = base64.b64encode(os.urandom(16)).decode()
+            host_header = f"[{self.host}]" if ":" in self.host else self.host
+            default_port = 443 if self.secure else 80
+            host_value = host_header if self.port == default_port else f"{host_header}:{self.port}"
+            req = (
+                f"GET {self.path} HTTP/1.1\r\n"
+                f"Host: {host_value}\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {key}\r\n"
+                "Sec-WebSocket-Version: 13\r\n"
+                "\r\n"
+            )
+            self.sock.sendall(req.encode())
 
-        head = bytearray()
-        while b"\r\n\r\n" not in head:
-            chunk = self.sock.recv(4096)
-            if not chunk:
-                raise WSError("握手时连接被关闭")
-            head.extend(chunk)
-            if len(head) > 65536:
-                raise WSError("握手响应过大")
-        header, _, rest = bytes(head).partition(b"\r\n\r\n")
-        self._buf = bytearray(rest)
-        lines = header.decode("latin-1").split("\r\n")
-        status = lines[0].split() if lines else []
-        if len(status) < 2 or status[1] != "101":
-            raise WSError(f"握手失败：{lines[0] if lines else '空响应'}")
-        accept = ""
-        for line in lines[1:]:
-            k, _, v = line.partition(":")
-            if k.strip().lower() == "sec-websocket-accept":
-                accept = v.strip()
-        expect = base64.b64encode(hashlib.sha1((key + _GUID).encode()).digest()).decode()
-        if accept != expect:
-            raise WSError("Sec-WebSocket-Accept 校验失败")
+            head = bytearray()
+            while b"\r\n\r\n" not in head:
+                chunk = self.sock.recv(4096)
+                if not chunk:
+                    raise WSError("握手时连接被关闭")
+                head.extend(chunk)
+                if len(head) > 65536:
+                    raise WSError("握手响应过大")
+            header, _, rest = bytes(head).partition(b"\r\n\r\n")
+            self._buf = bytearray(rest)
+            lines = header.decode("latin-1").split("\r\n")
+            status = lines[0].split() if lines else []
+            if len(status) < 2 or status[1] != "101":
+                raise WSError(f"握手失败：{lines[0] if lines else '空响应'}")
+            accept = ""
+            for line in lines[1:]:
+                k, _, v = line.partition(":")
+                if k.strip().lower() == "sec-websocket-accept":
+                    accept = v.strip()
+            expect = base64.b64encode(hashlib.sha1((key + _GUID).encode()).digest()).decode()
+            if accept != expect:
+                raise WSError("Sec-WebSocket-Accept 校验失败")
+        except BaseException:
+            self.close()
+            raise
 
     # ---------- 帧 ----------
 
@@ -110,70 +116,97 @@ class WSClient:
     def send_text(self, text: str) -> None:
         self._send_frame(0x1, text.encode("utf-8"))
 
-    def _read_exact(self, n: int, deadline: float) -> bytes:
-        while len(self._buf) < n:
-            remain = deadline - time.time()
-            if remain <= 0:
-                raise socket.timeout("recv timeout")
-            if self.sock is None:
-                raise WSError("未连接")
-            self.sock.settimeout(max(0.05, remain))
-            chunk = self.sock.recv(65536)
-            if not chunk:
-                raise WSError("连接被关闭")
-            self._buf.extend(chunk)
-        out = bytes(self._buf[:n])
-        del self._buf[:n]
-        return out
+    _INCOMPLETE = object()
+
+    def _parse_frame(self):
+        """从持久 _buf 尝试解析一帧；不完整返回哨兵而不是消费字节（防半帧超时后流错位）。"""
+        buf = self._buf
+        if len(buf) < 2:
+            return self._INCOMPLETE
+        b1, b2 = buf[0], buf[1]
+        fin = bool(b1 & 0x80)
+        opcode = b1 & 0x0F
+        masked = bool(b2 & 0x80)
+        length = b2 & 0x7F
+        pos = 2
+        if length == 126:
+            if len(buf) < 4:
+                return self._INCOMPLETE
+            (length,) = struct.unpack("!H", bytes(buf[2:4]))
+            pos = 4
+        elif length == 127:
+            if len(buf) < 10:
+                return self._INCOMPLETE
+            (length,) = struct.unpack("!Q", bytes(buf[2:10]))
+            pos = 10
+        if length > 64 * 1024 * 1024:
+            raise WSError(f"帧过大：{length}")
+        mask_len = 4 if masked else 0
+        total = pos + mask_len + length
+        if len(buf) < total:
+            return self._INCOMPLETE
+        mask = bytes(buf[pos:pos + mask_len])
+        payload = bytes(buf[pos + mask_len:total])
+        del buf[:total]
+        if masked:
+            payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        return fin, opcode, payload
 
     def recv(self, timeout: float = 1.0):
         """读一条完整消息（自动拼分片、回 pong）。超时返回 None，关闭返回 None。"""
         deadline = time.time() + timeout
-        chunks: list[bytes] = []
-        opcode_first: int | None = None
         while True:
+            frame = self._parse_frame()
+            if frame is not self._INCOMPLETE:
+                fin, opcode, payload = frame
+                if opcode == 0x8:  # close
+                    try:
+                        self._send_frame(0x8, payload[:2])
+                    except OSError:
+                        pass
+                    self.close()
+                    return None
+                if opcode == 0x9:  # ping
+                    self._send_frame(0xA, payload)
+                    continue
+                if opcode == 0xA:  # pong
+                    continue
+                if opcode == 0x0:
+                    if self._frag_opcode is None:
+                        continue
+                    self._frag_chunks.append(payload)
+                    if not fin:
+                        continue
+                    data = b"".join(self._frag_chunks)
+                    first = self._frag_opcode
+                    self._frag_chunks, self._frag_opcode = [], None
+                    if first == 0x1:
+                        return data.decode("utf-8", errors="replace")
+                    if first == 0x2:
+                        return data
+                    return None
+                if not fin:
+                    self._frag_opcode = opcode
+                    self._frag_chunks = [payload]
+                    continue
+                if opcode == 0x1:
+                    return payload.decode("utf-8", errors="replace")
+                if opcode == 0x2:
+                    return payload
+                return None
+            remain = deadline - time.time()
+            if remain <= 0:
+                return None
+            if self.sock is None:
+                raise WSError("未连接")
+            self.sock.settimeout(max(0.05, remain))
             try:
-                b1, b2 = self._read_exact(2, deadline)
+                chunk = self.sock.recv(65536)
             except socket.timeout:
                 return None
-            fin = bool(b1 & 0x80)
-            opcode = b1 & 0x0F
-            masked = b2 & 0x80
-            length = b2 & 0x7F
-            if length == 126:
-                (length,) = struct.unpack("!H", self._read_exact(2, deadline))
-            elif length == 127:
-                (length,) = struct.unpack("!Q", self._read_exact(8, deadline))
-            if length > 64 * 1024 * 1024:
-                raise WSError(f"帧过大：{length}")
-            mask = self._read_exact(4, deadline) if masked else b""
-            payload = self._read_exact(length, deadline) if length else b""
-            if masked:
-                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
-
-            if opcode == 0x8:  # close
-                try:
-                    self._send_frame(0x8, payload[:2])
-                except OSError:
-                    pass
-                self.close()
-                return None
-            if opcode == 0x9:  # ping
-                self._send_frame(0xA, payload)
-                continue
-            if opcode == 0xA:  # pong
-                continue
-
-            if opcode != 0x0:
-                opcode_first = opcode
-            chunks.append(payload)
-            if fin:
-                data = b"".join(chunks)
-                if opcode_first == 0x1:
-                    return data.decode("utf-8", errors="replace")
-                if opcode_first == 0x2:
-                    return data
-                return None
+            if not chunk:
+                raise WSError("连接被关闭")
+            self._buf.extend(chunk)
 
     def recv_json(self, timeout: float = 1.0):
         msg = self.recv(timeout)
@@ -191,6 +224,9 @@ class WSClient:
             except OSError:
                 pass
             self.sock = None
+        self._buf.clear()
+        self._frag_opcode = None
+        self._frag_chunks = []
 
 
 def connect(url: str, timeout: float = 5.0) -> WSClient:

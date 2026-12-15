@@ -1,12 +1,15 @@
 """Offline only; load the business module without running the plugin entry point."""
 import importlib.util
 import sqlite3
+import sys
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
 
-
+_ROOT = Path(__file__).resolve().parents[3]
+if str(_ROOT / 'py') not in sys.path:
+    sys.path.insert(0, str(_ROOT / 'py'))
 _spec = importlib.util.spec_from_file_location('tested_buzz', Path(__file__).resolve().parents[1] / 'buzz.py')
 _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)
@@ -329,6 +332,35 @@ class TestBuzz(unittest.TestCase):
         self.assertEqual(result['status'], 'blocked')
         self.assertEqual(result['tasks'][0]['reason'], 'ledger_unavailable')
         self.assertFalse(self.client.calls)
+
+    def test_manual_reconcile_unlocks_stale_unknown_without_replay(self):
+        # Timeout leaves an unknown ledger row and blocks same-target confirmation.
+        self.client.fail['react'] = TimeoutError()
+        req = self.ticket('react')
+        result = self.api.execute(req)
+        self.assertEqual(result['status'], 'unknown')
+        self.assertEqual(self.states(), ['unknown'])
+        self.assertEqual(self.api.confirm(self.selection('react'))['status'], 'blocked')
+        calls_before = len(self.client.calls)
+        # Still unprovable: row stays unknown and no social write is attempted.
+        self.client.fail.pop('react', None)
+        self.client.images[0]['viewerReaction'] = None
+        unproven = self.api.reconcile(dict(self.params, targets={'images': []}))
+        self.assertEqual((unproven['checked'], unproven['updated'], unproven['remaining']), (1, 0, 1))
+        self.assertEqual(self.states(), ['unknown'])
+        # Explicit upstream proof: already Like -> succeeded; not_sent for absent claim.
+        self.client.images[0]['viewerReaction'] = 'Like'
+        resolved = self.api.reconcile(self.params)
+        self.assertEqual(resolved['status'], 'ok')
+        self.assertEqual((resolved['checked'], resolved['updated'], resolved['remaining']), (1, 1, 0))
+        self.assertEqual(resolved['succeeded'], 1)
+        self.assertEqual(self.states(), ['succeeded'])
+        self.assertEqual(len(self.client.calls), calls_before)
+        for private in ('AuthorTest', 'local-id', 'synthetic-only'):
+            self.assertNotIn(private, repr(resolved))
+        # Ledger remains closed for the same target; reconcile never re-sends.
+        self.assertEqual(self.api.confirm(self.selection('react'))['status'], 'blocked')
+        self.assertEqual(len(self.client.calls), calls_before)
 
 
 if __name__ == '__main__':

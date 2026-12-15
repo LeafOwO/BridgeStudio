@@ -64,6 +64,7 @@ LOADER_MISS_TTL = 15.0               # ComfyUI 离线/没装节点时 15s 后重
 
 _scan_slots = threading.BoundedSemaphore(SCAN_CONCURRENCY)
 _import_slots = threading.BoundedSemaphore(IMPORT_CONCURRENCY)
+_setup_save_lock = threading.RLock()
 _scan_cache_lock = threading.Lock()
 _scan_cache: dict[tuple, tuple[float, dict]] = {}
 _loader_cache_lock = threading.Lock()
@@ -942,119 +943,128 @@ def save_setup(payload: dict) -> dict:
 
     `setup_done` 只在"没有指定要导入的工作流"或"至少成功导入一个"时才置位，
     否则下次启动仍会弹设置向导，避免用户卡在"没有可用工作流"里。
+    整个保存在进程内串行；最终只合并本函数负责的字段，不覆盖并发写入的其他配置。
     """
-    comfy_dir = str(payload.get("comfy_dir") or "").strip()
-    base = None
-    if comfy_dir:
-        base = Path(comfy_dir)
-        if not _looks_like_comfy(base):
-            raise CliError(E_BAD_PARAM, f"{comfy_dir} 不像 ComfyUI 目录（要有 main.py 和 comfy/）")
+    with _setup_save_lock:
+        comfy_dir = str(payload.get("comfy_dir") or "").strip()
+        base = None
+        if comfy_dir:
+            base = Path(comfy_dir)
+            if not _looks_like_comfy(base):
+                raise CliError(E_BAD_PARAM, f"{comfy_dir} 不像 ComfyUI 目录（要有 main.py 和 comfy/）")
 
-    cfg = config.load()
-    raw = {k: v for k, v in cfg.items() if not k.startswith("_")}
-    if base is not None:
-        raw["comfy_dir"] = str(base.resolve())
-    if payload.get("lora_dir"):
-        raw["comfy_lora_dir"] = str(Path(payload["lora_dir"]).resolve())
-    if payload.get("lora_loader"):
-        raw["default_lora_loader"] = payload["lora_loader"]
+        changes = {}
+        if base is not None:
+            changes["comfy_dir"] = str(base.resolve())
+        if payload.get("lora_dir"):
+            changes["comfy_lora_dir"] = str(Path(payload["lora_dir"]).resolve())
+        if payload.get("lora_loader"):
+            changes["default_lora_loader"] = payload["lora_loader"]
+        # 先落 ComfyUI / LoRA 路径（合并最新配置），避免导入耗时或失败时连目录都没保存
+        saved = config.update(lambda cfg: cfg.update(changes))
+        raw = {k: v for k, v in config.load().items() if not k.startswith("_")}
 
-    default_requested = "default_workflow" in payload
-    default_req = str(payload.get("default_workflow") or "").strip()
-    # 先落 ComfyUI / LoRA 路径，避免导入耗时或失败时连目录都没保存
-    saved = config.save(raw)
+        default_requested = "default_workflow" in payload
+        default_req = str(payload.get("default_workflow") or "").strip()
 
-    wanted = payload.get("workflows") or []
-    if not isinstance(wanted, list):
-        raise CliError(E_BAD_PARAM, "workflows 必须是数组")
-    if wanted and base is None:
-        raise CliError(E_BAD_PARAM, "导入 ComfyUI 工作流前需要提供 comfy_dir")
-    if len(wanted) > MAX_IMPORT_ITEMS:
-        raise CliError(
-            E_BAD_PARAM,
-            f"一次最多导入 {MAX_IMPORT_ITEMS} 个工作流（收到 {len(wanted)} 个）",
-            hint="分批保存，或先把不用的工作流移出 workflows 目录。",
-        )
-    imported = []
-    for item in wanted:
-        if not isinstance(item, dict):
-            imported.append({"path": None, "error": "工作流条目必须是对象"})
-            continue
-        if item.get("skip"):
-            imported.append(
-                {
-                    "id": item.get("id") or Path(str(item.get("path") or "")).stem,
-                    "path": item.get("path"),
-                    "skipped": True,
-                }
+        wanted = payload.get("workflows") or []
+        if not isinstance(wanted, list):
+            raise CliError(E_BAD_PARAM, "workflows 必须是数组")
+        if wanted and base is None:
+            raise CliError(E_BAD_PARAM, "导入 ComfyUI 工作流前需要提供 comfy_dir")
+        if len(wanted) > MAX_IMPORT_ITEMS:
+            raise CliError(
+                E_BAD_PARAM,
+                f"一次最多导入 {MAX_IMPORT_ITEMS} 个工作流（收到 {len(wanted)} 个）",
+                hint="分批保存，或先把不用的工作流移出 workflows 目录。",
             )
-            continue
-        if not _import_slots.acquire(timeout=30):
-            imported.append({"path": item.get("path"), "error": "导入任务排队中，请稍后重试"})
-            continue
-        try:
-            try:
-                safe_path = validate_workflow_source(item.get("path"), base)
+        imported = []
+        for item in wanted:
+            if not isinstance(item, dict):
+                imported.append({"path": None, "error": "工作流条目必须是对象"})
+                continue
+            if item.get("skip"):
                 imported.append(
-                    import_one(
-                        safe_path,
-                        wf_id=item.get("id"),
-                        name=item.get("name"),
-                        lora_loader=payload.get("lora_loader"),
-                        overwrite=bool(item.get("overwrite")),
-                    )
+                    {
+                        "id": item.get("id") or Path(str(item.get("path") or "")).stem,
+                        "path": item.get("path"),
+                        "skipped": True,
+                    }
                 )
-            except CliError as exc:
-                imported.append({"path": item.get("path"), "error": exc.message})
-        finally:
-            _import_slots.release()
-
-    ok = [x for x in imported if not x.get("error")]
-    # 默认工作流必须在导入之后再解析：向导里可以先把「待导入」的 workflow 设为默认。
-    default_id = ""
-    default_error = ""
-    if default_requested:
-        if not default_req:
-            raw["default_workflow"] = ""
-        elif default_req.startswith("path:"):
-            target = default_req[5:].strip()
-            hit = None
-            for idx, item in enumerate(wanted):
-                src = str(item.get("path") or "")
+                continue
+            if not _import_slots.acquire(timeout=30):
+                imported.append({"path": item.get("path"), "error": "导入任务排队中，请稍后重试"})
+                continue
+            try:
                 try:
-                    same = os.path.normcase(os.path.abspath(src)) == os.path.normcase(os.path.abspath(target))
-                except OSError:
-                    same = src == target
-                if same and idx < len(imported) and not imported[idx].get("error"):
-                    hit = imported[idx]
-                    break
-            if hit and hit.get("id"):
-                default_id = hit["id"]
-            else:
-                default_error = "默认工作流导入失败，未设置；请修好该工作流后在设置页重选"
-        else:
-            default_id = default_req
-        if default_id:
-            if default_id in registry.load_all(refresh=True):
-                raw["default_workflow"] = default_id
-            else:
-                default_error = f"默认工作流 {default_id} 没注册，未设置"
-                raw["default_workflow"] = ""
-        elif default_error:
-            raw["default_workflow"] = ""
+                    safe_path = validate_workflow_source(item.get("path"), base)
+                    imported.append(
+                        import_one(
+                            safe_path,
+                            wf_id=item.get("id"),
+                            name=item.get("name"),
+                            lora_loader=payload.get("lora_loader"),
+                            overwrite=bool(item.get("overwrite")),
+                        )
+                    )
+                except CliError as exc:
+                    imported.append({"path": item.get("path"), "error": exc.message})
+            finally:
+                _import_slots.release()
 
-    # 指定了要导入却全部失败时，不标记 setup_done，让用户下次还能进向导重试
-    if not wanted or ok:
-        raw["setup_done"] = True
-    config.save(raw)
+        ok = [x for x in imported if not x.get("error")]
+        # 默认工作流必须在导入之后再解析：向导里可以先把「待导入」的 workflow 设为默认。
+        default_id = ""
+        default_error = ""
+        resolved_default = raw.get("default_workflow") or ""
+        if default_requested:
+            resolved_default = ""
+            if not default_req:
+                resolved_default = ""
+            elif default_req.startswith("path:"):
+                target = default_req[5:].strip()
+                hit = None
+                for idx, item in enumerate(wanted):
+                    src = str(item.get("path") or "")
+                    try:
+                        same = os.path.normcase(os.path.abspath(src)) == os.path.normcase(os.path.abspath(target))
+                    except OSError:
+                        same = src == target
+                    if same and idx < len(imported) and not imported[idx].get("error"):
+                        hit = imported[idx]
+                        break
+                if hit and hit.get("id"):
+                    default_id = hit["id"]
+                else:
+                    default_error = "默认工作流导入失败，未设置；请修好该工作流后在设置页重选"
+            else:
+                default_id = default_req
+            if default_id:
+                if default_id in registry.load_all(refresh=True):
+                    resolved_default = default_id
+                else:
+                    default_error = f"默认工作流 {default_id} 没注册，未设置"
+                    resolved_default = ""
+            elif default_error:
+                resolved_default = ""
 
-    return {
-        "config": str(saved),
-        "comfy_dir": raw["comfy_dir"],
-        "imported": imported,
-        "default_workflow": raw.get("default_workflow") or "",
-        "default_error": default_error,
-    }
+        mark_done = not wanted or bool(ok)
+
+        def finalize(cfg: dict) -> None:
+            if default_requested:
+                cfg["default_workflow"] = resolved_default
+            if mark_done:
+                cfg["setup_done"] = True
+
+        saved = config.update(finalize)
+        final_cfg = config.load()
+        return {
+            "config": str(saved),
+            "comfy_dir": final_cfg.get("comfy_dir") or "",
+            "imported": imported,
+            "default_workflow": final_cfg.get("default_workflow") or "",
+            "default_error": default_error,
+        }
 
 
 def needs_setup() -> bool:

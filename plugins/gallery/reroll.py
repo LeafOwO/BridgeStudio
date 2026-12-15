@@ -9,7 +9,7 @@ import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from agentbridge import config, plugins
+from agentbridge import config, plugins, sqlite_util
 from agentbridge.output import CliError
 from agentbridge.services import run_api
 from . import folders
@@ -35,22 +35,42 @@ def _hash(value):
                                      sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
+_REROLL_SCHEMA = (
+    '''CREATE TABLE IF NOT EXISTS drafts (
+        id TEXT PRIMARY KEY, owner TEXT, expires INTEGER, scope TEXT, relative TEXT, version TEXT,
+        workflow TEXT, binding TEXT, preview TEXT, revision INTEGER DEFAULT 0)''',
+    '''CREATE TABLE IF NOT EXISTS receipts (
+        id TEXT PRIMARY KEY, owner TEXT, created INTEGER, request_id TEXT UNIQUE,
+        status TEXT, prompt_id TEXT)''',
+)
+
+
+def _ensure_schema(db, path):
+    sqlite_util.ensure_schema(
+        db, path, 'gallery.reroll.v1', lambda conn: [conn.execute(sql) for sql in _REROLL_SCHEMA])
+
+
 @contextmanager
 def _db():
     path = folders._home() / 'reroll.sqlite3'
     for suffix in ('', '-journal', '-wal', '-shm'):
         st = folders._walk(Path(str(path) + suffix), missing=True)
         _require(st is None or folders._regular(st), 'gallery_io', '重抽记录目录不可用。')
-    with closing(sqlite3.connect(path, timeout=5, isolation_level=None)) as db:
+    db = sqlite_util.connect(path, timeout=5.0)
+    try:
         db.row_factory = sqlite3.Row
-        db.execute('''CREATE TABLE IF NOT EXISTS drafts (
-            id TEXT PRIMARY KEY, owner TEXT, expires INTEGER, scope TEXT, relative TEXT, version TEXT,
-            workflow TEXT, binding TEXT, preview TEXT, revision INTEGER DEFAULT 0)''')
-        db.execute('''CREATE TABLE IF NOT EXISTS receipts (
-            id TEXT PRIMARY KEY, owner TEXT, created INTEGER, request_id TEXT UNIQUE,
-            status TEXT, prompt_id TEXT)''')
-        with db:
+        _ensure_schema(db, path)
+        try:
             yield db
+        except BaseException:
+            if db.in_transaction:
+                db.rollback()
+            raise
+        else:
+            if db.in_transaction:
+                db.commit()
+    finally:
+        db.close()
 
 
 def _draft(db, key, owner):
@@ -168,9 +188,9 @@ def _submit(body, owner):
 
     def claim():
         nonlocal claimed
-        # The upstream preflight may have taken seconds. Recheck everything after it.
-        with _db() as db:
-            db.execute('BEGIN IMMEDIATE')
+        # The upstream preflight may have taken seconds. Recheck everything under the
+        # final write lock so no concurrent change slips between rebuild and receipt.
+        with _db() as db, sqlite_util.immediate_tx(db):
             current = _draft(db, key, owner)
             _require(_rebuild(current, body['params'])[2] == preview,
                      'draft_changed', '预检期间参数已变化，请重新打开重抽。')

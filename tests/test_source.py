@@ -192,7 +192,8 @@ class SourceTests(unittest.TestCase):
     def test_atomic_user_json(self):
         from agentbridge import config, registry
         from agentbridge.services import batch, prompt
-        with patch.dict(config.load(), _root=str(HOME)):
+        base_cfg = config.load()
+        with patch.object(config, 'load', return_value={**base_cfg, '_root': str(HOME)}):
             paths = [prompt._save_pool_registry({'item': {}}), batch.save_batch({'id': 'sample'}),
                      batch._used_path('demo')]
             batch.save_used('demo', ['id'])

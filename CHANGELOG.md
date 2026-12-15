@@ -1,5 +1,14 @@
 # 版本变更
 
+## 0.17.0
+
+- SQLite 与并发底座：新增 `agentbridge.sqlite_util`（非只读 WAL、`busy_timeout=10000`、显式 `immediate_tx`、进程内 `(path, ino)` 单次 schema 初始化；只读连接不启用 WAL、连接即开即关）并迁移 civitai_hub / annotations / gallery；新增 `agentbridge.filelock` 与 `agentbridge.win_dpapi`（合并 Civitai 与收藏翻译的重复 DPAPI 实现）；依赖新宿主的插件最低版本提升到 0.17.0。
+- Blue Buzz：账本连接超时从 0 调为 5s，建表移出 `BEGIN IMMEDIATE` 写事务；新增仅由管理员手动触发的 `/api/civitai_hub/buzz/reconcile` 对账接口（只读 `_proof()` 核对陈旧 pending/unknown，绝不做后台自动重发）。
+- 性能热点：extractor JSONL 搜索单次顺序扫描（不再每条从第 0 行重开）、批量导入合并写卷/JSONL 与 fsync、设置与迁移读改写入锁；gallery 只读 schema 初始化缓存、缩略图 WebP 编码移出 SQLite 连接/事务、缩略图减少重复 resolve；intake 画风列表按 `(mtime_ns, size)` 缓存 md 解析与图片 SHA-1、懒缩略图（`/api/intake/thumb` 按需编码）、`style-check` 直接定位单文件、提示词先分页再算图片 URL；lora_hub 扫描按文件戳复用未变模型哈希、列表批量查询去 N+1、缩略图内存 LRU 缓存、安装阶段时间戳未变时跳过重复全量 SHA-256；style 列表/匹配单次读盘解析并先写 undo 再改工作流（失败回滚旧 undo）。
+- 并发与边界：`config.load` 加锁并返回深拷贝、唯一写探针、新增 `config.update` 原子合并；`registry.load_all` 加锁；`setup.save_setup` 串行执行且只合并本函数负责字段；WebSocket 半帧超时保留读缓冲防流错位、握手失败关闭 socket；`uiconvert` 容忍缺 `type` 节点并清理 dead `empty_bypass` 统计。
+- 界面与工程：intake 宿主嵌入态隐藏“生图/图库”Tab（standalone 保持完整）；设置页折叠旧字段编辑器并深链工作流工具台；查看器卸载释放临时 object URL；新增 `tests/test_static_gates.py` 静态门禁与 `tests/test_core_utils.py` 公共底座回归。
+- 回归：Python 522 / JS 123 / 语法 30，0 跳过。报告阶段 3/4 中巨石模块拆分、前端 BridgeSDK 多文件化与 ComfyUI Subgraph/rgthree Context 支持未在本轮实施（需更大范围回归与真实工作流夹具）。
+
 ## 0.16.1
 
 - 安全加固：ComfyUI 伴随节点校验真实 TCP 对端 IP、拒绝反代头、写接口要求同源 Origin、框架地址只接受回环 IP 字面量与热重载互斥；intake 独立服务新增会话 Token（`?t=`/Cookie/`X-Intake-Token`）、并发上限和安全响应头；`viewer_exe`/`register_legacy` 不再允许通过 HTTP 修改；导出仅限回环并移除 state 内部配置；PNG 压缩块有界解压。

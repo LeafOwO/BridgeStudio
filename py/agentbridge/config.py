@@ -15,8 +15,10 @@
 from __future__ import annotations
 
 import json
+import copy
 import os
 import tempfile
+import threading
 from pathlib import Path
 
 # py/agentbridge/config.py -> py/agentbridge -> py -> <project>
@@ -70,6 +72,7 @@ _cache: dict | None = None
 # `--config <file>` 生效后，后续 save() 也写到这个文件
 _active_path: Path | None = None
 _data_root: Path | None = None
+_LOCK = threading.RLock()
 
 
 def _expand(raw: str) -> Path:
@@ -79,9 +82,9 @@ def _expand(raw: str) -> Path:
 def _writable(d: Path) -> bool:
     try:
         d.mkdir(parents=True, exist_ok=True)
-        probe = d / ".agent-bridge-write-probe"
-        probe.write_text("", encoding="utf-8")
-        probe.unlink()
+        fd, name = tempfile.mkstemp(prefix=".agent-bridge-write-probe-", dir=str(d))
+        os.close(fd)
+        os.unlink(name)
         return True
     except OSError:
         return False
@@ -121,25 +124,29 @@ CONFIG_PATH = _default_config_path()
 
 
 def load(path: str | Path | None = None) -> dict:
-    """读取配置。`path` 非空时同时把它记为本次进程的配置源。"""
+    """读取配置。`path` 非空时同时把它记为本次进程的配置源。
+
+    返回深拷贝，调用方修改结果不会污染进程缓存；缓存读写受 `_LOCK` 保护。
+    """
     global _cache, _active_path
-    if path is None and _cache is not None:
-        return _cache
+    with _LOCK:
+        if path is None and _cache is not None:
+            return copy.deepcopy(_cache)
 
-    cfg = dict(DEFAULTS)
-    p = Path(path) if path else (_active_path or CONFIG_PATH)
-    if p.exists():
-        with p.open(encoding="utf-8-sig") as fh:
-            user = json.load(fh)
-        if isinstance(user, dict):
-            cfg.update({k: v for k, v in user.items() if v is not None})
-    cfg["_config_path"] = str(p)
-    cfg["_root"] = str(ROOT)
+        cfg = dict(DEFAULTS)
+        p = Path(path) if path else (_active_path or CONFIG_PATH)
+        if p.exists():
+            with p.open(encoding="utf-8-sig") as fh:
+                user = json.load(fh)
+            if isinstance(user, dict):
+                cfg.update({k: v for k, v in user.items() if v is not None})
+        cfg["_config_path"] = str(p)
+        cfg["_root"] = str(ROOT)
 
-    if path is not None:
-        _active_path = p
-    _cache = cfg
-    return cfg
+        if path is not None:
+            _active_path = p
+        _cache = cfg
+        return copy.deepcopy(cfg)
 
 
 def get(key: str, fallback=None):
@@ -188,16 +195,8 @@ def state_dir(sub: str = "") -> Path:
     return d
 
 
-def save(data: dict, path: str | Path | None = None) -> Path:
-    """原子写配置（先写同目录 .tmp 再 os.replace）。"""
-    p = Path(path) if path else (_active_path or CONFIG_PATH)
+def _write_locked(p: Path, data: dict) -> None:
     clean = {k: v for k, v in data.items() if not k.startswith("_")}
-    try:
-        p.parent.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        # 项目目录不可写 → 落到数据目录
-        p = data_root() / "config.json"
-        p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=p.name + ".", suffix=".tmp", dir=str(p.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
@@ -206,6 +205,41 @@ def save(data: dict, path: str | Path | None = None) -> Path:
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
+
+
+def save(data: dict, path: str | Path | None = None) -> Path:
+    """原子写配置（先写同目录 .tmp 再 os.replace）。"""
     global _cache
-    _cache = None
-    return p
+    with _LOCK:
+        p = Path(path) if path else (_active_path or CONFIG_PATH)
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            # 项目目录不可写 → 落到数据目录
+            p = data_root() / "config.json"
+            p.parent.mkdir(parents=True, exist_ok=True)
+        _write_locked(p, data)
+        _cache = None
+        return p
+
+
+def update(mutate, path: str | Path | None = None) -> Path:
+    """在配置锁内读取最新文件 → mutate(cfg) → 原子写回，避免并发保存互相覆盖。"""
+    global _cache
+    with _LOCK:
+        p = Path(path) if path else (_active_path or CONFIG_PATH)
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            p = data_root() / "config.json"
+            p.parent.mkdir(parents=True, exist_ok=True)
+        cfg = dict(DEFAULTS)
+        if p.exists():
+            with p.open(encoding="utf-8-sig") as fh:
+                user = json.load(fh)
+            if isinstance(user, dict):
+                cfg.update({k: v for k, v in user.items() if v is not None})
+        mutate(cfg)
+        _write_locked(p, cfg)
+        _cache = None
+        return p

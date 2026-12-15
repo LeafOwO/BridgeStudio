@@ -18,7 +18,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
-from agentbridge import config
+from agentbridge import config, sqlite_util
 from agentbridge.output import CliError
 from agentbridge.services.gallery import MEDIA_EXT, VIDEO_EXT
 from .web_api import output_scope
@@ -268,8 +268,7 @@ def _schema(db):
         return {r['name'] for r in db.execute('PRAGMA table_info(' + table + ')')}
 
     if not {'location', 'bin_identity'} <= columns('trash'):
-        with db:
-            db.execute('BEGIN IMMEDIATE')
+        with sqlite_util.immediate_tx(db):
             existing = columns('trash')  # 其他进程可能已完成升级。
             if 'location' not in existing:
                 db.execute("ALTER TABLE trash ADD COLUMN location TEXT NOT NULL DEFAULT 'state' "
@@ -277,8 +276,7 @@ def _schema(db):
             if 'bin_identity' not in existing:
                 db.execute('ALTER TABLE trash ADD COLUMN bin_identity TEXT')
     if 'revision' not in columns('gallery_snapshots'):
-        with db:
-            db.execute('BEGIN IMMEDIATE')
+        with sqlite_util.immediate_tx(db):
             if 'revision' not in columns('gallery_snapshots'):
                 db.execute("ALTER TABLE gallery_snapshots ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
 
@@ -291,12 +289,11 @@ def _store():
         for suffix in ('', '-journal', '-wal', '-shm'):
             st = _walk(Path(str(index) + suffix), missing=True)
             _check(st is None or _regular(st))
-        with closing(sqlite3.connect(index, timeout=15, isolation_level=None)) as db:
+        with closing(sqlite_util.connect(index, timeout=15.0)) as db:
             db.row_factory = sqlite3.Row
-            _schema(db)
+            sqlite_util.ensure_schema(db, index, 'gallery.folders.v1', _schema)
             if db.execute("SELECT 1 FROM trash WHERE phase!='active' LIMIT 1").fetchone():
-                with _LOCK, db:
-                    db.execute('BEGIN IMMEDIATE')
+                with _LOCK, sqlite_util.immediate_tx(db):
                     _reconcile(db, home)
             yield db, home
     except FileExistsError as exc:

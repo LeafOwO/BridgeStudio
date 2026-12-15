@@ -11,6 +11,9 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+_ROOT = Path(__file__).resolve().parents[3]
+if str(_ROOT / 'py') not in sys.path:
+    sys.path.insert(0, str(_ROOT / 'py'))
 from civitai_hub import client, daily
 
 

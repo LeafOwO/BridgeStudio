@@ -1004,26 +1004,64 @@ def style_check(file="", path="", *, state=None, vault=None, registry=None, sett
     wanted_path = str(path or "").strip()
     if not wanted and not wanted_path:
         raise CliError("bad_param", "缺少画风文件名。", hint="传 ?file=<md 文件名> 或 ?path=<相对路径>")
-    # style-check 不需要样图：with_thumbs=False 避免写缩略图缓存，也避免 500 条上限漏检
-    data = styles(limit=5000, cap=None, with_thumbs=False, state=state, vault=vault,
-                  registry=registry, settings=settings)
-    items = data.get("items") or []
-    item = None
+    state_p = state_dir(state)
+    if settings is None:
+        settings, _settings_file = load_settings(state_p)
+    try:
+        vault_p = vault_of(vault, settings)
+    except CliError as error:
+        if error.code != "vault_not_found":
+            raise
+        raise CliError("not_found", f"没有这个画风档案：{wanted_path or wanted}") from None
+    libraries_list = libs.load_registry(registry_path(state_p, registry), vault_p)
+    lib, md_path = None, None
     if wanted_path:
-        # path 是精确定位：给了 path 但没命中就报 not_found，不再回退同名 file
-        item = next((row for row in items if str(row.get("path") or "") == wanted_path), None)
-        if item is None:
+        candidate = resolve_within(Path(vault_p), wanted_path)
+        if candidate is not None and candidate.is_file() and candidate.suffix.lower() == '.md':
+            for entry in libraries_list:
+                if not isinstance(entry, dict) or str(entry.get('type') or '') != 'style-md' or entry.get('enabled') is False:
+                    continue
+                try:
+                    lib_dir = libs._resolve_lib(entry, Path(vault_p))
+                except CliError:
+                    continue
+                if candidate.parent.resolve() == Path(lib_dir).resolve():
+                    lib, md_path = entry, candidate
+                    break
+        if md_path is None:
             raise CliError("not_found", f"没有这个画风档案：{wanted_path}")
     else:
-        item = next(
-            (
-                row for row in items
-                if str(row.get("file") or "") == wanted or str(row.get("path") or "") == wanted
-            ),
-            None,
-        )
+        found = find_style_md(libraries_list, wanted)
+        if found is not None:
+            for entry in libraries_list:
+                if not isinstance(entry, dict) or str(entry.get('type') or '') != 'style-md' or entry.get('enabled') is False:
+                    continue
+                try:
+                    lib_dir = libs._resolve_lib(entry, Path(vault_p))
+                except CliError:
+                    continue
+                if found.parent.resolve() == Path(lib_dir).resolve():
+                    lib, md_path = entry, found
+                    break
+        if md_path is None:
+            # 兼容旧行为：wanted 也可能是 vault 相对路径
+            candidate = resolve_within(Path(vault_p), wanted)
+            if candidate is not None and candidate.is_file() and candidate.suffix.lower() == '.md':
+                for entry in libraries_list:
+                    if not isinstance(entry, dict) or str(entry.get('type') or '') != 'style-md' or entry.get('enabled') is False:
+                        continue
+                    try:
+                        lib_dir = libs._resolve_lib(entry, Path(vault_p))
+                    except CliError:
+                        continue
+                    if candidate.parent.resolve() == Path(lib_dir).resolve():
+                        lib, md_path = entry, candidate
+                        break
+        if md_path is None:
+            raise CliError("not_found", f"没有这个画风档案：{wanted}")
+    item = libs.style_item_for_path(Path(vault_p), lib, md_path, state=None, with_thumbs=False)
     if item is None:
-        raise CliError("not_found", f"没有这个画风档案：{wanted}")
+        raise CliError("not_found", f"没有这个画风档案：{wanted_path or wanted}")
     return availability.check_style(item, local_loras=local_loras, local_models=local_models)
 
 
@@ -1150,7 +1188,7 @@ def _prompt_image_url(lib: dict, image_rel: str) -> str:
     return "/api/intake/file?path=" + quote(rel)
 
 
-def read_prompt_entries(lib: dict) -> list[dict]:
+def read_prompt_entries(lib: dict, *, with_image_url: bool = True) -> list[dict]:
     path = Path(str(lib.get("path") or ""))
     if not path.is_file():
         return []
@@ -1172,7 +1210,8 @@ def read_prompt_entries(lib: dict) -> list[dict]:
         }
         if image:
             item["image"] = image
-            item["image_url"] = _prompt_image_url(lib, image)
+            if with_image_url:
+                item["image_url"] = _prompt_image_url(lib, image)
         entries.append(item)
     return entries
 
@@ -1198,7 +1237,7 @@ def prompts(lib="", q="", limit=50, offset=0, *, cap=500, state=None, vault=None
             raise CliError("not_found", f"没有这个提示词库：{wanted}", hint="先 `intake libs` 看库 id。")
         return {"items": [], "total": 0}
 
-    entries = read_prompt_entries(picked)
+    entries = read_prompt_entries(picked, with_image_url=False)
     keyword = str(q or "").strip().casefold()
     if keyword:
         entries = [
@@ -1212,6 +1251,8 @@ def prompts(lib="", q="", limit=50, offset=0, *, cap=500, state=None, vault=None
         count = min(int(cap), count)
     page = entries[start:start + count]
     for entry in page:
+        if entry.get("image") and "image_url" not in entry:
+            entry["image_url"] = _prompt_image_url(picked, entry["image"])
         entry.update(library_id=picked['id'], annotation_key=prompt_key(entry))
     return {"items": page, "total": total}
 
@@ -1242,7 +1283,18 @@ def thumb(h) -> tuple:
         raise CliError("bad_param", str(error), hint="h 必须是 40 位十六进制 sha1。") from error
     resolved = resolve_within(state, candidate)
     if resolved is None or not resolved.is_file():
-        raise CliError("not_found", f"缩略图不存在：{digest}", hint="先 /scan 或 /styles 生成缩略图。")
+        # 懒缩略图：styles 列表明已被访问过时，按登记路径补编码一次。
+        source = libs.style_image_for_sha1(digest)
+        if source:
+            made = thumbs.make_thumb(Path(source), state)
+            if made.get("ok"):
+                try:
+                    candidate = thumbs.thumb_path(state, digest)
+                    resolved = resolve_within(state, candidate)
+                except ValueError:
+                    resolved = None
+        if resolved is None or not resolved.is_file():
+            raise CliError("not_found", f"缩略图不存在：{digest}", hint="先 /scan 或 /styles 生成缩略图。")
     return 200, {"Content-Type": "image/webp", "Cache-Control": "max-age=86400"}, _read_limited(resolved)
 
 

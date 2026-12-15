@@ -10,6 +10,7 @@ import time
 from urllib.parse import urlsplit
 
 from agentbridge.output import CliError
+from agentbridge.win_dpapi import dpapi as _shared_dpapi
 from .store import identity, require, string
 
 TIMEOUT = 15
@@ -110,29 +111,7 @@ def complete(settings, key, text, limiter):
 
 def _dpapi(value, base, decrypt=False):
     """Windows current-user DPAPI; entropy binds the ciphertext to this exact base URL."""
-    import ctypes as c
-    from ctypes import wintypes as w
-    class Blob(c.Structure):
-        _fields_ = [('length', w.DWORD), ('data', c.c_void_p)]
-    def make(data):
-        buf = c.create_string_buffer(data)
-        return Blob(len(data), c.cast(buf, c.c_void_p)), buf
-    source, source_buf = make(value)
-    entropy, entropy_buf = make(hashlib.sha256(('annotations:' + base).encode('utf-8')).digest())
-    result = Blob()
-    crypt = c.WinDLL('crypt32', use_last_error=True)
-    call = crypt.CryptUnprotectData if decrypt else crypt.CryptProtectData
-    call.argtypes = [c.POINTER(Blob), c.c_void_p, c.POINTER(Blob), c.c_void_p, c.c_void_p,
-                     w.DWORD, c.POINTER(Blob)]
-    call.restype = w.BOOL
-    if not call(c.byref(source), None, c.byref(entropy), None, None, 1, c.byref(result)):
-        raise OSError('DPAPI unavailable')
-    try:
-        return c.string_at(result.data, result.length)
-    finally:
-        if result.data:
-            c.memset(result.data, 0, result.length)
-            c.windll.kernel32.LocalFree(c.c_void_p(result.data))
+    return _shared_dpapi(value, "annotations:" + base, decrypt=decrypt)
 
 
 class Translator:

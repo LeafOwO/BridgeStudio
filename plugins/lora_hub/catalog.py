@@ -9,8 +9,10 @@ import os
 import re
 import sqlite3
 import stat
+import threading
 import time
 import unicodedata
+from collections import OrderedDict
 from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -144,6 +146,8 @@ class Catalog:
         self.database = Path(state).absolute() / 'catalog.sqlite3'
         self.root = Path(root).absolute()
         self._key = hashlib.sha256(os.fsencode(os.path.normcase(str(self.root)))).hexdigest()
+        self._preview_cache: OrderedDict[tuple, str] = OrderedDict()
+        self._preview_lock = threading.Lock()
 
     @contextmanager
     def _db(self, *, write=False, create=False, check=None):
@@ -242,11 +246,24 @@ class Catalog:
         check()
         with self._db() as db:
             revision, _ = self._snapshot(db)
+            known: dict[str, tuple] = {}
+            if db:
+                for row in db.execute('''SELECT l.rel,l.sha,m.size,l.stamp FROM locations l
+                                         JOIN models m USING(sha)
+                                         WHERE l.root=? AND l.present=1''', (self._key,)):
+                    known[row['rel']] = (row['sha'], row['size'], row['stamp'])
         # Hash outside the write lock. An install or a newer scan fences off an old snapshot.
         entries = []
         skipped = 0
+        reused = 0
         try:
             for rel, before in self._walk(check):
+                previous = known.get(rel)
+                if previous and previous[2] == before:
+                    # 文件身份/大小/mtime/ctime 完全未变：直接复用已校验的 sha，不再读全文哈希。
+                    entries.append((rel, previous[0], previous[1], before))
+                    reused += 1
+                    continue
                 path = safe_path(self.root, rel)
                 try:
                     result = inspect_file(path, check)
@@ -278,7 +295,8 @@ class Catalog:
                                     GROUP BY sha HAVING max(present)=0)''', (self._key,)).fetchone()[0]
         unique = len({e[1] for e in entries})
         return dict(scanned=len(entries) + skipped, indexed=len(entries), total=unique,
-                    duplicates=len(entries) - unique, missing=missing, skipped=skipped, last_scan=now)
+                    duplicates=len(entries) - unique, missing=missing, skipped=skipped,
+                    reused=reused, last_scan=now)
 
     def _item(self, db, sha, preferred=None):
         _digest(sha)
@@ -316,6 +334,38 @@ class Catalog:
                     raise CliError('missing', '无法读取模型，请检查目录后重新扫描。') from None
         raise CliError('missing', '本地 LoRA 已失联或发生变化，请重新扫描。')
 
+    def _items(self, db, shas):
+        shas = list(shas)
+        if not shas:
+            return []
+        marks = ','.join('?' for _ in shas)
+        models = {r['sha']: r for r in db.execute(
+            f'SELECT * FROM models WHERE sha IN ({marks})', shas)}
+        locations: dict[str, list] = {}
+        for row in db.execute(
+                f'SELECT sha,rel,present FROM locations WHERE root=? AND sha IN ({marks}) '
+                'ORDER BY sha,present DESC,seen DESC,rel', (self._key, *shas)):
+            locations.setdefault(row['sha'], []).append(row)
+        sources: dict[str, list] = {}
+        for row in db.execute(
+                f'SELECT sha,payload FROM sources WHERE sha IN ({marks}) '
+                'ORDER BY sha,provider,matched_by,url', shas):
+            sources.setdefault(row['sha'], []).append(json.loads(row['payload']))
+        items = []
+        for sha in shas:
+            model = models.get(sha)
+            rows = locations.get(sha)
+            if not model or not rows:
+                raise CliError('missing', '当前目录没有该模型记录。')
+            live = sorted(row['rel'] for row in rows if row['present'])
+            rel = live[0] if live else rows[0]['rel']
+            items.append(dict(id=sha, name=Path(rel).stem, rel=rel,
+                              locations=live or [r['rel'] for r in rows],
+                              size=model['size'], category=model['category'],
+                              tags=json.loads(model['tags']), favorite=bool(model['favorite']),
+                              note=model['note'], missing=not live, sources=sources.get(sha, [])))
+        return items
+
     def list(self, q='', category='', favorite=False, duplicates=False, missing=False, offset=0, limit=48):
         if (type(offset) is not int or not 0 <= offset <= 10_000_000 or type(limit) is not int or not 1 <= limit <= 100
                 or any(type(v) is not bool for v in (favorite, duplicates, missing))):
@@ -344,8 +394,9 @@ class Catalog:
             args = dict(root=self._key, live=not missing, duplicates=duplicates, favorite=favorite,
                         category=category, q=q, limit=limit, offset=offset)
             page['total'] = db.execute('SELECT count(*) FROM (' + sql + ')', args).fetchone()[0]
-            rows = db.execute(sql + ' ORDER BY fold(g.first_rel),g.first_rel,g.sha LIMIT :limit OFFSET :offset', args)
-            page['items'] = [self._item(db, row[0]) for row in rows]
+            shas = [row[0] for row in db.execute(
+                sql + ' ORDER BY fold(g.first_rel),g.first_rel,g.sha LIMIT :limit OFFSET :offset', args)]
+            page['items'] = self._items(db, shas)
         return page
 
     def edit(self, sha, fields: dict):
@@ -439,8 +490,25 @@ class Catalog:
                     for ext in ('.webp', '.png', '.jpg', '.jpeg'):
                         try:
                             candidate = safe_path(self.root, rel[:-len(_EXT)] + prefix + ext)
+                            info = candidate.lstat()
+                            if _reparse(info) or not stat.S_ISREG(info.st_mode):
+                                continue
+                            key = (self._key, sha, rel, stamp, str(candidate), _stamp(info))
+                            with self._preview_lock:
+                                hit = self._preview_cache.get(key)
+                                if hit is not None:
+                                    self._preview_cache.move_to_end(key)
+                            if hit is not None:
+                                if _stamp(safe_path(self.root, rel).lstat()) == stamp:
+                                    return {'image': hit}
+                                continue
                             image = _thumbnail(candidate)
                             if image and _stamp(safe_path(self.root, rel).lstat()) == stamp:
+                                with self._preview_lock:
+                                    self._preview_cache[key] = image
+                                    self._preview_cache.move_to_end(key)
+                                    while len(self._preview_cache) > 64:
+                                        self._preview_cache.popitem(last=False)
                                 return {'image': image}
                         except (OSError, ImportError, ValueError, SyntaxError, CliError):
                             continue

@@ -1,14 +1,14 @@
 <div align="center">
 
-<h1>🌉 Bridge Studio <sub>0.16.1</sub></h1>
+<h1>🌉 Bridge Studio <sub>0.17.0</sub></h1>
 
 <p><strong>本地优先的 ComfyUI 素材管理与创作工作台</strong><br>
 把图片参数、图库、提示词、画风、LoRA、工作流和队列收进一个可在本机运行的工作台。</p>
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
-[![Version 0.16.1](https://img.shields.io/badge/version-0.16.1-2ea44f?style=flat-square)](CHANGELOG.md)
+[![Version 0.17.0](https://img.shields.io/badge/version-0.17.0-2ea44f?style=flat-square)](CHANGELOG.md)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-[![tests: 505 Python · 123 JS](https://img.shields.io/badge/tests-505%20Python%20%C2%B7%20123%20JS-6f42c1?style=flat-square)](tests/run_release.py)
+[![tests: 505 Python · 123 JS](https://img.shields.io/badge/tests-522%20Python%20%C2%B7%20123%20JS-6f42c1?style=flat-square)](tests/run_release.py)
 [![26 plugins](https://img.shields.io/badge/plugins-26-8b5cf6?style=flat-square)](docs/features.md)
 [![Windows portable | Web UI](https://img.shields.io/badge/Windows-portable%20%7C%20Web%20UI-0078D6?style=flat-square&logo=windows&logoColor=white)](docs/quickstart.md)
 
@@ -41,9 +41,17 @@ Bridge Studio 是一个**本地优先（local-first）**的 ComfyUI 周边工作
 - 📚 **离线可用、可维护**：根目录内置中文离线手册与给 AI 的纯文本指南，文档、测试、发行白名单和卸载器均有独立校验流程。
 
 <a id="release"></a>
-## 🆕 0.16 新特性
+## 🆕 0.17.0 新特性
 
-> 0.16.1 安全与稳定性修复见 [CHANGELOG.md](CHANGELOG.md)。
+> 0.16.1 安全修复仍保留；0.17.0 聚焦 SQLite 并发底座、性能热点与前端收敛，详见 [CHANGELOG.md](CHANGELOG.md)。
+
+- **SQLite 公共底座**：新增 `agentbridge.sqlite_util`（非只读 WAL + `busy_timeout=10000` + 显式 `immediate_tx` + 进程内按 `(path, ino)` 单次 schema 初始化）；只读连接绝不启用 WAL；连接即开即关。
+- **账本与数据安全**：Civitai Blue Buzz 账本改 5s 超时并把建表移出写事务；新增管理员手动“人工核对陈旧记录”对账入口（只读 `_proof()` 更新 pending/unknown，绝不自动重发）；DPAPI 实现统一到 `agentbridge.win_dpapi`。
+- **性能热点**：extractor 搜索改为单次顺序扫描、批量导入合并写盘与 fsync；图库只读 schema 初始化缓存、缩略图 WebP 编码移出 SQLite 连接/事务；intake 画风列表按 `(mtime,size)` 缓存解析/哈希并懒生成缩略图，`style-check` 不再全库扫描，提示词先分页后算 URL；LoRA 中心扫描用文件戳跳过未变模型、分页批量查询、缩略图缓存与安装哈希去重；style 列表单次读盘解析且先写 undo 再改工作流。
+- **并发细节**：`config` 配置读写加锁、返回副本、唯一写探针并新增原子 `update`；`registry.load_all` 加锁；`setup.save_setup` 串行且只合并自己字段；WebSocket 半帧超时不再错位流、握手失败关闭套接字；新增 `agentbridge.filelock`。
+- **界面收敛**：intake 在宿主嵌入态隐藏重复的“生图/图库”Tab（standalone 保持原样）；设置页折叠旧字段编辑器并增加工作流工具台入口；查看器卸载时释放临时图片 object URL；静态门禁纳入测试（CSP、无界解压、零超时、window.open noopener、已登记 innerHTML）。
+
+### 0.16 工作流导入体验重做（沿用）
 
 ### 工作流导入体验重做
 
@@ -138,9 +146,9 @@ flowchart LR
 
 ### 方式一：Windows 便携版（推荐）
 
-1. 从可信发行渠道取得 `BridgeStudio-v0.16.1-win64.zip` 与独立 `SHA256SUMS`，在下载目录核对摘要：
+1. 从可信发行渠道取得 `BridgeStudio-v0.17.0-win64.zip` 与独立 `SHA256SUMS`，在下载目录核对摘要：
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.16.1-win64.zip
+   Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.17.0-win64.zip
    ```
 2. 将 ZIP 解压到**新的本地 NTFS 目录**；不要在压缩包内直接运行，不要覆盖正在使用的实例，也不要放在网络共享或链接目录。
 3. 双击 `Bridge Studio.exe`（需要 .NET Framework 4.8 与 Microsoft Edge WebView2 Evergreen Runtime）或运行 `启动面板.cmd`（使用系统浏览器）。二者选其一，不要重复启动。
@@ -148,7 +156,7 @@ flowchart LR
    ```powershell
    .\runtime\python.exe -I -B -X utf8 py/main.py --version
    ```
-   应输出 `agent-bridge 0.16.1`。
+   应输出 `agent-bridge 0.17.0`。
 
 ### 方式二：从源码运行
 
@@ -398,5 +406,5 @@ python -I -B -X utf8 tools/build_manual.py --out "$env:TEMP\bridge-manual-review
 ---
 
 <div align="center">
-<sub>Bridge Studio 0.16.1 · Studio 负责组织和提交，ComfyUI 负责生成。</sub>
+<sub>Bridge Studio 0.17.0 · Studio 负责组织和提交，ComfyUI 负责生成。</sub>
 </div>

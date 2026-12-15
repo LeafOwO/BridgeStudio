@@ -318,17 +318,22 @@ try{
 
       <div class="card">
         <h2>工作流字段编辑</h2>
-        <div class="row">
-          <select id="feWf" style="flex:1"></select>
-          <button id="feLoad">载入</button>
-        </div>
-        <div class="hint">改完点保存就写进 <code>workflows/&lt;id&gt;.json</code>；node / input 对应 API graph 里的节点 id 与输入名。</div>
-        <div id="feRows" style="margin-top:8px"></div>
-        <div class="row" style="margin-top:8px">
-          <button id="feAdd">+ 添加字段</button>
-          <button id="feSave" class="primary">保存字段</button>
-        </div>
-        <div class="hint" id="feMsg"></div>
+        <div class="row"><button id="feOpenToolflow" type="button">打开工作流工具台</button></div>
+        <div class="hint">推荐在工作流工具台里导入、分析、编辑字段与默认值；这里是兼容保留的旧字段编辑器。</div>
+        <details class="advanced">
+          <summary>旧字段编辑器（兼容保留）</summary>
+          <div class="row">
+            <select id="feWf" style="flex:1"></select>
+            <button id="feLoad">载入</button>
+          </div>
+          <div class="hint">改完点保存就写进 <code>workflows/&lt;id&gt;.json</code>；node / input 对应 API graph 里的节点 id 与输入名。</div>
+          <div id="feRows" style="margin-top:8px"></div>
+          <div class="row" style="margin-top:8px">
+            <button id="feAdd">+ 添加字段</button>
+            <button id="feSave" class="primary">保存字段</button>
+          </div>
+          <div class="hint" id="feMsg"></div>
+        </details>
       </div>
 
       <div class="card">
