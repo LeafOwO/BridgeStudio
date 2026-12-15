@@ -117,6 +117,17 @@ class ContributionTests(unittest.TestCase):
             with patch.object(api.importer, 'last_import_targets', side_effect=AssertionError):
                 self.assertEqual(api.library_options(), legacy['libraries'])
 
+    def test_facade_patch_forwarding_and_old_imports(self):
+        from intake_core import api_catalog, api_ingest, libraries
+        sentinel = object()
+        with patch.object(api, "_scan_meta", sentinel):
+            self.assertIs(api_ingest._scan_meta, sentinel)
+        with patch.object(api, "collect_styles", sentinel):
+            self.assertIs(api_catalog.collect_styles, sentinel)
+        with patch.object(api, "_read_limited", sentinel):
+            self.assertIs(api_catalog._read_limited, sentinel)
+        self.assertTrue(hasattr(libraries, "CliError") and hasattr(libraries, "resolve_within"))
+
     def test_prompt_text_lifecycle(self):
         with patch.object(inspect_media, 'inspect_media', side_effect=AssertionError):
             result = contribute(review())

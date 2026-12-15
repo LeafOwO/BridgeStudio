@@ -267,7 +267,7 @@ def listing(q):
     root = config.output_dir().resolve()
     favorites = gallery.load_fav()
     # Only callers explicitly continuing a view may reuse its snapshot.
-    snapshot_id = supplied_snapshot or folders.snapshot(scope)
+    snapshot_id = supplied_snapshot or folders.latest_snapshot(scope) or folders.snapshot(scope)
     marks, enabled = annotations() if term or tag else ({}, False)
     args = dict(snapshot=snapshot_id, kind=kind, file=exact, parser=PARSER_VERSION,
                 offset=offset, limit=limit, term=term, default_scope=output_scope(root))

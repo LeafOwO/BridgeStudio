@@ -31,7 +31,8 @@ def _graph_classes(graph: dict | None) -> list[str]:
 def _ui_classes(ui: dict | None) -> list[str]:
     out: set[str] = set()
     if isinstance(ui, dict):
-        for node in ui.get("nodes") or []:
+        flat = uiconvert.flatten(ui)
+        for node in flat.get("nodes") or []:
             if not isinstance(node, dict):
                 continue
             typ = node.get("type")

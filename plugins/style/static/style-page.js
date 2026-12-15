@@ -1,4 +1,4 @@
-/* 画风切换独立页：从 index.html 外置，满足 CSP script-src 'self'。 */
+/* 工作流配方（参数快照）独立页：从 index.html 外置，满足 CSP script-src 'self'。 */
 (function () {
   'use strict';
 
@@ -15,6 +15,9 @@
   }
 
   function api(path, opts) {
+    if (window.BridgeSDK && typeof window.BridgeSDK.api === 'function') {
+      return window.BridgeSDK.api(path, opts || {});
+    }
     return fetch(path, Object.assign({ credentials: 'same-origin', cache: 'no-store' }, opts || {}))
       .then(function (res) {
         return res.json().then(function (j) {
@@ -46,7 +49,7 @@
       if (jump?.type === 'style') {
         const card = Array.from($('grid').children).find(node => node.dataset.name === jump.parts[0]);
         if (card) { card.classList.add('an-focus'); card.scrollIntoView({block:'center'}); }
-        else toast('原画风不存在或已改名', true);
+        else toast('原配方不存在或已改名', true);
         jump = null;
       }
     }).catch(function (e) {
@@ -63,12 +66,12 @@
         .toLowerCase().indexOf(q) >= 0;
     });
 
-    $('count').textContent = state.items.length + ' 条画风';
+    $('count').textContent = state.items.length + ' 条配方';
     $('empty').hidden = rows.length > 0;
     $('empty').innerHTML = state.items.length
-      ? '没有匹配的画风'
-      : '还没有画风。用命令行把当前栈存成一条：<br>' +
-        '<code>CC style save 你的画风名 --wf moss2 --keys positive,steps,cfg</code>';
+      ? '没有匹配的配方'
+      : '还没有工作流配方。用命令行把当前栈存成一条参数快照：<br>' +
+        '<code>CC style save 你的配方名 --wf moss2 --keys positive,steps,cfg</code>';
 
     var chips = [''].concat(state.workflows).map(function (w) {
       var on = state.filter === w;
@@ -119,38 +122,36 @@
     });
   }
 
-  /* 同源 iframe：让主面板立刻重读工作流字段，否则表单里的旧 steps/cfg 会盖掉画风值。
-     用户已经打好的提示词要原样保留（除非画风自己定义了提示词字段）。 */
+  function parentChannel() {
+    if (!window.BridgeSDK || typeof window.BridgeSDK.BridgeChannel !== 'function') return null;
+    if (!parentChannel._channel) parentChannel._channel = new window.BridgeSDK.BridgeChannel(window.parent);
+    return parentChannel._channel;
+  }
+
+  /* 同源 iframe：把「配方已写入工作流」通知宿主，由宿主重读字段并保留用户提示词。
+     不直接访问宿主文档；无 SDK 时退回同源 postMessage。 */
   function syncParent(applied, item) {
+    if (!applied || !applied.workflow) return;
+    var params = applied.params || (item && item.params) || {};
+    var payload = {
+      action: 'style-applied',
+      workflow: String(applied.workflow),
+      param_keys: Object.keys(params)
+    };
+    var channel = parentChannel();
+    if (channel) {
+      channel.post('bridge.host', payload);
+      return;
+    }
     try {
-      var p = window.parent;
-      if (!p || p === window || !p.document) return;
-      var doc = p.document;
-      var posEl = doc.querySelector('#positive');
-      var negEl = doc.querySelector('#negative');
-      var keepPos = posEl ? posEl.value : null;
-      var keepNeg = negEl ? negEl.value : null;
-      var keys = Object.keys(applied.params || {});
-      if (typeof p.selectWf === 'function') {
-        Promise.resolve(p.selectWf(applied.workflow)).then(function () {
-          try {
-            // selectWf 会按新 defaults 重置表单：把用户已经打好的提示词还回去，
-            // 除非这条画风自己就定义了那个字段
-            var slot2 = (p.state && p.state.detail && p.state.detail.prompt_slot) || 'positive';
-            if (posEl && keepPos && keys.indexOf(slot2) < 0) posEl.value = keepPos;
-            if (negEl && keepNeg && keys.indexOf('negative') < 0) negEl.value = keepNeg;
-          } catch (e) { /* 忽略 */ }
-        });
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage(Object.assign({ type: 'bridge.host' }, payload), location.origin);
       }
-    } catch (e) { /* 跨源 / 主面板结构变了：静默降级为手动刷新 */ }
+    } catch (e) { /* 跨源 / 旧宿主：静默降级为手动刷新 */ }
   }
 
   function undo() {
     var wf = state.lastWf;
-    if (!wf) {
-      var p = window.parent;
-      try { wf = (p && p.state && p.state.wf) || ''; } catch (e) { wf = ''; }
-    }
     if (!wf) { toast('不知道要撤销哪个工作流（先切一次）', true); return; }
     api('/api/style/undo', {
       method: 'POST',
@@ -158,7 +159,15 @@
       body: JSON.stringify({ workflow: wf })
     }).then(function (r) {
       toast('已撤销 ' + wf + ' 的上一次切换');
-      try { if (window.parent && typeof window.parent.selectWf === 'function') window.parent.selectWf(wf); } catch (e) {}
+      var channel = parentChannel();
+      if (channel) channel.post('bridge.host', { action: 'style-select', workflow: wf });
+      else {
+        try {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: 'bridge.host', action: 'style-select', workflow: wf }, location.origin);
+          }
+        } catch (e) {}
+      }
       return load();
     }).catch(function (e) {
       toast('撤销失败：' + e.message, true);

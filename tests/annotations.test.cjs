@@ -178,12 +178,12 @@ function extractorPage() {
     calls.push({url,body:init.body && JSON.parse(init.body)});
     return {ok:true,json:async()=>({ok:true,data:replies.shift()})};
   };
-  const app=read('extractor/static/app.js');
-  const end=app.lastIndexOf('})();');assert.ok(end>0);
-  vm.runInNewContext(app.slice(0,end)+`
+  const app=['app-core.js','app-render.js','app-actions.js','app-import.js','app.js']
+    .map(name=>read('extractor/static/'+name)).join('\n;\n');
+  vm.runInNewContext(app+`
     renderEntries=()=>{};
     globalThis.page={S,loadEntries,extractorNote,renderPreviewHeader};
-  })();`,context);
+  `,context);
   const {S}=context.page;
   Object.assign(S,{mode:'plugin',base:'/api/extractor/v1/',canWrite:true,libId:'A',libIds:['A']});
   const load=async (items,reset=true)=>{

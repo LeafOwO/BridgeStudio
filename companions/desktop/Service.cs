@@ -22,7 +22,7 @@ namespace BridgeDesktop
     // Only the Python host owns the pipe. No PID files, HTTP control routes or broker.
     internal sealed class LocalService : IDisposable
     {
-        const string Version = "0.17.0";
+        const string Version = "0.18.0";
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr sa,
                                                uint disposition, uint flags, IntPtr template);

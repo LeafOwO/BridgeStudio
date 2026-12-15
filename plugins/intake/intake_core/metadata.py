@@ -11,6 +11,11 @@ import struct
 import zlib
 from pathlib import Path
 
+try:  # 宿主框架内复用共享底座；standalone.py 独立运行时退回本地实现
+    from agentbridge import media_meta as _shared_meta
+except ImportError:  # pragma: no cover - 独立模式
+    _shared_meta = None
+
 MAX_DEPTH = 64
 MAX_WARNINGS = 50
 
@@ -117,6 +122,8 @@ def _id_key(node_id: str):
 
 def sniff_ext(data: bytes) -> str:
     """按魔数返回 'png' / 'jpg' / 'webp'；未知返回 ''。"""
+    if _shared_meta is not None:
+        return _shared_meta.sniff_image(data)
     if not isinstance(data, (bytes, bytearray)) or not data:
         return ""
     if bytes(data[:8]) == _PNG_SIG:
@@ -156,6 +163,8 @@ MAX_PNG_TEXT_BYTES = 16 * 1024 * 1024
 
 def _decompress_limited(blob: bytes, limit: int = MAX_PNG_TEXT_BYTES) -> bytes:
     """有界解压单个 zTXt/iTXt 文本块：超限或流式解压未结束返回空串。"""
+    if _shared_meta is not None:
+        return _shared_meta.bounded_decompress(blob, limit)
     try:
         decompressor = zlib.decompressobj()
         out = decompressor.decompress(blob, limit + 1)
@@ -279,6 +288,8 @@ def _webp_size(data: bytes):
 
 
 def _image_size(data: bytes):
+    if _shared_meta is not None:
+        return _shared_meta.image_size(data)
     kind = sniff_ext(data)
     if kind == "png":
         return _png_size(data)
@@ -290,6 +301,8 @@ def _image_size(data: bytes):
 
 
 def _tiff_user_comment(tiff: bytes) -> str:
+    if _shared_meta is not None:
+        return _shared_meta.tiff_user_comment(tiff)
     if len(tiff) < 8:
         return ""
     order = tiff[:2]

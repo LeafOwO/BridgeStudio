@@ -23,7 +23,7 @@ def fixture(app):
 
     install('bin/agent.cmd')
     for name in ('__init__ config plugins cli output registry pathsafe comfy workflow_store '
-                 'sqlite_util win_dpapi '
+                 'sqlite_util win_dpapi media_meta '
                  'services/__init__ services/gallery services/queue services/meta services/studio '
                  'services/run_api services/workflow').split():
         install('py/agentbridge/' + name + '.py')

@@ -2,7 +2,7 @@
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Bridge Studio 0.17.0 · 使用与维护手册</title><style>
+<title>Bridge Studio 0.18.0 · 使用与维护手册</title><style>
 *{box-sizing:border-box}html{scroll-padding:20px;color-scheme:light dark;--bg:#f3f6f6;--paper:white;--ink:#193145;--muted:#476375;--link:#075d64;--edge:#cedcdd;--wash:#e7f4f1}
 @media(prefers-color-scheme:dark){html{--bg:#0f1b26;--paper:#172836;--ink:#e4eff3;--muted:#b1c9cf;--link:#80ddd7;--edge:#375260;--wash:#1e3a42}}
 body{margin:0 auto;max-width:1230px;display:grid;grid-template-columns:240px minmax(0,1fr);font:16px/1.82 system-ui,'Microsoft YaHei',sans-serif;background:var(--bg);color:var(--ink)}
@@ -14,7 +14,7 @@ code{font:0.91em/1.65 Consolas,monospace;background:var(--wash);padding:.08em .2
 @media print{body{display:block;background:white;color:black}nav,.cards,.back,.toc{display:none}section,header{border:none;break-before:page;background:white!important;color:black!important;padding:0}pre{white-space:pre-wrap;overflow-wrap:anywhere}p,a,code,header p,header small,h3,pre,.lang{color:black!important;background:white!important}}
 </style></head>
 <body id="home"><nav id="contents" aria-label="章节目录"><a href="#home"><strong>Bridge Studio</strong> · 首页</a><b>使用</b><a href="#start">安装与首次登录</a><a href="#use">从看图到生成</a><a href="#features">功能与插件速查</a><b>维护</b><a href="#care">停机、备份与迁移</a><a href="#fix">按症状排障</a><a href="#restore">更新、卸载与恢复</a><a href="#security">隐私与登录安全</a><b>AI 助手</b><a href="#ai">交给 AI 的操作指南</a><a href="#protocol">标准流协议与错误</a><b>扩展</b><a href="#view">查看器</a><a href="#intake">入库与去重</a><a href="#style">画风与覆盖</a><a href="#workflow">工作流工具台</a><a href="#lora">LoRA 中心</a><a href="#civitai">Civitai 中心</a><a href="#inbox">群聊采集箱</a><a href="#inspector">ComfyUI 节点</a><a href="#bot">AstrBot 适配器</a><b>开发</b><a href="#desktop">桌面端与维护工具</a><a href="#plugins">插件开发</a><a href="#workers">独立进程</a><a href="#build">构建与回归</a><a href="#licenses">许可与再分发</a><a href="#changes">版本变更</a></nav><main>
-<header><small>BRIDGE STUDIO　/　0.17.0　·　离线文档</small><h1>使用与维护手册</h1>
+<header><small>BRIDGE STUDIO　/　0.18.0　·　离线文档</small><h1>使用与维护手册</h1>
 <p>本地整理素材、保存配方、检查工作流，再按需连接 ComfyUI。阅读本页无需启动程序或登录。按 Ctrl + F 搜索症状或命令。</p>
 <div class="cards">
 <a href="#start"><strong>第一次使用</strong><span>选包、解压、启动与登录设置</span></a>
@@ -25,7 +25,7 @@ code{font:0.91em/1.65 Consolas,monospace;background:var(--wash);padding:.08em .2
 <a href="#build"><strong>开发与发行</strong><span>插件维护、双包构建和隔离验收</span></a>
 </div><p><a href="#contents" style="color:white">全部章节</a>　<a href="#restore" style="color:white">卸载与恢复</a>　<a href="#features" style="color:white">插件速查</a></p></header>
 <section id="start"><a class="back" href="#home">回到首页 ↑</a><h2>安装与快速开始</h2><div class="toc"><a href="#start-1">本机打开与登录</a><a href="#start-2">Windows 便携版</a><a href="#start-3">导入 ComfyUI 工作流</a><a href="#start-4">保留数据卸载</a><a href="#start-5">源码方式</a></div><p>从可信发行渠道取得所需 ZIP 和独立的 <code>SHA256SUMS</code>，在下载目录执行下方命令并按文件名逐一核对摘要。匹配后解压到新的本地 NTFS 目录。不要覆盖正在使用的实例，也不要在网络共享、压缩包内部或链接目录中运行维护工具。</p>
-<div class="lang">powershell</div><pre><code>Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.17.0-*.zip</code></pre>
+<div class="lang">powershell</div><pre><code>Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.18.0-*.zip</code></pre>
 <p>便携用户只需选择 Windows ZIP；开发者按需另取源码 ZIP。浏览器可直接打开包根的 <code>00-使用与维护手册.html</code>。第一次使用先看<a href="#use">从一张图开始</a>；需要本地助手时看<a href="#ai">AI 指南</a>。</p>
 <h3 id="start-1">本机打开与登录</h3>
 <p>默认只监听回环地址，Web 端口为 <code>8196</code>。在运行 Studio 的电脑上直接打开 <code>http://127.0.0.1:8196/</code>。桌面窗口本身不显示端口；需要核对实际端口时，查看实例 <code>config.json</code> 的 <code>web_port</code>，或运行 <code>Bridge Studio.exe --status</code>（独立后台会在输出中给出 <code>port=</code>），<code>启动面板.cmd</code> / Python 前台启动还会在终端打印本机与局域网地址。服务端看到回环来源，且 <code>Host</code> 为 <code>127.0.0.1</code>、<code>localhost</code> 或 <code>[::1]</code> 并匹配实际监听端口时，普通直连页面默认建立管理员会话，不用输入令牌。更改端口后，地址栏也要使用新端口。</p>
@@ -41,7 +41,7 @@ code{font:0.91em/1.65 Consolas,monospace;background:var(--wash);padding:.08em .2
 <p>完整解压后打开 <code>Bridge Studio.exe</code>。需要 .NET Framework 4.8；桌面窗口需要 Microsoft Edge WebView2 Evergreen Runtime。也可以运行 <code>启动面板.cmd</code> 使用系统浏览器。不要拆分 EXE、<code>runtime</code> 或 <code>desktop</code> 目录。</p>
 <p>版本检查：</p>
 <div class="lang">powershell</div><pre><code>.\runtime\python.exe -I -B -X utf8 py/main.py --version</code></pre>
-<p>应显示 <code>agent-bridge 0.17.0</code>。</p>
+<p>应显示 <code>agent-bridge 0.18.0</code>。</p>
 <h3 id="start-3">导入 ComfyUI 工作流</h3>
 <p>首次设置向导与工作流工具台都可以扫描或手动指定 ComfyUI 目录；扫描会自动查找常见位置以及 <code>Downloads</code>、<code>Desktop</code>、<code>Documents</code> 等用户目录下嵌套的 ComfyUI（有深度与时间上限），也可以在向导里输入目录后点「扫描此目录」。</p>
 <p>工作流来源支持列表勾选、本机 <code>.json</code> 路径、粘贴文本，以及直接选择或拖入一个或多个 <code>.json</code> 文件。工作流 id 可以留空，由文件名自动生成合法 id。工具台把「预览（不写入）」与「导入并写入」分开，重复的工作流会显示 <code>duplicate</code> 提示。</p>
@@ -80,16 +80,16 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <li>先核对下载包摘要并解压到新的可写目录。共享电脑或代理环境必须在首次启动前按<a href="#start">登录设置</a>关闭自动登录。个人电脑本机直连、回环来源和 Host 端口匹配时默认免输令牌。</li>
 <li>启动后用 <code>Bridge Studio.exe --status</code>、实例 <code>config.json</code> 或启动终端输出的实际地址与端口，确认打开的是这份副本（桌面窗口本身不显示端口）。第一次设置若提示连接 ComfyUI，只做资料管理时先不要提交生成任务。没有可用的生成服务不等于图库损坏。</li>
 <li>准备一张可以公开的测试图副本，最好保留原始生成参数。在查看器拖入图片，查看原图、提示词、模型、尺寸和种子。先取消一次，确认没有把临时预览当作归档。</li>
-<li>再次扫描，进入图片入库，选择自己的测试库和保存内容。核对预览、提示词和目标后确认。用文件名或关键词重新检索，打开结果核对图片和参数。能找回才算这次入库完成。</li>
+<li>再次扫描，进入画风档案库，选择自己的测试库和保存内容。核对预览、提示词和目标后确认。用文件名或关键词重新检索，打开结果核对图片和参数。能找回才算这次入库完成。</li>
 <li>如果图片能看、参数却为空，先换生成器直接保存的原图。聊天软件、截图和重新编码可能丢失元数据。不要把识别不到的种子或模型填成猜测值。</li>
 </ol>
 <h3 id="use-3">选对入口：查看器、图库、入库有何不同？</h3>
 <ul>
 <li><strong>查看器</strong>：临时打开图片、复制参数、比较内容或把选择发送到其他面板。换图后重新核对当前图片；仍在等待的旧扫描结果不能当作新图参数。</li>
 <li><strong>图库</strong>：管理已选目录里的图片和视频，按文件名、子目录、提示词、标签和媒体类型筛选。新增目录时在本机填写实际媒体文件夹路径，确认添加后切换媒体目录。切换目录不会替你备份文件。</li>
-<li><strong>图片入库</strong>：把确认过的内容写入选定资料库。原图按内容摘要识别，集合引用、索引、缩略图和兼容导出是不同结果。提示重复时先查既有记录是否在目标集合里，不要连续点击保存。</li>
+<li><strong>画风档案库</strong>：把确认过的内容写入选定资料库。原图按内容摘要识别，集合引用、索引、缩略图和兼容导出是不同结果。提示重复时先查既有记录是否在目标集合里，不要连续点击保存。</li>
 </ul>
-<p>例如同一张图既是“构图参考”又是“材质参考”，先确认已有资源记录，再核对两处集合引用。兼容导出失败时先检查统一库，别把整张图重交一遍。细节见<a href="#intake">图片入库</a>与<a href="#view">查看器</a>。</p>
+<p>例如同一张图既是“构图参考”又是“材质参考”，先确认已有资源记录，再核对两处集合引用。兼容导出失败时先检查统一库，别把整张图重交一遍。细节见<a href="#intake">画风档案库</a>与<a href="#view">查看器</a>。</p>
 <h3 id="use-4">整理图库与找回误操作</h3>
 <p>先选目录，再加筛选条件。没有结果时先清空搜索、标签和媒体类型，再检查文件是否被移入回收站。补录参数前先看原始值：勾选字段再保存是手工覆盖，勾选后留空可能清空该值；取消勾选并保存可恢复自动值。</p>
 <p>批量标签有追加、移除和替换三种模式。只加一个标签时用追加，替换会改变原有集合。先选两张副本看结果，再扩大选择。误回收时进入“回收站”，确认原位置和选中数量，选择“恢复所选”。如果原路径已占用，先留好两份文件，按提示解决冲突。回收站不是备份，程序卸载器也不负责恢复媒体。</p>
@@ -102,7 +102,7 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <li>明确需要消耗算力时再生成一张。保存任务编号，在任务中心确认状态，在实际输出目录核对文件。结果正常后再调高数量。缺模型或节点时先在目标 ComfyUI 修复，不要反复排队。</li>
 </ol>
 <h3 id="use-6">提示词、画风与 LoRA 怎么配合</h3>
-<p>提示词库保存可复用的文本；抽取器按所选库或槽位组织这些文本；画风把提示词与参数、LoRA 组合；预设保存便于下次使用的配置。先保留一份已知可用的基准配方，组合后检查最终正负词，避免重复触发词。</p>
+<p>提示词库保存可复用的文本；抽取器按所选库或槽位组织这些文本；工作流配方（参数快照）把提示词与参数、LoRA 组合，可从画风档案一键生成；预设保存便于下次使用的配置。先保留一份已知可用的基准配方，组合后检查最终正负词，避免重复触发词。</p>
 <p>在 LoRA 中心选自己的模型目录并建本地索引。文件名相近不等于同一版本；按来源、文件摘要和兼容底模核对。添加到草稿、实际安装文件、同步管理器和写入工作流默认值是不同操作。<strong>创作台临时勾选影响接下来的出图；LoRA 页修改可能立即写入默认栈。</strong> 多个来源一起用时先逐项检查启用状态、模型权重和文本编码器权重，再保存。参见<a href="#style">画风</a>与<a href="#lora">LoRA 中心</a>。</p>
 <h3 id="use-7">重抽、批量任务和重复提交</h3>
 <p>在图库选择作品，检查来源和生成信息，建立重抽草稿。先看是仅沿用提示词，还是也映射模型、种子、尺寸和采样参数。目标工作流没有对应字段时，改为手动核对，不要直接按默认值提交。相同种子不能保证跨模型、版本和设备逐像素一致。</p>
@@ -114,35 +114,40 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <li>群聊采集箱：默认关闭。需要同机适配器和明确的群清单，只接收新事件。待审候选保存在内存里，重启前先处理需要保留的内容；收到缩略图不代表拿到了有参数的原图。见<a href="#inbox">采集箱</a>。</li>
 </ul>
 <h3 id="use-9">下次打开之前</h3>
-<p>记录正在使用的实例、工作流名称、输出位置和未完成的任务编号。关闭网页不代表独立后台已停，退出 Studio 也不等于取消 ComfyUI 已收到的任务。要换机器、升级或腾出空间，先看<a href="#care">日常维护</a>；出现异常先查<a href="#fix">按症状排障</a>。</p></section><section id="features"><a class="back" href="#home">回到首页 ↑</a><h2>26 个顶层插件速查</h2><p>按任务查找对应组件。这里列的是随包清单，不表示每个插件都有独立按钮，也不表示都开放给 AI。实际加载结果以当前实例为准。</p>
+<p>记录正在使用的实例、工作流名称、输出位置和未完成的任务编号。关闭网页不代表独立后台已停，退出 Studio 也不等于取消 ComfyUI 已收到的任务。要换机器、升级或腾出空间，先看<a href="#care">日常维护</a>；出现异常先查<a href="#fix">按症状排障</a>。</p></section><section id="features"><a class="back" href="#home">回到首页 ↑</a><h2>26 个顶层插件速查</h2><div class="toc"><a href="#features-1">核心底座模块（13）</a><a href="#features-2">扩展工作台（13）</a></div><p>按任务查找对应组件。这里列的是随包清单，不表示每个插件都有独立按钮，也不表示都开放给 AI。实际加载结果以当前实例为准。26 个顶层插件分为 <strong>13 个核心底座模块</strong> 与 <strong>13 个扩展工作台</strong>；设置页按同样分组展示，<code>plugins/hello</code> 保留原位作示例。</p>
+<h3 id="features-1">核心底座模块（13）</h3>
 <table>
 <tr><th>功能</th><th>插件 ID 与版本</th><th>适合做什么</th></tr>
-<tr><td>Agent 命令入口</td><td><code>agent_gateway</code> 1.0.0</td><td>给本机助手使用；只用标准输入输出，不等同于网页登录。</td></tr>
-<tr><td>收藏与标记</td><td><code>annotations</code> 1.1.0</td><td>跨库查询标记；翻译正文前确认是否允许外发。</td></tr>
-<tr><td>批量出图</td><td><code>batch</code> 1.1.0</td><td>先核对抽取范围与张数，避免在同一队列里重复提交。</td></tr>
-<tr><td>Civitai 中心</td><td><code>civitai_hub</code> 1.0.0</td><td>先看来源和可用字段，区分归库、生成与账号互动。</td></tr>
-<tr><td>抽取器终端</td><td><code>extractor</code> 2.3.0</td><td>选择提示词库和槽位；抽取草稿不等于已提交。</td></tr>
-<tr><td>图库</td><td><code>gallery</code> 2.0.0</td><td>添加媒体目录、筛选图片视频、补录、回收或重抽。</td></tr>
-<tr><td>Hello 示例插件</td><td><code>hello</code> 1.0.0</td><td>用于学习注册接口，不要把样例当成生产数据源。</td></tr>
-<tr><td>图片素材</td><td><code>image</code> 1.1.0</td><td>上传参考图至目标服务前核对文件和接收位置。</td></tr>
-<tr><td>图片入库</td><td><code>intake</code> 1.7.0</td><td>先扫描，再选库确认；区分保存内容和集合引用。</td></tr>
-<tr><td>LoRA 栈</td><td><code>lora</code> 1.1.0</td><td>检查当前工作流默认栈；改权重前留存原值。</td></tr>
-<tr><td>LoRA 中心</td><td><code>lora_hub</code> 1.0.0</td><td>建立本地索引、匹配来源和组织草稿；安装文件是另一步。</td></tr>
-<tr><td>框架信息</td><td><code>meta</code> 1.1.0</td><td>核对插件注册与加载情况，不公开完整配置。</td></tr>
-<tr><td>模型枚举</td><td><code>models</code> 1.1.0</td><td>枚举目标服务的模型、采样器和调度器。</td></tr>
-<tr><td>预设</td><td><code>preset</code> 1.1.0</td><td>给当前组合命名以便下次应用；应用前看覆盖范围。</td></tr>
-<tr><td>提示词</td><td><code>prompt</code> 1.1.0</td><td>检查提示词和随机池；固定抽词种子便于复查。</td></tr>
-<tr><td>群聊采集箱</td><td><code>qqinbox</code> 1.0.0</td><td>按需配对同机接收器，复核新候选后才保存。</td></tr>
-<tr><td>队列</td><td><code>queue</code> 1.2.0</td><td>查任务状态；取消单项与清空队列的影响不同。</td></tr>
-<tr><td>出图</td><td><code>run</code> 1.1.0</td><td>负责生成提交和等待；依据任务编号核实结果。</td></tr>
-<tr><td>首次设置</td><td><code>setup</code> 1.1.0</td><td>自动发现本机 ComfyUI，支持扫描/选择/拖入工作流并生成字段表。</td></tr>
-<tr><td>状态与电源</td><td><code>status</code> 1.2.0</td><td>核对后端状态；启动服务与释放显存需分别由对应按钮操作，不提供额外二次确认弹窗。</td></tr>
 <tr><td>创作工作台</td><td><code>studio</code> 1.0.0</td><td>选择工作流、编辑当次参数、预检并查看历史。</td></tr>
-<tr><td>画风切换</td><td><code>style</code> 1.1.0</td><td>组合提示词与 LoRA，检查继承、叠加与局部覆盖。</td></tr>
-<tr><td>工作流工具台</td><td><code>toolflow</code> 0.5.0</td><td>预览/导入工作流（支持文件与自动 id）、分析节点映射并检查运行参数。</td></tr>
-<tr><td>图库查看器</td><td><code>viewer</code> 1.5.0</td><td>临时查看、复制、回填；需要留存请转入库。</td></tr>
-<tr><td>Web 界面</td><td><code>web</code> 1.1.0</td><td>提供浏览器界面；与 Windows 桌面外壳是不同层。</td></tr>
+<tr><td>工作流工具台</td><td><code>toolflow</code> 0.6.0</td><td>预览/导入工作流（含 Subgraph 展平、rgthree Context 路由、视频字段）、分析节点映射并检查运行参数。</td></tr>
 <tr><td>工作流</td><td><code>workflow</code> 1.1.0</td><td>管理已登记的工作流和参数表，区分 UI 与 API 格式。</td></tr>
+<tr><td>首次设置</td><td><code>setup</code> 1.1.0</td><td>自动发现本机 ComfyUI，支持扫描/选择/拖入工作流并生成字段表（含视频工作流字段）。</td></tr>
+<tr><td>提示词</td><td><code>prompt</code> 1.1.0</td><td>检查提示词和随机池；固定抽词种子便于复查。</td></tr>
+<tr><td>工作流配方</td><td><code>style</code> 1.2.0</td><td>参数快照：组合提示词/参数与 LoRA 栈，检查继承、叠加与局部覆盖；可从画风档案一键生成配方。</td></tr>
+<tr><td>预设</td><td><code>preset</code> 1.1.0</td><td>给当前组合命名以便下次应用；应用前看覆盖范围。</td></tr>
+<tr><td>LoRA 栈</td><td><code>lora</code> 1.1.0</td><td>检查当前工作流默认栈；改权重前留存原值。</td></tr>
+<tr><td>批量出图</td><td><code>batch</code> 1.1.0</td><td>先核对抽取范围与张数，避免在同一队列里重复提交。</td></tr>
+<tr><td>出图</td><td><code>run</code> 1.1.0</td><td>负责生成提交和等待；依据任务编号核实结果。</td></tr>
+<tr><td>队列</td><td><code>queue</code> 1.2.0</td><td>查任务状态；取消单项与清空队列的影响不同。</td></tr>
+<tr><td>模型枚举</td><td><code>models</code> 1.1.0</td><td>枚举目标服务的模型、采样器和调度器。</td></tr>
+<tr><td>状态与电源</td><td><code>status</code> 1.2.0</td><td>核对后端状态；启动服务与释放显存需分别由对应按钮操作，不提供额外二次确认弹窗。</td></tr>
+</table>
+<h3 id="features-2">扩展工作台（13）</h3>
+<table>
+<tr><th>功能</th><th>插件 ID 与版本</th><th>适合做什么</th></tr>
+<tr><td>图片素材</td><td><code>image</code> 1.1.0</td><td>上传参考图至目标服务前核对文件和接收位置。</td></tr>
+<tr><td>图库</td><td><code>gallery</code> 2.1.0</td><td>添加媒体目录、筛选图片视频、补录、回收或重抽；首页优先复用带文件树变更签名的快照。</td></tr>
+<tr><td>图库查看器</td><td><code>viewer</code> 1.5.0</td><td>临时查看、复制、回填；需要留存请转入库。</td></tr>
+<tr><td>画风档案库</td><td><code>intake</code> 1.8.0</td><td>先扫描，再选库确认；区分保存内容和集合引用，支持多库与跨库去重，可从档案生成工作流配方。</td></tr>
+<tr><td>抽取器终端</td><td><code>extractor</code> 2.4.0</td><td>选择提示词库和槽位；抽取草稿不等于已提交。</td></tr>
+<tr><td>收藏与标记</td><td><code>annotations</code> 1.1.0</td><td>跨库查询标记；翻译正文前确认是否允许外发。</td></tr>
+<tr><td>LoRA 中心</td><td><code>lora_hub</code> 1.0.0</td><td>建立本地索引、匹配来源和组织草稿；安装文件是另一步。</td></tr>
+<tr><td>Civitai 中心</td><td><code>civitai_hub</code> 1.0.0</td><td>先看来源和可用字段，区分归库、生成与账号互动。</td></tr>
+<tr><td>群聊采集箱</td><td><code>qqinbox</code> 1.0.0</td><td>按需配对同机接收器，复核新候选后才保存。</td></tr>
+<tr><td>Agent 命令入口</td><td><code>agent_gateway</code> 1.0.0</td><td>给本机助手使用；只用标准输入输出，不等同于网页登录。</td></tr>
+<tr><td>框架信息</td><td><code>meta</code> 1.1.0</td><td>核对插件注册与加载情况，不公开完整配置。</td></tr>
+<tr><td>Web 界面</td><td><code>web</code> 1.1.0</td><td>提供浏览器界面；与 Windows 桌面外壳是不同层。</td></tr>
+<tr><td>Hello 示例插件</td><td><code>hello</code> 1.0.0</td><td>用于学习注册接口，不要把样例当成生产数据源。</td></tr>
 </table>
 <p>外装的 <a href="#inspector">ComfyUI 节点</a>和 <a href="#bot">AstrBot 适配器</a>不属于以上 26 个顶层插件，也不会因解压而自动安装。</p></section><section id="care"><a class="back" href="#home">回到首页 ↑</a><h2>日常维护、备份与迁移</h2><div class="toc"><a href="#care-1">维护前：认准这一份 Studio</a><a href="#care-2">怎样安全停机</a><a href="#care-3">备份清单：哪些文件值得单独保存？</a><a href="#care-4">配置和状态到底在哪里？</a><a href="#care-5">做一份可验证的备份</a><a href="#care-6">升级与回退的判断顺序</a><a href="#care-7">维护频率和交接</a></div><p>先分清三件事：<strong>升级程序用新目录，找回用户资料靠独立备份，撤销程序卸载用原目录的卸载器。</strong> 三者互相不能替代。安装包和 <code>.bridge-undo-</code> 程序备份都不包含一份完整的个人资料快照。</p>
 <h3 id="care-1">维护前：认准这一份 Studio</h3>
@@ -150,7 +155,7 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <div class="lang">powershell</div><pre><code>.\runtime\python.exe -I -B -X utf8 py/main.py --version
 &amp; &#x27;.\Bridge Studio.exe&#x27; --status | Out-Host
 $LASTEXITCODE</code></pre>
-<p>正常版本行是 <code>agent-bridge 0.17.0</code>。状态返回模式、进程编号与端口时先核对归属。<code>stopped</code> 与状态码 3 说明桌面服务通道未找到可用实例，不保证浏览器脚本或其他 Python 进程已退出。<code>conflict</code> 与状态码 4 说明归属、权限或端口存在冲突，先确认原启动方式，不要直接结束同名进程。</p>
+<p>正常版本行是 <code>agent-bridge 0.18.0</code>。状态返回模式、进程编号与端口时先核对归属。<code>stopped</code> 与状态码 3 说明桌面服务通道未找到可用实例，不保证浏览器脚本或其他 Python 进程已退出。<code>conflict</code> 与状态码 4 说明归属、权限或端口存在冲突，先确认原启动方式，不要直接结束同名进程。</p>
 <h3 id="care-2">怎样安全停机</h3>
 <ol>
 <li>先停掉新的提交和素材导入，核对已有任务的编号与状态。处理群聊采集箱尚未保存的候选，保存需要的草稿。不要用“清空等待队列”代替停止 Studio。</li>
@@ -288,7 +293,7 @@ $a.Hash -eq $b.Hash</code></pre>
 </ul>
 <p>源码保留协议需要的回环、绑定及网段常量、默认产品端口、公共站点标识和保留示例地址。它们不是特定部署的配置。测试中的图片、标识和鉴权样例由测试构造。</p>
 <h3 id="security-5">反馈问题</h3>
-<p>普通问题只附版本、包类型、最短复现和脱敏错误。敏感问题优先用仓库的私密漏洞报告功能（若已启用）或维护者公布的私密渠道；没有渠道时先请求联系方法。不要在公开 Issue 中附带配置、个人路径、原图、密钥或可重用的访问材料。</p></section><section id="ai"><a class="back" href="#home">回到首页 ↑</a><h2>给本地 AI 的使用与维护指南 · Bridge Studio 0.17.0</h2><div class="toc"><a href="#ai-1">给助手的三种任务说明</a><a href="#ai-2">先识别包类型和边界</a><a href="#ai-3">最短可验证示例：只查插件</a><a href="#ai-4">让程序调用网关</a><a href="#ai-5">如何选对能力</a><a href="#ai-6">结果未知时怎样处理</a><a href="#ai-7">维护源码时先读哪些文件</a><a href="#ai-8">最终给使用者的答复</a></div><p>先明确是<strong>操作现有实例</strong>，还是<strong>维护开源代码</strong>。前者在指定副本使用标准流网关，后者在干净源码或测试副本工作。不要为回答“怎样做”擅自执行写入，也不要为了读取插件状态启动 Web 服务、访问真实账号或连接生成后端。</p>
+<p>普通问题只附版本、包类型、最短复现和脱敏错误。敏感问题优先用仓库的私密漏洞报告功能（若已启用）或维护者公布的私密渠道；没有渠道时先请求联系方法。不要在公开 Issue 中附带配置、个人路径、原图、密钥或可重用的访问材料。</p></section><section id="ai"><a class="back" href="#home">回到首页 ↑</a><h2>给本地 AI 的使用与维护指南 · Bridge Studio 0.18.0</h2><div class="toc"><a href="#ai-1">给助手的三种任务说明</a><a href="#ai-2">先识别包类型和边界</a><a href="#ai-3">最短可验证示例：只查插件</a><a href="#ai-4">让程序调用网关</a><a href="#ai-5">如何选对能力</a><a href="#ai-6">结果未知时怎样处理</a><a href="#ai-7">维护源码时先读哪些文件</a><a href="#ai-8">最终给使用者的答复</a></div><p>先明确是<strong>操作现有实例</strong>，还是<strong>维护开源代码</strong>。前者在指定副本使用标准流网关，后者在干净源码或测试副本工作。不要为回答“怎样做”擅自执行写入，也不要为了读取插件状态启动 Web 服务、访问真实账号或连接生成后端。</p>
 <h3 id="ai-1">给助手的三种任务说明</h3>
 <ul>
 <li><strong>只读检查</strong>：请先确认这份 Studio 的版本和包类型，用本地网关列出已加载插件和开放能力。只报告图库、工作台和入库是否可用；不读配置、图片或令牌，不联网，不提交。</li>
@@ -362,10 +367,11 @@ print(sum(row[&#x27;exposed&#x27;] is True for row in rows))</code></pre>
 <li>失败时读取 <code>error.code</code> 和 <code>error.hint</code>。<code>invalid_json</code> 检查 UTF-8、重复键与结构；<code>duplicate_id</code> 为同批 ID 重复；<code>bad_param</code> 回查 <code>inputs</code>；<code>output_too_large</code> 用更小的只读分页。写入类调用出现结果不明时先对账。</li>
 <li>需要联系 ComfyUI 的能力仅接受本机回环目标；外发翻译另有确认要求。<code>read</code> 描述操作类型，不保证完全离线。不要把原始响应直接写入公开日志。</li>
 </ul></section><section id="view"><a class="back" href="#home">回到首页 ↑</a><h2>内置查看器</h2><p>拖入自备图片，查看原图和分组元数据。需要编辑时把可识别的字段发送到工作台，并在那里确认覆盖范围；关页、换图后重新发起，不依赖旧页面返回的结果。复制字段、回填草稿和正式入库是三件事。</p>
-<p>需要留存时，使用<a href="#intake">入库</a>选择目标。图像缺少生成信息时，不会仅凭像素恢复出原始工作流。</p></section><section id="intake"><a class="back" href="#home">回到首页 ↑</a><h2>入库与内容去重</h2><p>先扫描，再写入。核对图片身份、正负词、画风、模型和目标库。临时扫描返回的上传标识只用于后续确认；切换输入后重新扫描。可以只存提示词、只存画风或同时保存。未选择目标时不要把扫描视为归档完成。</p>
+<p>需要留存时，使用<a href="#intake">入库</a>选择目标。图像缺少生成信息时，不会仅凭像素恢复出原始工作流。</p></section><section id="intake"><a class="back" href="#home">回到首页 ↑</a><h2>画风档案库与内容去重</h2><p>先扫描，再写入。核对图片身份、正负词、画风、模型和目标库。临时扫描返回的上传标识只用于后续确认；切换输入后重新扫描。可以只存提示词、只存画风或同时保存；画风档案卡片支持一键生成工作流配方（<code>style</code> 插件）。未选择目标时不要把扫描视为归档完成。</p>
 <p>统一资源用内容 SHA-256 识别原图，分别管理集合引用、索引与小尺寸预览。兼容 JSON 或 Markdown 导出是额外结果；某个导出失败时，先查统一记录再决定补哪一步。首次使用可在插件数据目录建立默认库，不依赖既有资料。变更存储位置不会自动迁移外部文件。</p>
-<p>查看器和节点通过公开接口对接。开发时用 <code>intake</code> 作为明确提供方，避免名称相同的能力被错误路由。独立服务 <code>standalone.py</code> 默认只监听回环并要求同源 JSON 请求；如显式加 <code>--allow-remote</code> 绑定非回环地址，该服务没有内置账号认证，需自行加网络访问控制。详见<a href="#use">操作手册</a>。</p></section><section id="style"><a class="back" href="#home">回到首页 ↑</a><h2>画风与覆盖</h2><p>画风把提示词、LoRA 栈和参数组合在一起。选择已有画风时先查看继承内容与本次覆盖值，检查是否已在工作流中设置相同模型，避免重复叠加。确认前分开核对模型权重和 CLIP 权重，零值不是缺失。</p>
-<p>撤销编辑不等于撤销已提交的队列任务。若要按本地索引选模型并组织画风组合，请看 <a href="#lora">LoRA 中心</a>。</p></section><section id="workflow"><a class="back" href="#home">回到首页 ↑</a><h2>工作流工具</h2><p>先导入自备工作流（UI 或 API JSON），再分析节点、选择要暴露的输入、定义字段映射，最后预览运行参数。UI JSON 存储画布布局，API JSON 描述提交图；二者不要仅靠改名互换。转换时如缺少节点信息，先核对目标 ComfyUI 的插件和模型。</p>
+<p>查看器和节点通过公开接口对接。开发时用 <code>intake</code> 作为明确提供方，避免名称相同的能力被错误路由。独立服务 <code>standalone.py</code> 默认只监听回环并要求同源 JSON 请求；如显式加 <code>--allow-remote</code> 绑定非回环地址，该服务没有内置账号认证，需自行加网络访问控制。详见<a href="#use">操作手册</a>。</p></section><section id="style"><a class="back" href="#home">回到首页 ↑</a><h2>工作流配方（参数快照）与覆盖</h2><p>工作流配方把提示词、LoRA 栈和参数组合成一条可切换的参数快照。选择已有配方时先查看继承内容与本次覆盖值，检查是否已在工作流中设置相同模型，避免重复叠加。确认前分开核对模型权重和 CLIP 权重，零值不是缺失。</p>
+<p>画风档案库（<code>intake</code>）里的档案可通过「生成配方」一键写入当前默认工作流的工作流配方（只写 <code>style.json</code>，不修改工作流 defaults）；之后在本面板点卡片切换或撤销。</p>
+<p>撤销编辑不等于撤销已提交的队列任务。若要按本地索引选模型并组织配方组合，请看 <a href="#lora">LoRA 中心</a>。</p></section><section id="workflow"><a class="back" href="#home">回到首页 ↑</a><h2>工作流工具</h2><p>先导入自备工作流（UI 或 API JSON），再分析节点、选择要暴露的输入、定义字段映射，最后预览运行参数。UI JSON 存储画布布局，API JSON 描述提交图；二者不要仅靠改名互换。转换时如缺少节点信息，先核对目标 ComfyUI 的插件和模型。</p>
 <p>工作流可能带有绝对路径、文本和外部资源引用。分享前单独审查。维护者用宿主工作流事务接口保存，不能直接覆写别人的工作流。运行前对最终图做预检，排队后用任务编号核对结果。</p></section><section id="lora"><a class="back" href="#home">回到首页 ↑</a><h2>LoRA 中心 1.0.0</h2><p>在设置中选择自己的模型目录，先建本地索引，再按需核对来源。文件名相近不代表版本相同；先查摘要、来源页和兼容底模。外部站点检索、安装文件和本机管理器同步是独立操作。管理器没有连接时仍可使用本地索引。</p>
 <p>从选择结果组合画风并发送到草稿，核对权重和重复项再决定是否运行。草稿可撤回，不会自动移除已安装文件。原有 LoRA 页面管理默认栈，不是同一个索引。升级前另存模型、索引、插件 KV 和画风库。</p></section><section id="civitai"><a class="back" href="#home">回到首页 ↑</a><h2>Civitai 中心 1.0.0</h2><p>需要宿主 0.14.0 或兼容版本。检索作品后在详情页核对提示词、模型与来源。匿名响应可能只有图片或部分参数；没有提示词时不能把候选当作完整配方。镜像可选，不用于官方账号操作。仅在本机管理员界面设置账号，按需选择代理；记住密钥依赖当前 Windows 用户的保护机制。</p>
 <ul>
@@ -470,8 +476,8 @@ $py = Join-Path $pythonHome &#x27;python.exe&#x27;
 $packages = Join-Path $pythonHome &#x27;packages&#x27;
 $sdk = Read-Host &#x27;已核验的平铺 WebView2 SDK 目录&#x27;
 $out = Read-Host &#x27;源码外独立空目录&#x27;
-$sourceZip = Join-Path $out &#x27;BridgeStudio-v0.17.0-source.zip&#x27;
-$portableZip = Join-Path $out &#x27;BridgeStudio-v0.17.0-win64.zip&#x27;
+$sourceZip = Join-Path $out &#x27;BridgeStudio-v0.18.0-source.zip&#x27;
+$portableZip = Join-Path $out &#x27;BridgeStudio-v0.18.0-win64.zip&#x27;
 &amp; $py -I -B -X utf8 tools/build_manual.py
 if ($LASTEXITCODE) { throw &#x27;请同步离线手册&#x27; }
 &amp; $py -I -B -X utf8 tools/source_release.py --check
@@ -536,7 +542,18 @@ if ($LASTEXITCODE) { throw &#x27;插件校验失败&#x27; }
 </table>
 <p>Python 包的许可路径相对 <code>runtime/packages</code> 下各包的 <code>.dist-info</code> 目录，同目录含 <code>METADATA</code>。certifi 的 Python 源文件和 CA 集随包以可读形式提供，另见<a href="https://pypi.org/project/certifi/2026.10.19/">对应版本及源码分发</a>与 <a href="https://www.mozilla.org/MPL/2.0/">MPL 2.0 正文</a>。修改受 MPL 约束的文件再分发时应按该许可提供对应源码及通知。对 Apache 许可文件的修改须醒目标明。升级任何依赖都应重查分发条件及新增的原生库。</p>
 <p><a href="tools/runtime-win64.json">运行时锁</a>和<a href="companions/desktop/build.py">桌面构建器</a>固定具体文件摘要，不替代来源认证。Node.js、构建工具、可选二维码库、ComfyUI、模型、AstrBot、第三方服务及作品不随包分发，分别适用各自的许可或使用条款。</p>
-<p>源码的 <code>requirements.txt</code> 固定了上表六个 Python 运行依赖的版本。可选二维码组件不在这份锁定清单中；跨平台的二进制文件不保证相同。</p></section><section id="changes"><a class="back" href="#home">回到首页 ↑</a><h2>版本变更</h2><div class="toc"><a href="#changes-1">0.17.0</a><a href="#changes-2">0.16.1</a><a href="#changes-3">0.16.0</a><a href="#changes-4">0.15.0</a><a href="#changes-5">0.14.0</a></div><h3 id="changes-1">0.17.0</h3>
+<p>源码的 <code>requirements.txt</code> 固定了上表六个 Python 运行依赖的版本。可选二维码组件不在这份锁定清单中；跨平台的二进制文件不保证相同。</p></section><section id="changes"><a class="back" href="#home">回到首页 ↑</a><h2>版本变更</h2><div class="toc"><a href="#changes-1">0.18.0</a><a href="#changes-2">0.17.0</a><a href="#changes-3">0.16.1</a><a href="#changes-4">0.16.0</a><a href="#changes-5">0.15.0</a><a href="#changes-6">0.14.0</a></div><h3 id="changes-1">0.18.0</h3>
+<ul>
+<li>后端巨石拆分（保持原路径与私有符号兼容的薄门面）：<code>intake_core/libraries.py</code> 拆为 <code>lib_io</code> / <code>lib_md</code> / <code>lib_dedupe</code> / <code>lib_registry</code> / <code>lib_styles</code> / <code>lib_prompts</code>；<code>intake_core/api.py</code> 拆为 <code>api_ingest</code> / <code>api_catalog</code> / <code>api_export</code>（测试对 <code>api.*</code> 的 monkeypatch 通过门面动态转发继续生效）；<code>extractor/terminal_core/store.py</code> 拆为 <code>store_core</code> / <code>store_volumes</code> / <code>store_search</code> / <code>store_settings</code> / <code>store_migrate</code> mixin；新增共享媒体底座 <code>agentbridge.media_meta</code>（有界容器读取、EXIF 子 IFD、图片尺寸、有限解压），gallery 直接复用、intake 宿主内可选复用并保留独立回退。</li>
+<li>前端公共 SDK 与多脚本拆分：新增 <code>web/static/bridge-sdk.js</code>（<code>esc</code> / <code>safeUrl</code> / <code>safeOpen</code> / <code>api</code> 超时与 401 处理 / <code>createPoller</code> / <code>stopAllPollers</code> / <code>BridgeChannel</code>）；intake 与 extractor 的 <code>app.js</code> 拆为多份普通 <code>&lt;script&gt;</code>（不使用 ES Module），保留 Node vm 测试入口；<code>style</code> 页面改用 <code>BridgeChannel</code> 通知宿主，不再穿透 <code>window.parent.document/state</code>；主界面与插件统一 401 停止轮询；<code>toolflow</code> 与 <code>workflow</code> 补齐请求序号；查看器临时 object URL 释放。</li>
+<li>ComfyUI 进阶图结构：<code>toolflow_core/uiconvert.py</code> 支持 <strong>Subgraph 递归展平</strong>（外部链接重接、实例 widgets 常量经 PrimitiveNode 注入、多层嵌套与循环/深度保护）、<strong>rgthree Context / Context Big 字段路由与上下文级联</strong>，并在解析前展平子图以正确收集 <code>object_info</code> 类；<code>tools/ui2api.py</code> 改为复用同一转换器；<code>analyzer</code> 与 <code>setup.auto_fields</code> 为 <code>LoadVideo</code> / <code>VHS_LoadVideo</code> / <code>VHS_VideoCombine</code> 等视频工作流推断一等可编辑字段（视频源、帧率、帧数、缩放、输出格式/前缀/CRF 等）。</li>
+<li>图库与性能：<code>gallery</code> 快照新增轻量文件树变更签名（目录 mtime + 媒体文件大小/mtime），首页优先复用 <code>latest_snapshot()</code> 且新出图/回收会立即失效；显式 <code>snapshot</code> 仍可固定分页视图；SQLite 迁移新增 <code>tree_signature</code> 列。</li>
+<li>术语与界面收敛：<code>style</code> 定名为「工作流配方（参数快照）」，<code>intake</code> 定名为「画风档案库」；新增从画风档案一键生成工作流配方（<code>POST /api/style/from_archive</code>，写入 <code>style.json</code>、绑定默认/指定工作流并保留 LoRA 双权重与正负提示词）；设置页插件列表按「核心底座模块（13）」与「扩展工作台（13）」分组，导航分组改称「扩展工作台」；文档与 README 同步分组与术语。</li>
+<li>插件版本：intake 1.8.0、extractor 2.4.0、toolflow 0.6.0、style 1.2.0、gallery 2.1.0；intake/gallery 最低宿主版本 0.18.0。</li>
+<li>子代审计修正：rgthree Context 支持真实 <code>base_ctx</code>/<code>context</code>/<code>ctx</code> 级联并忽略 muted 上游、Context 列表 widgets 读取；Subgraph 常量映射只按显式 widget 元数据定位、外层 mute 强制覆盖内部 bypass 与合成节点、展平后重建 <code>outputs[].links</code>；工作流配方接口校验 LoRA/采样参数并限定本机管理员浏览器；QQInbox 401 停止轮询，其余外开链接统一 <code>BridgeSDK.safeOpen</code>；intake 门面 patch 同步到子模块并保留旧导入符号；补齐树签名迁移/Context/Subgraph/配方拒绝用例。</li>
+<li>回归：Python 542 / JS 129 / 语法 41，0 跳过；新增 <code>tests/bridge-sdk.test.cjs</code>、<code>tests/test_style_recipe.py</code> 与 Subgraph/Context/视频字段/静态门禁用例。新增 <code>tests/bridge-sdk.test.cjs</code>、<code>tests/test_style_recipe.py</code> 与 Subgraph/Context/视频字段/静态门禁用例。</li>
+</ul>
+<h3 id="changes-2">0.17.0</h3>
 <ul>
 <li>SQLite 与并发底座：新增 <code>agentbridge.sqlite_util</code>（非只读 WAL、<code>busy_timeout=10000</code>、显式 <code>immediate_tx</code>、进程内 <code>(path, ino)</code> 单次 schema 初始化；只读连接不启用 WAL、连接即开即关）并迁移 civitai_hub / annotations / gallery；新增 <code>agentbridge.filelock</code> 与 <code>agentbridge.win_dpapi</code>（合并 Civitai 与收藏翻译的重复 DPAPI 实现）；依赖新宿主的插件最低版本提升到 0.17.0。</li>
 <li>Blue Buzz：账本连接超时从 0 调为 5s，建表移出 <code>BEGIN IMMEDIATE</code> 写事务；新增仅由管理员手动触发的 <code>/api/civitai_hub/buzz/reconcile</code> 对账接口（只读 <code>_proof()</code> 核对陈旧 pending/unknown，绝不做后台自动重发）。</li>
@@ -545,7 +562,7 @@ if ($LASTEXITCODE) { throw &#x27;插件校验失败&#x27; }
 <li>界面与工程：intake 宿主嵌入态隐藏“生图/图库”Tab（standalone 保持完整）；设置页折叠旧字段编辑器并深链工作流工具台；查看器卸载释放临时 object URL；新增 <code>tests/test_static_gates.py</code> 静态门禁与 <code>tests/test_core_utils.py</code> 公共底座回归。</li>
 <li>回归：Python 522 / JS 123 / 语法 30，0 跳过。报告阶段 3/4 中巨石模块拆分、前端 BridgeSDK 多文件化与 ComfyUI Subgraph/rgthree Context 支持未在本轮实施（需更大范围回归与真实工作流夹具）。</li>
 </ul>
-<h3 id="changes-2">0.16.1</h3>
+<h3 id="changes-3">0.16.1</h3>
 <ul>
 <li>安全加固：ComfyUI 伴随节点校验真实 TCP 对端 IP、拒绝反代头、写接口要求同源 Origin、框架地址只接受回环 IP 字面量与热重载互斥；intake 独立服务新增会话 Token（<code>?t=</code>/Cookie/<code>X-Intake-Token</code>）、并发上限和安全响应头；<code>viewer_exe</code>/<code>register_legacy</code> 不再允许通过 HTTP 修改；导出仅限回环并移除 state 内部配置；PNG 压缩块有界解压。</li>
 <li>Web 纵深：9 个插件页与登录页补齐 CSP，HTTP 头按路由分层下发（主页面保留内联脚本 sha256）；画风页/收藏页内联脚本与样式外置；<code>.js</code>/<code>.css</code>/<code>.html</code>/<code>.json</code> MIME 固定不受 Windows 注册表影响；<code>local_browser_only</code> 增加反代头与 <code>Sec-Fetch-Site</code> 校验，带 Cookie 的 POST 必须带同源 <code>Origin</code>/<code>Referer</code>。</li>
@@ -554,7 +571,7 @@ if ($LASTEXITCODE) { throw &#x27;插件校验失败&#x27; }
 <li>稳定性：<code>batch</code> 补 <code>cancelled</code> 终态、视频输出、未提交 pending 不再死等与 <code>gen_picks</code> 上限；ComfyUI 客户端动态路径 URL 编码、探测禁重定向、图片宽限期从首次见到 <code>history</code> 起算；intake 缩略图回退导入加锁；extractor 路径导入补大小上限。</li>
 <li>回归：Python 513 / JS 123 / 语法 30，0 跳过。SQLite 并发底座与性能热点重构仍按原报告排期在 0.17.0 处理。</li>
 </ul>
-<h3 id="changes-3">0.16.0</h3>
+<h3 id="changes-4">0.16.0</h3>
 <ul>
 <li>工作流导入体验重做：首次设置向导与工作流工具台支持选择/拖入 <code>.json</code> 工作流文件，设置向导新增文本上传通道；工作流 id 可留空按文件名自动生成；工具台把「预览（不写入）」与「导入并写入」明确分开并结构化展示重复/错误/缺失节点。</li>
 <li>ComfyUI 目录发现扩展到 <code>Downloads</code>、<code>Desktop</code>、<code>Documents</code> 及 OneDrive 变体的有界浅层扫描（深度、目录数与时间上限），向导新增手动目录扫描按钮和截断提示。</li>
@@ -563,14 +580,14 @@ if ($LASTEXITCODE) { throw &#x27;插件校验失败&#x27; }
 <li>工具台导入后端按节点类缓存 <code>object_info</code>、预览与导入复用同一次解析转换，移除对完整 <code>/object_info</code> 的重复拉取与不稳定中文告警判断；<code>api_workflows</code> 不再静默吞掉 <code>object_info</code> 错误。</li>
 <li>重写 GitHub 主页 README，补充功能总览、架构图、工作流导入指南、26 插件矩阵、安全模型与文档导航。</li>
 </ul>
-<h3 id="changes-4">0.15.0</h3>
+<h3 id="changes-5">0.15.0</h3>
 <ul>
 <li>安全加固：压缩后继续保留令牌/会话边界，修复首设接口、图库导出、队列任务详情和 LoRA 预览的只读/越权泄露面；移除任意脚本回退执行、收紧独立入库服务、伴随 ComfyUI 节点路由（仅本机同源、回环 Studio 地址、响应上限）、升级包校验与回滚、统一入口安全路径。</li>
 <li>资源与稳定性：主 Web 服务启用 HTTP/1.1、静态 ETag/流式发送，限制内存缓存/会话/失败记录增长；修正 WebSocket <code>wss://</code>、帧缓冲与元数据嗅探复杂度，压缩工作流删除暂存、截断批次历史并复用 Civitai 预览。</li>
 <li>正确性：工作流描述非对象容错、参数有限数与类型校验、工作流删除/改名/恢复事务回滚与错误上报、样式/预设/入库注册表并发锁、批处理池路径校验、工具台编辑器与调用白名单、前端超时/401/轮询竞态与 CSP/iframe 沙箱。</li>
 <li>文档：更新桌面端口核对方式、局域网启动说明、插件开发清单、依赖与第三方声明、卸载范围表述与 Agent 网关批量响应上限说明。</li>
 </ul>
-<h3 id="changes-5">0.14.0</h3>
+<h3 id="changes-6">0.14.0</h3>
 <ul>
 <li>源码和 Windows 便携包在根目录内置中文离线手册和给本地 AI 的纯文本指南。补充日常操作、插件速查、备份迁移、排障、网关调用和开发维护说明。</li>
 </ul>

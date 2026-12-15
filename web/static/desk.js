@@ -172,8 +172,31 @@ function receiveLora(source,data){
   switchPage('gen'); toast('LoRA 已填入草稿，未提交 · 可撤回');
   reply({type:'bridge.lora.result',ok:true});
 }
+function receiveHost(data){
+  const panels=window.agentBridgePanels, frame=$('#panelFrame'), host=$('#panelHost');
+  if(!panels || panels.current()!=='style' || !frame || frame.hidden || !host || host.hidden)return;
+  const path='/plugin/style/';
+  if(frame.dataset.panelUrl!==path || !frame.contentDocument ||
+     frame.contentDocument.URL!==location.origin+path)return;
+  const workflow=data && typeof data.workflow==='string' ? data.workflow.trim() : '';
+  if(!workflow || workflow.length>128)return;
+  const select=typeof selectWf==='function' ? selectWf : window.selectWf;
+  if(typeof select!=='function')return;
+  const keys=Array.isArray(data.param_keys)
+    ? data.param_keys.filter(k=>typeof k==='string').slice(0,200) : [];
+  const posEl=$('#positive'), negEl=$('#negative');
+  const keepPos=posEl?posEl.value:null, keepNeg=negEl?negEl.value:null;
+  Promise.resolve(select(workflow)).then(()=>{
+    try{
+      const slot=(state.detail && state.detail.prompt_slot) || 'positive';
+      if(posEl && keepPos && keys.indexOf(slot)<0)posEl.value=keepPos;
+      if(negEl && keepNeg && keys.indexOf('negative')<0)negEl.value=keepNeg;
+    }catch(e){/* 主面板结构变化：忽略 */}
+  }).catch(()=>{});
+}
 window.addEventListener('message',e=>{
   if(e.origin!==location.origin || e.source!==$('#panelFrame').contentWindow)return;
+  if(e.data?.type==='bridge.host')receiveHost(e.data);
   if(e.data?.type==='bridge.edit')receiveEdit(e.data);
   if(e.data?.type==='bridge.lora.request' || e.data?.type==='bridge.lora') receiveLora(e.source,e.data);
 });

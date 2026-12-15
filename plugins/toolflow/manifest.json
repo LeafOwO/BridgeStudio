@@ -1,7 +1,7 @@
 {
   "id": "toolflow",
   "name": "工作流工具台",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "api": 2,
   "min_framework_version": "0.5.0",
   "entry": "plugin.py",

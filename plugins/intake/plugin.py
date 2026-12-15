@@ -607,8 +607,8 @@ def _register_commands(ctx) -> None:
     def register(sub, root):
         parser = sub.add_parser(
             "intake",
-            help="图片入库：元数据解析 / 一键入库 / 画风与提示词浏览",
-            description="图片入库工作台：解析 ComfyUI/A1111 元数据，导入 prompt-json / style-md，浏览并复制。",
+            help="画风档案库：元数据解析 / 一键入库 / 画风与提示词浏览",
+            description="画风档案库工作台：解析 ComfyUI/A1111 元数据，导入 prompt-json / style-md，浏览并复制。",
         )
         commands = parser.add_subparsers(
             dest="intake_cmd",
@@ -754,7 +754,7 @@ def setup(ctx):
     _register_routes(ctx)
     ctx.register_static("/plugin/intake", "static")
     # 导航面板：id 必须等于 plugin_id，URL 由框架固定为 /plugin/<id>/（plugins.py:245-275）
-    ctx.register_panel({"id": "intake", "title": "图片入库", "icon": "▣", "order": 20})
+    ctx.register_panel({"id": "intake", "title": "画风档案库", "icon": "▣", "order": 20})
     if hasattr(ctx, "register_capability"):
         from .capabilities import register_capabilities
 

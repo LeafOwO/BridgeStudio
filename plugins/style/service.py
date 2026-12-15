@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 import os
 import tempfile
 import threading
@@ -465,6 +466,170 @@ def define_style(
 
 
 @_locked
+def recipe_from_archive(payload: dict) -> dict:
+    """从画风档案（intake style-md）一键生成工作流配方（参数快照）。
+
+    只写 style.json，不修改工作流 defaults；之后可在「工作流配方」面板一键切换/撤销。
+    未指定 workflow 时绑定到当前默认工作流；没有默认工作流则明确报错。
+    """
+    from agentbridge import plugins
+    if not plugins.can_write():
+        raise CliError("forbidden", "只读账号不能生成工作流配方")
+    payload = payload if isinstance(payload, dict) else {}
+    workflow = payload.get("workflow")
+    if workflow is not None and not isinstance(workflow, str):
+        raise CliError(E_BAD_PARAM, "workflow 必须是字符串")
+    workflow = str(workflow or "").strip()
+    if not workflow:
+        workflow = str(config.load().get("default_workflow") or "").strip()
+    if not workflow:
+        raise CliError(
+            E_BAD_PARAM,
+            "没有绑定工作流，无法生成配方",
+            hint="先在创作台选择工作流，或在请求里指定 workflow。",
+        )
+    spec = registry.get(workflow)
+    known = {str(f.get("key") or "") for f in (spec.get("fields") or []) if isinstance(f, dict)}
+
+    def number(raw, label, *, minimum=None, maximum=None, integer=False):
+        if isinstance(raw, bool):
+            raise CliError(E_BAD_PARAM, f"{label} 必须是数值")
+        try:
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            raise CliError(E_BAD_PARAM, f"{label} 必须是数值") from None
+        if not math.isfinite(value):
+            raise CliError(E_BAD_PARAM, f"{label} 必须是有限数值")
+        if minimum is not None and value < minimum:
+            raise CliError(E_BAD_PARAM, f"{label} 不能小于 {minimum}")
+        if maximum is not None and value > maximum:
+            raise CliError(E_BAD_PARAM, f"{label} 不能大于 {maximum}")
+        if integer:
+            if value != int(value):
+                raise CliError(E_BAD_PARAM, f"{label} 必须是整数")
+            return int(value)
+        return value
+
+    def text_value(raw, label, limit=500000):
+        if raw is None:
+            return ""
+        if not isinstance(raw, str):
+            raise CliError(E_BAD_PARAM, f"{label} 必须是文本")
+        if len(raw) > limit or "\x00" in raw:
+            raise CliError(E_BAD_PARAM, f"{label} 过长或含非法字符")
+        return raw
+
+    def select_value(raw, label):
+        if not isinstance(raw, str) or not raw.strip() or len(raw) > 128 or not raw.strip().isprintable():
+            raise CliError(E_BAD_PARAM, f"{label} 必须是 1..128 个可打印字符")
+        return raw.strip()
+
+    raw_loras = payload.get("loras")
+    if raw_loras is None:
+        raw_loras = payload.get("all_loras")
+    if raw_loras is None:
+        raw_loras = []
+    if not isinstance(raw_loras, list):
+        raise CliError(E_BAD_PARAM, "loras 必须是数组")
+    if len(raw_loras) > 128:
+        raise CliError(E_BAD_PARAM, "loras 最多 128 条")
+    entries = []
+    for raw in raw_loras:
+        if not isinstance(raw, dict):
+            raise CliError(E_BAD_PARAM, "loras 条目必须是对象")
+        name_raw = raw.get("name")
+        if not isinstance(name_raw, str):
+            raise CliError(E_BAD_PARAM, "LoRA 名称必须是字符串")
+        name_raw = name_raw.strip()
+        if not name_raw or len(name_raw) > 512 or any(ord(ch) < 32 for ch in name_raw):
+            raise CliError(E_BAD_PARAM, "LoRA 名称不合法")
+        active = raw.get("active", True)
+        if not isinstance(active, bool):
+            raise CliError(E_BAD_PARAM, "LoRA active 必须是布尔值")
+        if not active:
+            continue
+        strength = number(raw.get("strength", raw.get("model_weight", 1.0)),
+                          "LoRA 模型权重", minimum=-100, maximum=100)
+        clip_raw = raw.get("clip_strength", raw.get("clipStrength", raw.get("clip_weight", strength)))
+        clip = number(clip_raw, "LoRA CLIP 权重", minimum=-100, maximum=100)
+        entries.append({
+            "name": name_raw,
+            "strength": strength,
+            "clipStrength": clip,
+            "active": True,
+        })
+    try:
+        parsed_stack = registry.parse_lora_specs(entries)
+    except CliError:
+        raise
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise CliError(E_BAD_PARAM, f"LoRA 栈无效：{exc}") from None
+    stack = registry.dump_lora_specs(parsed_stack)
+
+    data = _load()
+    title_raw = payload.get("title", payload.get("name", "画风档案"))
+    if title_raw is None:
+        title_raw = "画风档案"
+    if not isinstance(title_raw, str):
+        raise CliError(E_BAD_PARAM, "title 必须是字符串")
+    cleaned_title = "".join(" " if ord(ch) < 32 else ch for ch in title_raw)
+    base = cleaned_title.strip()[:80].strip() or "画风档案"
+    recipe_name = base
+    suffix = 2
+    while recipe_name in data:
+        recipe_name = f"{base} {suffix}"
+        suffix += 1
+
+    params = {}
+    positive = text_value(payload.get("positive"), "positive")
+    if positive.strip():
+        slot = str(spec.get("prompt_slot") or "")
+        if slot and slot in known:
+            params[slot] = positive
+    negative = text_value(payload.get("negative"), "negative")
+    if negative.strip() and "negative" in known:
+        params["negative"] = negative
+
+    sampler = payload.get("sampler")
+    if sampler is not None and not isinstance(sampler, dict):
+        raise CliError(E_BAD_PARAM, "sampler 必须是对象")
+    validated = {}
+    if isinstance(sampler, dict):
+        if sampler.get("steps") is not None:
+            validated["steps"] = number(sampler.get("steps"), "steps",
+                                        minimum=1, maximum=10000, integer=True)
+        if sampler.get("cfg") is not None:
+            validated["cfg"] = number(sampler.get("cfg"), "cfg", minimum=0, maximum=1000)
+        chosen_sampler = sampler.get("sampler_name")
+        if chosen_sampler is None:
+            chosen_sampler = sampler.get("sampler")
+        if chosen_sampler is not None:
+            validated["sampler_name"] = select_value(chosen_sampler, "sampler_name")
+        if sampler.get("scheduler") is not None:
+            validated["scheduler"] = select_value(sampler.get("scheduler"), "scheduler")
+        if sampler.get("denoise") is not None:
+            validated["denoise"] = number(sampler.get("denoise"), "denoise",
+                                          minimum=0, maximum=10)
+    for key, value in validated.items():
+        if key in known and key not in params:
+            params[key] = value
+
+    item = {"workflow": workflow, "lora": stack, "created": int(time.time())}
+    if params:
+        item["params"] = params
+    data[recipe_name] = item
+    _save(data)
+    source = payload.get("file") or payload.get("source") or ""
+    return {
+        "name": recipe_name,
+        "workflow": workflow,
+        "lora_count": len(stack),
+        "params": sorted(params),
+        "source": str(source)[:512] if isinstance(source, str) else "",
+    }
+
+
+@_locked
 def delete_style(name: str) -> dict:
     data = _load()
     if name not in data:
@@ -770,6 +935,13 @@ def _api_delete(query, body):
     return delete_style(name)
 
 
+def _api_from_archive(query, body):
+    return recipe_from_archive(body or {})
+
+
+_api_from_archive.local_browser_only = True
+
+
 def register_routes(ctx) -> None:
     ctx.register_route("GET", "/api/style/list", _api_list)
     ctx.register_route("GET", "/api/style/text", lambda query: style_text({'name': _q(query, 'name')}))
@@ -778,3 +950,4 @@ def register_routes(ctx) -> None:
     ctx.register_route("POST", "/api/style/undo", _api_undo)
     ctx.register_route("POST", "/api/style/save", _api_save)
     ctx.register_route("POST", "/api/style/delete", _api_delete)
+    ctx.register_route("POST", "/api/style/from_archive", _api_from_archive)

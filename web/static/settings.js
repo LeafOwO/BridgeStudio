@@ -1,32 +1,45 @@
 // ---------- 插件 / 网络 ----------
+// 26 个顶层插件分两组展示：13 个核心底座模块 + 13 个扩展工作台。
+const CORE_PLUGIN_IDS = new Set(['studio','setup','workflow','toolflow','prompt','style','preset','lora','batch','run','queue','models','status']);
 async function loadExtras(){
   try{
     const p=await api('/api/plugins');
     const box=$('#pluginBox');
     box.replaceChildren();
-    for (const x of (Array.isArray(p.plugins) ? p.plugins : [])){
-      const row=document.createElement('div');row.className='kv';
-      const title=document.createElement('span'), info=document.createElement('span');
-      title.textContent=x.name||x.id;
-      info.textContent=`v${x.version} · ${x.commands} 命令`;
-      const w=x.worker;
-      if(w){
-        info.textContent+=` · 独立进程 · ${w.disabled?'已停用':`占用 ${w.active}/${w.max_concurrency}`} · 连续失败 ${w.failures} 次`;
-        if(p.can_reset_workers){
-          const reset=document.createElement('button');reset.className='link';reset.textContent='重置进程';
-          reset.disabled=!!w.active;
-          reset.onclick=async()=>{
-            reset.disabled=true;
-            try{
-              await api('/api/meta/restart-worker',{method:'POST',body:JSON.stringify({plugin:x.id})});
-              toast('已重置，下次调用将重新启动该插件');
-            }catch(e){ toast(e.message); }
-            finally{ await loadExtras(); }
-          };
-          info.append(' ',reset);
+    const plugins = Array.isArray(p.plugins) ? p.plugins : [];
+    const groups = [
+      ['核心底座模块（13）', x => CORE_PLUGIN_IDS.has(x.id)],
+      ['扩展工作台（13）', x => !CORE_PLUGIN_IDS.has(x.id)]
+    ];
+    for (const [label, match] of groups){
+      const rows = plugins.filter(match);
+      if(!rows.length) continue;
+      const head=document.createElement('div'); head.className='hint'; head.textContent=label;
+      box.append(head);
+      for (const x of rows){
+        const row=document.createElement('div');row.className='kv';
+        const title=document.createElement('span'), info=document.createElement('span');
+        title.textContent=x.name||x.id;
+        info.textContent=`v${x.version} · ${x.commands} 命令`;
+        const w=x.worker;
+        if(w){
+          info.textContent+=` · 独立进程 · ${w.disabled?'已停用':`占用 ${w.active}/${w.max_concurrency}`} · 连续失败 ${w.failures} 次`;
+          if(p.can_reset_workers){
+            const reset=document.createElement('button');reset.className='link';reset.textContent='重置进程';
+            reset.disabled=!!w.active;
+            reset.onclick=async()=>{
+              reset.disabled=true;
+              try{
+                await api('/api/meta/restart-worker',{method:'POST',body:JSON.stringify({plugin:x.id})});
+                toast('已重置，下次调用将重新启动该插件');
+              }catch(e){ toast(e.message); }
+              finally{ await loadExtras(); }
+            };
+            info.append(' ',reset);
+          }
         }
+        row.append(title,info);box.append(row);
       }
-      row.append(title,info);box.append(row);
     }
     for (const failure of (Array.isArray(p.errors) ? p.errors : [])){
       const line=document.createElement('div');line.className='hint';line.style.color='var(--err)';
@@ -277,6 +290,8 @@ $('#feSave').onclick = feSave;
 $('#feOpenToolflow').onclick = () => {
   if (window.agentBridgePanels && typeof window.agentBridgePanels.open === 'function') {
     window.agentBridgePanels.open('toolflow');
+  } else if (window.BridgeSDK && window.BridgeSDK.safeOpen) {
+    window.BridgeSDK.safeOpen('/plugin/toolflow/');
   } else {
     window.open('/plugin/toolflow/', '_blank', 'noopener,noreferrer');
   }

@@ -1,8 +1,16 @@
 // ---------- 状态（单飞 + 隐藏页退避 + 错误指数退避） ----------
 const pollSt = {busy:false, timer:0, fail:0};
+let authStopped = false;
+if(typeof window !== 'undefined' && window.BridgeSDK && window.BridgeSDK.onUnauthorized){
+  window.BridgeSDK.onUnauthorized(() => {
+    authStopped = true;
+    clearTimeout(pollSt.timer);
+    clearTimeout(pollMon.timer);
+  });
+}
 function scheduleStatus(delay){
   clearTimeout(pollSt.timer);
-  if(!document.hidden) pollSt.timer = setTimeout(refreshStatus, delay);
+  if(!document.hidden && !authStopped) pollSt.timer = setTimeout(refreshStatus, delay);
 }
 function statusDelay(){
   if(launcher.busy || launcher.until) return 2000;
@@ -35,6 +43,9 @@ async function refreshStatus(){
     renderLauncher(null);
     $('#dot').className='dot off';
     if(e && e.status===401){
+      authStopped = true;
+      clearTimeout(pollSt.timer);
+      clearTimeout(pollMon.timer);
       $('#hdr').innerHTML = '<a href="/login">登录已过期，请重新登录</a>';
     }else{
       $('#hdr').textContent = e && e.code==='timeout' ? '框架响应超时' : '连不上框架';
@@ -93,7 +104,11 @@ async function checkLaunchProgress(){
 }
 async function launchComfy(){
   if(!launcher.visible||!launcher.link||launcher.busy||launcher.until)return;
-  if(launcher.online){window.open(launcher.link,'_blank','noopener,noreferrer');return;}
+  if(launcher.online){
+    if(window.BridgeSDK && window.BridgeSDK.safeOpen) window.BridgeSDK.safeOpen(launcher.link);
+    else { const win=window.open(launcher.link,'_blank','noopener,noreferrer'); if(win) win.opener=null; }
+    return;
+  }
   launcher.revision=(launcher.revision||0)+1; launcher.busy=true; launcher.message='正在检查启动条件…';renderLauncher();
   try{
     const result=await api('/api/status/launcher',{method:'POST',body:JSON.stringify({action:'start'})});
@@ -166,19 +181,24 @@ async function refreshMonitor(){
     });
     pollMon.fail = 0;
   }catch(e){
+    if(e && e.status===401){
+      authStopped = true;
+      clearTimeout(pollSt.timer);
+      clearTimeout(pollMon.timer);
+    }
     pollMon.fail = Math.min(6, pollMon.fail + 1);
   }finally{
     pollMon.busy = false;
-    if(pollMon.active || pollMon.fail) scheduleMonitor(monitorDelay());
+    if((pollMon.active || pollMon.fail) && !authStopped) scheduleMonitor(monitorDelay());
   }
 }
 
 document.addEventListener('visibilitychange', ()=>{
-  if(!document.hidden){
+  if(!document.hidden && !authStopped){
     pollSt.fail = 0; pollMon.fail = 0;
     refreshStatus();
     refreshMonitor();
-  }else{
+  }else if(document.hidden){
     clearTimeout(pollSt.timer);
     clearTimeout(pollMon.timer);
   }

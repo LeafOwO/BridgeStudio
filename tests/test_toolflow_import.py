@@ -446,6 +446,271 @@ class ToolflowImportTests(unittest.TestCase):
         ]}]}})
         self.assertEqual(mgraph["1"]["inputs"]["text"], "<lora:sub/new.safetensors:0.8:0.4>")
 
+    def _subgraph_ui(self):
+        sid = "11111111-2222-3333-4444-555555555555"
+        return {
+            "nodes": [
+                {
+                    "id": 1, "type": sid, "mode": 0,
+                    "inputs": [
+                        {"name": "text", "type": "STRING", "link": 2},
+                        {"name": "seed", "type": "INT", "link": None},
+                    ],
+                    "outputs": [{"name": "out", "type": "*", "links": [3]}],
+                    "widgets_values": ["ignored", 123],
+                    "widgets_values_named": {"text": "ignored", "seed": 123},
+                },
+                {
+                    "id": 2, "type": "CLIPTextEncode", "mode": 0, "inputs": [],
+                    "outputs": [{"name": "CONDITIONING", "type": "CONDITIONING", "links": [2]}],
+                    "widgets_values": ["hello"],
+                },
+                {
+                    "id": 3, "type": "KSampler", "mode": 0,
+                    "inputs": [{"name": "positive", "type": "CONDITIONING", "link": 3}],
+                    "outputs": [],
+                    "widgets_values": [0, "randomize", 20, 7.0, "euler", "normal", 1.0],
+                },
+            ],
+            "links": [
+                {"id": 2, "origin_id": 2, "origin_slot": 0, "target_id": 1, "target_slot": 0, "type": "STRING"},
+                {"id": 3, "origin_id": 1, "origin_slot": 0, "target_id": 3, "target_slot": 0, "type": "*"},
+            ],
+            "definitions": {"subgraphs": [{
+                "id": sid, "name": "Sub",
+                "inputNode": {"id": -10}, "outputNode": {"id": -20},
+                "inputs": [
+                    {"id": "i0", "name": "text", "type": "STRING", "linkIds": [101]},
+                    {"id": "i1", "name": "seed", "type": "INT", "linkIds": [104]},
+                ],
+                "outputs": [{"id": "o0", "name": "out", "type": "*", "linkIds": [103]}],
+                "nodes": [
+                    {
+                        "id": 10, "type": "KSampler", "mode": 0,
+                        "inputs": [
+                            {"name": "positive", "type": "CONDITIONING", "link": 102},
+                            {"name": "seed", "type": "INT", "link": 104, "widget": {"name": "seed"}},
+                        ],
+                        "outputs": [{"name": "OUT", "type": "*", "links": [103]}],
+                        "widgets_values": [0, "randomize", 20, 7.0, "euler", "normal", 1.0],
+                    },
+                    {
+                        "id": 11, "type": "CLIPTextEncode", "mode": 0,
+                        "inputs": [{"name": "text", "type": "STRING", "link": 101, "widget": {"name": "text"}}],
+                        "outputs": [{"name": "CONDITIONING", "type": "CONDITIONING", "links": [102]}],
+                        "widgets_values": ["default"],
+                    },
+                ],
+                "links": [
+                    {"id": 101, "origin_id": -10, "origin_slot": 0, "target_id": 11, "target_slot": 0, "type": "STRING"},
+                    {"id": 102, "origin_id": 11, "origin_slot": 0, "target_id": 10, "target_slot": 0, "type": "CONDITIONING"},
+                    {"id": 103, "origin_id": 10, "origin_slot": 0, "target_id": -20, "target_slot": 0, "type": "*"},
+                    {"id": 104, "origin_id": -10, "origin_slot": 1, "target_id": 10, "target_slot": 1, "type": "INT"},
+                ],
+            }]},
+        }
+
+    def test_uiconvert_flattens_subgraph_links_and_widget_constants(self):
+        ui = self._subgraph_ui()
+        before = copy.deepcopy(ui)
+        result = uiconvert.convert(ui, INFO, strict=True)
+        self.assertEqual(ui, before)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["stats"]["subgraphs"], 1)
+        self.assertEqual(result["warnings"], [])
+        graph = result["graph"]
+        self.assertEqual(set(graph), {"2", "3", "4", "5"})
+        self.assertEqual(graph["2"]["inputs"]["text"], "hello")
+        self.assertEqual(graph["5"]["inputs"]["text"], ["2", 0])
+        self.assertEqual(graph["4"]["inputs"]["positive"], ["5", 0])
+        self.assertEqual(graph["4"]["inputs"]["seed"], 123)
+        self.assertEqual(graph["3"]["inputs"]["positive"], ["4", 0])
+        self.assertEqual(importer._ui_classes(ui), ["CLIPTextEncode", "KSampler"])
+        flat = uiconvert.flatten(ui)
+        by_id = {node["id"]: node for node in flat["nodes"]}
+        for link in flat["links"]:
+            origin = by_id[link["origin_id"]]
+            slots = origin.get("outputs") or []
+            self.assertIn(link["id"], slots[link["origin_slot"]]["links"])
+        for link in flat["links"]:
+            right = by_id[link["target_id"]]["inputs"][link["target_slot"]]
+            self.assertEqual(right["link"], link["id"])
+
+    def test_uiconvert_subgraph_widget_mapping_without_socket_guess(self):
+        ui = self._subgraph_ui()
+        definition = ui["definitions"]["subgraphs"][0]
+        # 接口 0 是 promoted socket（目标槽没有 widget 元数据），接口 1 是 widget。
+        definition["nodes"][1]["inputs"][0].pop("widget", None)
+        instance = ui["nodes"][0]
+        instance["inputs"][0]["link"] = None
+        instance.pop("widgets_values_named", None)
+        instance["widgets_values"] = [777]
+        result = uiconvert.convert(ui, INFO, strict=False)
+        graph = result["graph"]
+        self.assertEqual(graph["4"]["inputs"]["seed"], 777)
+        self.assertEqual(graph["5"]["inputs"]["text"], "default")
+        self.assertNotEqual(graph["5"]["inputs"]["text"], 777)
+
+    def test_uiconvert_muted_subgraph_scope_overrides_inner_bypass(self):
+        ui = self._subgraph_ui()
+        ui["nodes"][0]["mode"] = 2            # 外层实例 muted
+        ui["definitions"]["subgraphs"][0]["nodes"][0]["mode"] = 4  # 内部 KSampler bypass
+        flat = uiconvert.flatten(ui)
+        internal = [n for n in flat["nodes"] if n["id"] in (4, 5)]
+        self.assertTrue(internal and all(n["mode"] == 2 for n in internal))
+        result = uiconvert.convert(ui, INFO, strict=False)
+        graph = result["graph"]
+        self.assertNotIn("positive", graph["3"]["inputs"])
+        self.assertTrue(any("必填输入 positive 链路断开" in w for w in result["warnings"]))
+        self.assertFalse(any(node["type"] == "PrimitiveNode" and node.get("mode") != 2
+                             for node in flat["nodes"]))
+
+    def test_preview_flattens_subgraph_object_info_classes(self):
+        ui = self._subgraph_ui()
+        with patch.object(importer, "ComfyClient", FakeComfy):
+            res = importer.preview(text=json.dumps(ui, ensure_ascii=False), filename="Sub Flow.json")
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(res["source_format"], "ui")
+        self.assertEqual(res["convert"]["subgraphs"], 1)
+        self.assertEqual(FakeComfy.calls, [["CLIPTextEncode", "KSampler"]])
+        self.assertEqual(set(res["graph"]), {"2", "3", "4", "5"})
+
+    def test_uiconvert_context_base_ctx_muted_and_widget_values(self):
+        # 真实 rgthree Context 级联输入叫 base_ctx；muted 上游不向下游传递字段。
+        ui = {
+            "nodes": [
+                {"id": 1, "type": "CLIPTextEncode", "mode": 0, "inputs": [],
+                 "outputs": [{"name": "CONDITIONING", "type": "CONDITIONING", "links": [2]}],
+                 "widgets_values": ["cat"]},
+                {"id": 3, "type": "PrimitiveNode", "mode": 0, "inputs": [],
+                 "outputs": [{"name": "INT", "type": "INT", "links": [12]}],
+                 "widgets_values": [42]},
+                {"id": 2, "type": "Context (rgthree)", "mode": 0,
+                 "inputs": [{"name": "positive", "type": "CONDITIONING", "link": 2}],
+                 "outputs": [{"name": "context", "type": "CONTEXT", "links": [11]}]},
+                {"id": 5, "type": "Context Big (rgthree)", "mode": 0,
+                 "inputs": [
+                     {"name": "base_ctx", "type": "CONTEXT", "link": 11},
+                     {"name": "seed", "type": "INT", "link": 12},
+                     {"name": "steps", "type": "INT", "link": None, "widget": {"name": "steps"}},
+                 ],
+                 "outputs": [
+                     {"name": "positive", "type": "CONDITIONING", "links": [13]},
+                     {"name": "seed", "type": "INT", "links": [14]},
+                     {"name": "steps", "type": "INT", "links": [15]},
+                 ],
+                 "widgets_values": [25]},
+                {"id": 4, "type": "KSampler", "mode": 0,
+                 "inputs": [
+                     {"name": "positive", "type": "CONDITIONING", "link": 13},
+                     {"name": "seed", "type": "INT", "link": 14},
+                     {"name": "steps", "type": "INT", "link": 15},
+                 ],
+                 "outputs": [],
+                 "widgets_values": [0, "randomize", 20, 7.0, "euler", "normal", 1.0]},
+            ],
+            "links": [
+                [2, 1, 0, 2, 0, "CONDITIONING"],
+                [11, 2, 0, 5, 0, "CONTEXT"],
+                [12, 3, 0, 5, 1, "INT"],
+                [13, 5, 0, 4, 0, "CONDITIONING"],
+                [14, 5, 1, 4, 1, "INT"],
+                [15, 5, 2, 4, 2, "INT"],
+            ],
+        }
+        ok = uiconvert.convert(ui, INFO, strict=True)
+        self.assertEqual(ok["status"], "ok")
+        self.assertEqual(ok["graph"]["4"]["inputs"]["positive"], ["1", 0])
+        self.assertEqual(ok["graph"]["4"]["inputs"]["seed"], 42)
+        self.assertEqual(ok["graph"]["4"]["inputs"]["steps"], 25)
+        muted = copy.deepcopy(ui)
+        muted["nodes"][2]["mode"] = 2  # 上游 Context muted
+        blocked = uiconvert.convert(muted, INFO, strict=False)
+        self.assertNotIn("positive", blocked["graph"]["4"]["inputs"])
+        self.assertEqual(blocked["graph"]["4"]["inputs"]["seed"], 42)
+        self.assertEqual(blocked["graph"]["4"]["inputs"]["steps"], 25)
+        self.assertTrue(any("Context 节点 5 的输出 positive" in w for w in blocked["warnings"]))
+
+    def test_uiconvert_routes_rgthree_context_outputs_and_chains(self):
+        ui = {
+            "nodes": [
+                {"id": 1, "type": "CLIPTextEncode", "mode": 0, "inputs": [],
+                 "outputs": [{"name": "CONDITIONING", "type": "CONDITIONING", "links": [2]}],
+                 "widgets_values": ["cat"]},
+                {"id": 3, "type": "PrimitiveNode", "mode": 0, "inputs": [],
+                 "outputs": [{"name": "INT", "type": "INT", "links": [12]}],
+                 "widgets_values": [42]},
+                {"id": 2, "type": "Context (rgthree)", "mode": 0,
+                 "inputs": [{"name": "positive", "type": "CONDITIONING", "link": 2}],
+                 "outputs": [{"name": "context", "type": "CONTEXT", "links": [11]}]},
+                {"id": 5, "type": "Context Big (rgthree)", "mode": 0,
+                 "inputs": [
+                     {"name": "context", "type": "CONTEXT", "link": 11},
+                     {"name": "seed", "type": "INT", "link": 12},
+                 ],
+                 "outputs": [
+                     {"name": "positive", "type": "CONDITIONING", "links": [13]},
+                     {"name": "seed", "type": "INT", "links": [14]},
+                 ]},
+                {"id": 4, "type": "KSampler", "mode": 0,
+                 "inputs": [
+                     {"name": "positive", "type": "CONDITIONING", "link": 13},
+                     {"name": "seed", "type": "INT", "link": 14},
+                 ],
+                 "outputs": [],
+                 "widgets_values": [0, "randomize", 20, 7.0, "euler", "normal", 1.0]},
+            ],
+            "links": [
+                [2, 1, 0, 2, 0, "CONDITIONING"],
+                [11, 2, 0, 5, 0, "CONTEXT"],
+                [12, 3, 0, 5, 1, "INT"],
+                [13, 5, 0, 4, 0, "CONDITIONING"],
+                [14, 5, 1, 4, 1, "INT"],
+            ],
+        }
+        result = uiconvert.convert(ui, INFO, strict=True)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["stats"]["contexts"], 2)
+        self.assertNotIn("2", result["graph"])
+        self.assertNotIn("5", result["graph"])
+        self.assertEqual(result["graph"]["4"]["inputs"]["positive"], ["1", 0])
+        self.assertEqual(result["graph"]["4"]["inputs"]["seed"], 42)
+        self.assertEqual(result["warnings"], [])
+
+    def test_analyzer_infers_video_workflow_fields(self):
+        from toolflow_core import analyzer
+        graph = {
+            "1": {"class_type": "VHS_LoadVideo", "inputs": {
+                "video": "in.mp4", "force_rate": 12, "force_size": "Disabled",
+                "custom_width": 512, "custom_height": 512, "frame_load_cap": 16,
+                "skip_first_frames": 0, "select_every_nth": 1,
+            }},
+            "2": {"class_type": "VHS_VideoCombine", "inputs": {
+                "images": ["1", 0], "frame_rate": 12, "format": "video/h264-mp4",
+                "filename_prefix": "out", "loop_count": 0, "pingpong": False, "crf": 19,
+            }},
+        }
+        analysis = analyzer.analyze(graph, None, [], [], {})
+        fields = {f["key"]: f for f in analysis["prompts"]["fields"]}
+        for key in ("video", "force_rate", "force_size", "custom_width", "custom_height",
+                    "frame_load_cap", "skip_first_frames", "select_every_nth",
+                    "frame_rate", "format", "filename_prefix", "loop_count", "pingpong", "crf"):
+            self.assertIn(key, fields)
+        self.assertEqual((fields["video"]["node"], fields["video"]["type"]), ("1", "text"))
+        self.assertEqual(fields["frame_rate"]["type"], "float")
+        self.assertEqual(fields["pingpong"]["type"], "bool")
+        self.assertEqual(fields["crf"]["node"], "2")
+
+    def test_tools_ui2api_reuses_toolflow_converter(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("bridge_ui2api", ROOT / "tools" / "ui2api.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        ui = self._subgraph_ui()
+        direct = uiconvert.convert(copy.deepcopy(ui), copy.deepcopy(INFO), strict=False)
+        built = mod.build(copy.deepcopy(ui), copy.deepcopy(INFO))
+        self.assertEqual(built, direct["graph"])
+
     def test_atomic_replace_retries_and_exdev_copy(self):
         import errno
         import os as _os

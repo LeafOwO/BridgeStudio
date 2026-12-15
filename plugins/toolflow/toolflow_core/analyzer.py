@@ -17,6 +17,31 @@ LORA_CLASSES = {
     "LoraLoader", "LoraLoaderModelOnly", "Lora Loader (LoraManager)",
     "Power Lora Loader (rgthree)",
 }
+VIDEO_LOADERS = {
+    "LoadVideo", "VHS_LoadVideo", "VHS_LoadVideoPath",
+    "VHS_LoadVideoFFmpeg", "VHS_LoadVideoFFmpegPath", "VHS_LoadImages",
+}
+VIDEO_OUTPUTS = {"VHS_VideoCombine", "SaveVideo", "SaveAnimatedWEBP", "SaveAnimatedPNG"}
+VIDEO_LOADER_FIELDS = (
+    ("video", "输入视频", "text", {}),
+    ("video_path", "输入视频路径", "text", {}),
+    ("video_file", "输入视频文件", "text", {}),
+    ("force_rate", "读取帧率", "float", {"min": 0, "max": 240, "step": 0.01}),
+    ("force_size", "视频缩放模式", "text", {}),
+    ("custom_width", "视频宽", "int", {"min": 64, "max": 8192, "step": 1}),
+    ("custom_height", "视频高", "int", {"min": 64, "max": 8192, "step": 1}),
+    ("frame_load_cap", "最多读取帧数", "int", {"min": 0, "max": 100000, "step": 1}),
+    ("skip_first_frames", "跳过开头帧数", "int", {"min": 0, "max": 100000, "step": 1}),
+    ("select_every_nth", "每 N 帧取 1", "int", {"min": 1, "max": 1000, "step": 1}),
+)
+VIDEO_OUTPUT_FIELDS = (
+    ("frame_rate", "输出帧率", "float", {"min": 1, "max": 240, "step": 0.01}),
+    ("format", "输出格式", "text", {}),
+    ("filename_prefix", "输出文件名前缀", "text", {}),
+    ("loop_count", "循环次数", "int", {"min": 0, "max": 100, "step": 1}),
+    ("pingpong", "往返循环", "bool", {}),
+    ("crf", "CRF 质量", "int", {"min": 0, "max": 51, "step": 1}),
+)
 MODEL_PASSTHROUGH_HINTS = ("SkipLayerGuidance", "ModelSampling", "Context", "Power Lora")
 _ASSET_KEYS = {
     "unet_name": "unet",
@@ -440,6 +465,52 @@ def analyze(api_graph: dict, ui_graph: dict | None = None,
     for s in prompts["others"]:
         if s.get("editable"):
             add_field(f"prompt_{s['node']}", s.get("title") or f"提示词 {s['node']}", s)
+
+    # 视频工作流：加载节点与输出节点作为一等可编辑字段（而不是只读节点参数）
+    def _is_link_value(value) -> bool:
+        return (isinstance(value, (list, tuple)) and len(value) == 2
+                and isinstance(value[1], int) and isinstance(value[0], (str, int))
+                and not isinstance(value[0], bool))
+
+    def _spec_options(cls_name: str, input_name: str):
+        info = (object_info or {}).get(cls_name) or {}
+        for section in ("required", "optional"):
+            spec = ((info.get("input") or {}).get(section) or {}).get(input_name)
+            if isinstance(spec, list) and spec:
+                if isinstance(spec[0], list):
+                    return [str(item) for item in spec[0][:100]]
+                opts = spec[1] if len(spec) > 1 and isinstance(spec[1], dict) else {}
+                if isinstance(opts.get("options"), list):
+                    return [str(item) for item in opts["options"][:100]]
+        return None
+
+    def add_video_field(nid, inp, label, typ, extra, ins):
+        key = inp
+        n = 2
+        while key in used_keys:
+            key = f"{inp}_{n}"
+            n += 1
+        used_keys.add(key)
+        data = {"key": key, "label": label, "type": typ, "node": str(nid), "input": inp,
+                "default": ins.get(inp)}
+        data.update(extra)
+        fields.append(data)
+
+    for nid, node in api.items():
+        cls = str(node.get("class_type") or "")
+        ins = node.get("inputs") if isinstance(node.get("inputs"), dict) else {}
+        specs = VIDEO_LOADER_FIELDS if cls in VIDEO_LOADERS else (
+            VIDEO_OUTPUT_FIELDS if cls in VIDEO_OUTPUTS else ())
+        for inp, label, typ, extra in specs:
+            if inp not in ins or _is_link_value(ins[inp]):
+                continue
+            extra2 = dict(extra)
+            if inp in ("format", "force_size"):
+                options = _spec_options(cls, inp)
+                if options:
+                    typ = "select"
+                    extra2["options"] = options
+            add_video_field(nid, inp, label, typ, extra2, ins)
 
     # LoRA：manager 一节点一栈；原生 LoraLoader 链合并成一栈（应用顺序）
     stacks: dict[str, dict] = {}

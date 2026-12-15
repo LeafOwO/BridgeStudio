@@ -99,6 +99,26 @@ class CoreUtilTests(unittest.TestCase):
         sock.chunks.append(frame[2:])
         self.assertEqual(client.recv(0.05), "hello")
 
+    def test_media_meta_shared_bounded_helpers(self):
+        import struct
+        import zlib
+        from agentbridge import media_meta
+        payload = b"A" * 2048
+        packed = zlib.compress(payload)
+        self.assertEqual(media_meta.bounded_decompress(packed, 1024), b"")
+        self.assertEqual(media_meta.bounded_decompress(packed, 2048), payload)
+        self.assertEqual(media_meta.bounded_decompress(b"not-zlib", 1024), b"")
+        comment = b"ASCII\0\0\0Steps: 12, Seed: 7, Model: paper"
+        prefix = b"II" + struct.pack("<HI", 42, 8)
+        main = struct.pack("<HHHIII", 1, 0x8769, 4, 1, 26, 0)
+        sub = struct.pack("<HHHIII", 1, 0x9286, 7, len(comment), 44, 0)
+        self.assertEqual(media_meta.tiff_user_comment(prefix + main + sub + comment),
+                         "Steps: 12, Seed: 7, Model: paper")
+        png = (b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" +
+               struct.pack(">IIBBBBB", 320, 200, 8, 2, 0, 0, 0) + b"\0\0\0\0")
+        self.assertEqual(media_meta.sniff_image(png), "png")
+        self.assertEqual(media_meta.image_size(png), [320, 200])
+
 
 if __name__ == "__main__":
     unittest.main()

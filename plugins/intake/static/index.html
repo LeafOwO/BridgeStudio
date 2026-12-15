@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0b0d12">
-<title>图片入库 · intake</title>
+<title>画风档案库 · intake</title>
 <link rel="stylesheet" href="/plugin/intake/app.css">
 <link rel="stylesheet" href="/plugin/annotations/annotations.css">
 </head>
@@ -16,7 +16,7 @@
     <div class="topbar-row">
       <div class="brand">
         <span class="dot" id="conn-dot" aria-hidden="true"></span>
-        <h1>图片入库</h1>
+        <h1>画风档案库</h1>
       </div>
       <div class="lib-meta" id="lib-meta">连接中…</div>
     </div>
@@ -38,7 +38,7 @@
   <nav class="tabs" role="tablist" aria-label="功能分区">
     <button type="button" class="tab active" role="tab" id="tab-ingest" aria-selected="true" aria-controls="panel-ingest" data-tab="ingest">入库</button>
     <button type="button" class="tab" role="tab" id="tab-assets" aria-selected="false" aria-controls="panel-assets" data-tab="assets">资源库</button>
-    <button type="button" class="tab" role="tab" id="tab-styles" aria-selected="false" aria-controls="panel-styles" data-tab="styles">画风</button>
+    <button type="button" class="tab" role="tab" id="tab-styles" aria-selected="false" aria-controls="panel-styles" data-tab="styles">画风档案库</button>
     <button type="button" class="tab" role="tab" id="tab-prompts" aria-selected="false" aria-controls="panel-prompts" data-tab="prompts">提示词</button>
     <button type="button" class="tab" role="tab" id="tab-gen" aria-selected="false" aria-controls="panel-gen" data-tab="gen">生图</button>
     <button type="button" class="tab" role="tab" id="tab-gal" aria-selected="false" aria-controls="panel-gal" data-tab="gal">图库</button>
@@ -137,7 +137,7 @@
       </div>
       <div class="style-list" id="style-list"></div>
       <div class="dedupe-list" id="dedupe-list" data-dedupe="list" hidden></div>
-      <div class="empty" id="styles-empty" hidden>还没有画风档案。先入库一张带元数据的图。</div>
+      <div class="empty" id="styles-empty" hidden>还没有画风档案。先入库一张带元数据的图，或从查看器导入。</div>
     </section>
 
     <section class="panel" id="panel-prompts" role="tabpanel" aria-labelledby="tab-prompts">
@@ -337,7 +337,14 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </div>
 <script src="/plugin/annotations/annotations.js"></script>
+<script src="/static/bridge-sdk.js"></script>
 <script src="/plugin/intake/logic.js"></script>
+<script src="/plugin/intake/app-core.js" defer></script>
+<script src="/plugin/intake/app-ingest.js" defer></script>
+<script src="/plugin/intake/app-styles.js" defer></script>
+<script src="/plugin/intake/app-gen.js" defer></script>
+<script src="/plugin/intake/app-gallery.js" defer></script>
+<script src="/plugin/intake/app-manage.js" defer></script>
 <script src="/plugin/intake/app.js" defer></script>
 </body>
 </html>

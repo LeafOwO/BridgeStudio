@@ -7,8 +7,11 @@ function chipHtml(w){
   return `<button class="chip${w.default?' isdef':''}" data-id="${esc(w.id)}"${lock}>`
        + `${esc(w.name||w.id)}${badge}</button>`;
 }
+let workflowListSeq = 0;
 async function loadWorkflows(){
+  const seq = ++workflowListSeq;
   const r = await api('/api/workflows');
+  if(seq !== workflowListSeq) return;
   const list = r.workflows || [];
   const pref = state.wf || r.default || '';
   $('#wfChips').innerHTML = list.map(chipHtml).join('');
@@ -237,12 +240,15 @@ function renderLoraEditor(){
   });
 }
 
+let loraSearchSeq = 0;
 async function searchLoraToAdd(){
   const g = $('#loraAddSearch').value.trim();
   const box = $('#loraAddResults');
+  const seq = ++loraSearchSeq;
   box.innerHTML = '<div class="hint">搜索中…</div>';
   try{
     const d = await api('/api/lora-list?grep=' + encodeURIComponent(g));
+    if(seq !== loraSearchSeq) return;
     const inStack = new Set((state.loraStack||[]).map(x => x.name.toLowerCase()));
     box.innerHTML = (d.items||[]).slice(0, 20).map(i => {
       const has = inStack.has((i.name||'').toLowerCase());
@@ -257,6 +263,6 @@ async function searchLoraToAdd(){
         state.loraDirty = true; renderLoraEditor(); searchLoraToAdd();
       };
     });
-  }catch(e){ box.innerHTML = `<div class="hint">${esc(e.message)}</div>`; }
+  }catch(e){ if(seq === loraSearchSeq) box.innerHTML = `<div class="hint">${esc(e.message)}</div>`; }
 }
 

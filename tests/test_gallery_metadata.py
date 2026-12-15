@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import struct
+import sys
 import tempfile
 import unittest
 import zlib
@@ -12,6 +13,8 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / 'py') not in sys.path:
+    sys.path.insert(0, str(ROOT / 'py'))
 SPEC = importlib.util.spec_from_file_location('gallery_metadata', ROOT / 'plugins/gallery/metadata.py')
 media = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(media)

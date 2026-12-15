@@ -1,5 +1,16 @@
 # 版本变更
 
+## 0.18.0
+
+- 后端巨石拆分（保持原路径与私有符号兼容的薄门面）：`intake_core/libraries.py` 拆为 `lib_io` / `lib_md` / `lib_dedupe` / `lib_registry` / `lib_styles` / `lib_prompts`；`intake_core/api.py` 拆为 `api_ingest` / `api_catalog` / `api_export`（测试对 `api.*` 的 monkeypatch 通过门面动态转发继续生效）；`extractor/terminal_core/store.py` 拆为 `store_core` / `store_volumes` / `store_search` / `store_settings` / `store_migrate` mixin；新增共享媒体底座 `agentbridge.media_meta`（有界容器读取、EXIF 子 IFD、图片尺寸、有限解压），gallery 直接复用、intake 宿主内可选复用并保留独立回退。
+- 前端公共 SDK 与多脚本拆分：新增 `web/static/bridge-sdk.js`（`esc` / `safeUrl` / `safeOpen` / `api` 超时与 401 处理 / `createPoller` / `stopAllPollers` / `BridgeChannel`）；intake 与 extractor 的 `app.js` 拆为多份普通 `<script>`（不使用 ES Module），保留 Node vm 测试入口；`style` 页面改用 `BridgeChannel` 通知宿主，不再穿透 `window.parent.document/state`；主界面与插件统一 401 停止轮询；`toolflow` 与 `workflow` 补齐请求序号；查看器临时 object URL 释放。
+- ComfyUI 进阶图结构：`toolflow_core/uiconvert.py` 支持 **Subgraph 递归展平**（外部链接重接、实例 widgets 常量经 PrimitiveNode 注入、多层嵌套与循环/深度保护）、**rgthree Context / Context Big 字段路由与上下文级联**，并在解析前展平子图以正确收集 `object_info` 类；`tools/ui2api.py` 改为复用同一转换器；`analyzer` 与 `setup.auto_fields` 为 `LoadVideo` / `VHS_LoadVideo` / `VHS_VideoCombine` 等视频工作流推断一等可编辑字段（视频源、帧率、帧数、缩放、输出格式/前缀/CRF 等）。
+- 图库与性能：`gallery` 快照新增轻量文件树变更签名（目录 mtime + 媒体文件大小/mtime），首页优先复用 `latest_snapshot()` 且新出图/回收会立即失效；显式 `snapshot` 仍可固定分页视图；SQLite 迁移新增 `tree_signature` 列。
+- 术语与界面收敛：`style` 定名为「工作流配方（参数快照）」，`intake` 定名为「画风档案库」；新增从画风档案一键生成工作流配方（`POST /api/style/from_archive`，写入 `style.json`、绑定默认/指定工作流并保留 LoRA 双权重与正负提示词）；设置页插件列表按「核心底座模块（13）」与「扩展工作台（13）」分组，导航分组改称「扩展工作台」；文档与 README 同步分组与术语。
+- 插件版本：intake 1.8.0、extractor 2.4.0、toolflow 0.6.0、style 1.2.0、gallery 2.1.0；intake/gallery 最低宿主版本 0.18.0。
+- 子代审计修正：rgthree Context 支持真实 `base_ctx`/`context`/`ctx` 级联并忽略 muted 上游、Context 列表 widgets 读取；Subgraph 常量映射只按显式 widget 元数据定位、外层 mute 强制覆盖内部 bypass 与合成节点、展平后重建 `outputs[].links`；工作流配方接口校验 LoRA/采样参数并限定本机管理员浏览器；QQInbox 401 停止轮询，其余外开链接统一 `BridgeSDK.safeOpen`；intake 门面 patch 同步到子模块并保留旧导入符号；补齐树签名迁移/Context/Subgraph/配方拒绝用例。
+- 回归：Python 542 / JS 129 / 语法 41，0 跳过；新增 `tests/bridge-sdk.test.cjs`、`tests/test_style_recipe.py` 与 Subgraph/Context/视频字段/静态门禁用例。新增 `tests/bridge-sdk.test.cjs`、`tests/test_style_recipe.py` 与 Subgraph/Context/视频字段/静态门禁用例。
+
 ## 0.17.0
 
 - SQLite 与并发底座：新增 `agentbridge.sqlite_util`（非只读 WAL、`busy_timeout=10000`、显式 `immediate_tx`、进程内 `(path, ino)` 单次 schema 初始化；只读连接不启用 WAL、连接即开即关）并迁移 civitai_hub / annotations / gallery；新增 `agentbridge.filelock` 与 `agentbridge.win_dpapi`（合并 Civitai 与收藏翻译的重复 DPAPI 实现）；依赖新宿主的插件最低版本提升到 0.17.0。

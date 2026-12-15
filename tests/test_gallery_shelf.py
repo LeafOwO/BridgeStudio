@@ -3,6 +3,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from contextlib import closing
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -22,7 +24,7 @@ for key in list(os.environ):
 os.environ.update(AGENT_BRIDGE_HOME=str(HOME), AGENT_BRIDGE_ROOT=str(ROOT),
                   EXTRACTOR_HOME=str(HOME / 'extractor'), INTAKE_STATE=str(HOME), INTAKE_VAULT=str(HOME))
 (HOME / 'config.json').write_text('{}')
-from agentbridge import plugins, config
+from agentbridge import plugins, config, sqlite_util
 from agentbridge.output import CliError
 from agentbridge.services import gallery
 
@@ -152,6 +154,30 @@ class GalleryShelfTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 'stale')
         self.assertEqual(self.get('list')['count'], 2)
 
+    def test_tree_signature_invalidation_and_old_schema_migration(self):
+        folders = sys.modules[self.routes['GET', 'list'].__module__].folders
+        first = self.get('list', kind='image')
+        self.assertIsNotNone(folders.latest_snapshot())
+        # 只删除媒体文件、不改 revision：文件树签名变化必须让自动 latest 失效，显式快照仍固定。
+        self.src.unlink()
+        self.assertIsNone(folders.latest_snapshot())
+        self.assertEqual(self.get('list', kind='image', snapshot=first['snapshot'])['count'], 1)
+        fresh = self.get('list', kind='image')
+        self.assertEqual(fresh['count'], 0)
+        self.assertNotEqual(fresh['snapshot'], first['snapshot'])
+        # 旧库缺少 tree_signature 列时应自动补齐。
+        with tempfile.TemporaryDirectory(dir=HOME) as tmp:
+            db_path = Path(tmp) / 'old.sqlite3'
+            with closing(sqlite_util.connect(db_path, timeout=5.0)) as db:
+                db.row_factory = sqlite3.Row
+                db.executescript(
+                    "CREATE TABLE gallery_snapshots(snapshot_id TEXT PRIMARY KEY, scope TEXT NOT NULL, "
+                    "signature TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, "
+                    "created_ns INTEGER NOT NULL, expires_ns INTEGER NOT NULL);")
+                folders._schema(db)
+                cols = {row[1] for row in db.execute('PRAGMA table_info(gallery_snapshots)')}
+                self.assertIn('tree_signature', cols)
+
     def test_reconciled_move_invalidates_prior_snapshot(self):
         folders = sys.modules[self.routes['GET', 'list'].__module__].folders
         original = self.get('list', kind='image')
@@ -190,8 +216,10 @@ class GalleryShelfTests(unittest.TestCase):
             raise OSError('scan interrupted')
 
         with patch.object(folders, '_scan', interrupted), self.assertRaises(CliError):
-            self.get('list')
+            folders.snapshot()
         self.assertEqual(folders.latest_snapshot(), first['snapshot'])
+        with patch.object(folders, '_scan', side_effect=AssertionError('unexpected rescan')):
+            self.assertEqual(self.get('list')['snapshot'], first['snapshot'])
         self.assertEqual(self.get('list', snapshot=first['snapshot'])['count'], 2)
 
     def test_pending_counts_actual_versions_and_drains_on_same_page(self):

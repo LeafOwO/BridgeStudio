@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-"""把 ComfyUI 的 UI 格式工作流 json 转成 API 格式 graph。"""
+"""把 ComfyUI 的 UI 格式工作流 json 转成 API 格式 graph。
+
+转换核心统一复用 plugins/toolflow/toolflow_core/uiconvert.py，避免两份实现漂移；
+本文件只保留独立 CLI 入口、路径白名单、object_info 抓取与输出打印。
+"""
 from __future__ import annotations
 
 import argparse
@@ -10,16 +14,13 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
-WIDGET_TYPES = {"INT", "FLOAT", "STRING", "BOOLEAN", "COMBO"}
-WRAPPED_LIST_TYPES = {"LORAS", "LORA_STACK"}
-SKIP_TYPES = {"Note", "MarkdownNote", "Reroute", "PrimitiveNode", "mute"}
-MODE_MUTED = 2
-MODE_BYPASS = 4
-
 ALLOWED_SCHEMES = {"http", "https"}
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+for _path in (PROJECT_ROOT / "plugins" / "toolflow", PROJECT_ROOT / "py"):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 
 def _allowed_roots() -> tuple[Path, ...]:
@@ -61,135 +62,19 @@ def safe_file(raw: str) -> Path:
     raise SystemExit(f": {p} ({allowed})")
 
 
-SEED_CONTROLS = {"fixed", "increment", "decrement", "randomize"}
-
-
-def widget_specs(info: dict, linked_names: set[str] | None = None) -> list[tuple[str, dict, bool]]:
-    """按节点声明顺序列出所有 widget 形输入。
-
-    `linked_names` 只影响返回值过滤，不参与定位：UI 的 widgets_values 里
-    **链接化后的 widget 仍然占一个槽位**，先按全量规格对位、再决定取链接还是取值，
-    否则一旦有 widget 被转成输入，后面所有值都会整体错位。
-    """
-    specs: list[tuple[str, dict, bool]] = []
-    inp = (info or {}).get("input", {})
-    for section in ("required", "optional"):
-        for name, spec in (inp.get(section) or {}).items():
-            if not isinstance(spec, list) or not spec:
-                continue
-            typ = spec[0]
-            opts = spec[1] if len(spec) > 1 and isinstance(spec[1], dict) else {}
-            is_widget = isinstance(typ, list) or (
-                isinstance(typ, str) and typ in WIDGET_TYPES and not opts.get("forceInput")
-            )
-            if not is_widget:
-                continue
-            specs.append((name, opts, bool(opts.get("control_after_generate"))))
-    if linked_names is None:
-        return specs
-    return [s for s in specs if s[0] not in linked_names]
-
-
 def build(ui: dict, object_info: dict) -> dict:
-    nodes = {n["id"]: n for n in ui.get("nodes", [])}
-    link_src: dict[int, tuple[int, int]] = {}
-    for link in ui.get("links", []) or []:
-        # [link_id, origin_node, origin_slot, target_node, target_slot, type]
-        if isinstance(link, dict):
-            link_src[link["id"]] = (link["origin_id"], link["origin_slot"])
-        else:
-            link_src[link[0]] = (link[1], link[2])
+    from toolflow_core import uiconvert
 
-    def resolve(link_id: int, depth: int = 0) -> tuple[int, int] | None:
-        if depth > 32 or link_id not in link_src:
-            return None
-        nid, slot = link_src[link_id]
-        node = nodes.get(nid)
-        if node is None:
-            return None
-        if node.get("type") == "Reroute":
-            upstream = (node.get("inputs") or [{}])[0].get("link")
-            if upstream is None:
-                return None
-            return resolve(upstream, depth + 1)
-        return nid, slot
-
-    api: dict[str, dict] = {}
-    for nid, node in nodes.items():
-        ctype = node.get("type")
-        if ctype in SKIP_TYPES or node.get("mode") == MODE_MUTED:
-            continue
-        info = object_info.get(ctype)
-        if info is None:
-            print(f"[warn] 节点 {nid}（{ctype}）在 /object_info 里查不到，跳过它的默认值推断", file=sys.stderr)
-            continue
-
-        inputs: dict[str, object] = {}
-        linked_names: set[str] = set()
-        for slot in node.get("inputs") or []:
-            link_id = slot.get("link")
-            if link_id is None:
-                continue
-            src = resolve(link_id)
-            if src is None:
-                continue
-            name = slot.get("name")
-            linked_names.add(name)
-            inputs[name] = [str(src[0]), src[1]]
-
-        if node.get("mode") == MODE_BYPASS:
-            api[str(nid)] = {
-                "class_type": ctype,
-                "inputs": inputs,
-                "_meta": {"title": node.get("title") or ctype, "_bypass": True},
-            }
-            continue
-
-        wv = node.get("widgets_values")
-        if isinstance(wv, dict):
-            for k, v in wv.items():
-                if k not in linked_names:
-                    inputs[k] = v
-        else:
-            values = list(wv or [])
-            idx = 0
-            for name, opts, takes_control in widget_specs(info):
-                if idx >= len(values):
-                    break
-                val = values[idx]
-                idx += 1
-                # 有的自定义节点（AnimaV5RandomPrompt 这类）界面上有「生成后」下拉，
-                # 但 INPUT_TYPES 里没声明 control_after_generate，值仍然占一位。
-                # 名字里带 seed 且下一位确实是 fixed/randomize… 就吞掉它。
-                seedish = takes_control or ("seed" in name.lower())
-                if seedish and idx < len(values) and values[idx] in SEED_CONTROLS:
-                    idx += 1
-                if name in linked_names:
-                    continue
-                inputs[name] = val
-            leftover = [
-                v for v in values[idx:]
-                if not (isinstance(v, dict) and "version" in v)
-            ]
-            if leftover:
-                required_specs = (info or {}).get("input", {}).get("required") or {}
-                unfilled = [
-                    (name, required_specs[name][0] if isinstance(required_specs[name], list)
-                     and required_specs[name] else None)
-                    for name in required_specs
-                    if name not in inputs and name not in linked_names
-                ]
-                for (name, typ), val in zip(unfilled, leftover):
-                    if typ in WRAPPED_LIST_TYPES and isinstance(val, list):
-                        val = {"__value__": val}
-                    inputs[name] = val
-
-        api[str(nid)] = {
-            "class_type": ctype,
-            "inputs": inputs,
-            "_meta": {"title": node.get("title") or ctype},
-        }
-    return api
+    result = uiconvert.convert(ui, object_info, strict=False)
+    graph = result.get("graph")
+    if not isinstance(graph, dict):
+        graph = {}
+    for cls in result.get("missing_classes") or []:
+        print(f"[warn] 节点类 {cls} 在 /object_info 里查不到，相关节点已跳过", file=sys.stderr)
+    for warning in result.get("warnings") or []:
+        if isinstance(warning, str):
+            print(f"[warn] {warning}", file=sys.stderr)
+    return graph
 
 
 def main() -> int:

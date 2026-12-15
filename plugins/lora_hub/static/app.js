@@ -637,7 +637,11 @@
     check(q, '请输入检索词');
     if (provider === 'custom') {
       const url = L.searchUrl($('template').value.trim(), q);
-      window.open(url, '_blank', 'noopener,noreferrer');
+      if (window.BridgeSDK && window.BridgeSDK.safeOpen) {
+        window.BridgeSDK.safeOpen(url, {allowExternal: true});
+      } else {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
       $('siteResults').replaceChildren(link(url, '在新窗口打开检索结果 ↗'));
       return;
     }

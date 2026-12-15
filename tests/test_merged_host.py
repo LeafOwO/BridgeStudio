@@ -92,7 +92,7 @@ class MergedHost(unittest.TestCase):
         self.assertIs(data['local_admin'], True)
         self.assertTrue({'civitai_hub', 'viewer'} <= {p['id'] for p in data['panels']})
         versions = {p['id']: p['version'] for p in data['plugins']}
-        self.assertEqual((versions['gallery'], versions['civitai_hub']), ('2.0.0', '1.0.0'))
+        self.assertEqual((versions['gallery'], versions['civitai_hub']), ('2.1.0', '1.0.0'))
         html = (ROOT / 'web/static/index.html').read_text(encoding='utf8')
         for anchor in ('id="civitaiAccountCard"', 'id="openCivitaiAccount"', '/static/shelf-reroll.js'):
             self.assertEqual(html.count(anchor), 1)

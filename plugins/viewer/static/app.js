@@ -1037,7 +1037,9 @@
     $('btnOpen').addEventListener('click', function () {
       var item = current();
       if (!item) return;
-      window.open(withToken(item.url), '_blank', 'noopener');
+      var target = withToken(item.url);
+      if (window.BridgeSDK && window.BridgeSDK.safeOpen) window.BridgeSDK.safeOpen(target);
+      else window.open(target, '_blank', 'noopener,noreferrer');
     });
     $('btnCopyPath').addEventListener('click', function () {
       var item = current();

@@ -132,6 +132,28 @@ class SetupFlowTests(unittest.TestCase):
                           fields['negative']['type']), ('4', 'text', 'textarea'))
         self.assertTrue(any('上游' in n for n in auto['notes']))
 
+    def test_auto_fields_infers_video_workflow_controls(self):
+        graph = {
+            '1': {'class_type': 'VHS_LoadVideo', 'inputs': {
+                'video': 'in.mp4', 'force_rate': 12, 'force_size': 'Disabled',
+                'custom_width': 512, 'custom_height': 512, 'frame_load_cap': 16,
+                'skip_first_frames': 0, 'select_every_nth': 1}},
+            '2': {'class_type': 'VHS_VideoCombine', 'inputs': {
+                'images': ['1', 0], 'frame_rate': 12, 'format': 'video/h264-mp4',
+                'filename_prefix': 'out', 'loop_count': 0, 'pingpong': False, 'crf': 19}},
+        }
+        auto = setup.auto_fields(graph)
+        fields = {f['key']: f for f in auto['fields']}
+        for key in ('video', 'force_rate', 'force_size', 'custom_width', 'custom_height',
+                    'frame_load_cap', 'skip_first_frames', 'select_every_nth',
+                    'frame_rate', 'format', 'filename_prefix', 'loop_count', 'pingpong', 'crf'):
+            self.assertIn(key, fields)
+        self.assertEqual((fields['video']['node'], fields['video']['type']), ('1', 'text'))
+        self.assertEqual(fields['force_rate']['type'], 'float')
+        self.assertEqual(fields['frame_rate']['type'], 'float')
+        self.assertEqual(fields['pingpong']['type'], 'bool')
+        self.assertEqual(fields['crf']['node'], '2')
+
     def test_scan_registered_matches_custom_id_by_source_path(self):
         comfy = self.base / 'ComfyUI'
         (comfy / 'comfy').mkdir(parents=True)

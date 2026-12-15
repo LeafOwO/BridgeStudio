@@ -21,12 +21,23 @@
   }
 
   async function api(path, body) {
-    const r = await fetch("/api/toolflow/v1" + path, {
+    const endpoint = "/api/toolflow/v1" + path;
+    const init = {
       method: body === undefined ? "GET" : "POST",
       headers: { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
       credentials: "same-origin",
-    });
+    };
+    if (window.BridgeSDK && typeof window.BridgeSDK.api === "function") {
+      try {
+        return await window.BridgeSDK.api(endpoint, init);
+      } catch (e) {
+        const code = e && e.code ? e.code : "";
+        const hint = e && e.hint ? e.hint : "";
+        throw new Error((code ? "[" + code + "] " : "") + ((e && e.message) || "请求失败") + (hint ? " — " + hint : ""));
+      }
+    }
+    const r = await fetch(endpoint, init);
     const j = await r.json().catch(() => ({ ok: false, error: { message: "非 JSON 响应" } }));
     if (!j.ok) {
       const e = j.error || {};
@@ -302,12 +313,15 @@
     });
   }
 
+  let backupVersion = 0;
   async function loadBackups() {
     const id = state.wf || $("wf-select").value;
     if (!id) { setStatus("先选工作流", true); return; }
+    const version = ++backupVersion;
     state.wf = id;
     try {
       const res = await api("/backups?id=" + encodeURIComponent(id));
+      if (version !== backupVersion || state.wf !== id) return;
       renderBackups(id, res.items || []);
       setStatus("备份 " + (res.items || []).length + " 条：" + id);
     } catch (e) {
@@ -410,8 +424,11 @@
       loadDetail(sel.value);
     }
   });
+  let workflowsVersion = 0;
   async function loadWorkflows() {
+    const version = ++workflowsVersion;
     const data = await api("/workflows");
+    if (version !== workflowsVersion) return;
     const sel = $("wf-select");
     sel.innerHTML = "";
     const host = $("wf-list");
@@ -464,8 +481,10 @@
       }
       try {
         const a = await api("/analyze", { id: state.wf });
+        if (version !== detailVersion) return;
         renderAnalysis(a);
       } catch (e) {
+        if (version !== detailVersion) return;
         renderAnalysisSummary(d.analysis);
         if (!state.readOnly) setStatus(e.message, true);
       }
@@ -672,8 +691,10 @@
     setStatus("已用分析结果填充 fields（" + fields.length + " 个字段）");
   }
 
+  let importVersion = 0;
   async function runImport(apply) {
     if (state.readOnly) { setStatus(blockedReason() + "，不能导入", true); return; }
+    const version = ++importVersion;
     const id = $("imp-id").value.trim();
     const name = $("imp-name").value.trim();
     const path = $("imp-path").value.trim();
@@ -692,6 +713,7 @@
     if (btn) btn.disabled = true;
     try {
       const res = await api("/import", body);
+      if (version !== importVersion) return;
       renderImportResult(res);
       if (res && res.analysis) renderAnalysis(res.analysis);
       else state.analysis = null;
@@ -821,10 +843,13 @@
     } catch (e) { setStatus(e.message, true); }
   }
 
+  let promptVersion = 0;
   async function loadPromptSource() {
     try {
+      const version = ++promptVersion;
       const plugin = $("prompt-source").value;
       const res = await api("/prompts?q=" + encodeURIComponent($("prompt-q").value || ""));
+      if (version !== promptVersion) return;
       const host = $("prompt-items");
       host.innerHTML = "";
       const row = (res.providers || []).find((p) => p.plugin === plugin);
@@ -837,8 +862,10 @@
     } catch (e) { setStatus(e.message, true); }
   }
 
+  let styleListVersion = 0;
   async function loadStyles() {
     try {
+      const version = ++styleListVersion;
       const plugin = $("style-source").value;
       const res = await api("/capabilities");
       const caps = res.capabilities || [];
@@ -847,6 +874,7 @@
       const out = await api("/invoke", {
         capability: "style.list", plugin, payload: { limit: 20 },
       });
+      if (version !== styleListVersion) return;
       const items = (out.result || {}).items || [];
       const host = $("style-items");
       host.innerHTML = "";

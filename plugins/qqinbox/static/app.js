@@ -13,12 +13,37 @@
     $('notice').classList.toggle('error', error);
   }
   const failure = err => notify(err.message || '连接失败，请刷新后重试。', true);
+  let pollTimer = 0, authStopped = false;
+  function stopPollingForAuth() {
+    authStopped = true;
+    if (pollTimer) {
+      try { if (typeof clearInterval === 'function') clearInterval(pollTimer); } catch (e) { /* ignore */ }
+      pollTimer = 0;
+    }
+  }
   async function api(name, data) {
     const opts = {cache: 'no-store', credentials: 'same-origin'};
     if (data !== undefined) Object.assign(opts, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
+    if (window.BridgeSDK && typeof window.BridgeSDK.api === 'function') {
+      try {
+        return await window.BridgeSDK.api('/api/qqinbox/' + name, opts);
+      } catch (err) {
+        const e = new Error((err && err.message) || '请在本机登录管理员账号。');
+        e.status = (err && err.status) || 0;
+        e.code = (err && err.code) || '';
+        if (e.status === 401 || e.code === 'unauthorized') stopPollingForAuth();
+        throw e;
+      }
+    }
     const response = await fetch('/api/qqinbox/' + name, opts);
     const reply = await response.json();
-    if (!response.ok || !reply.ok) throw new Error(reply.error?.message || '请在本机登录管理员账号。');
+    if (!response.ok || !reply.ok) {
+      const e = new Error(reply.error?.message || '请在本机登录管理员账号。');
+      e.status = response.status || 0;
+      e.code = reply.error?.code || '';
+      if (e.status === 401 || e.code === 'unauthorized') stopPollingForAuth();
+      throw e;
+    }
     return reply.data;
   }
 
@@ -56,7 +81,7 @@
       (running ? ` · 准入 ${t.permits||0} · 拒绝 ${t.rejected||0} · 繁忙 ${t.busy||0}` : '');
   }
   async function refresh(force = false) {
-    if (switching || (!force && refreshing)) return;
+    if (authStopped || switching || (!force && refreshing)) return;
     const stamp = ++request;
     refreshing = true;
     try {
@@ -319,6 +344,9 @@
   if (window.frameElement && typeof IntersectionObserver !== 'undefined') {
     new IntersectionObserver(entries => { if (entries[0].isIntersecting && visible()) refresh(true); }).observe(document.body);
   }
-  setInterval(() => { if (running && visible()) refresh(); }, 5000);
+  pollTimer = setInterval(() => { if (!authStopped && running && visible()) refresh(); }, 5000);
+  if (window.BridgeSDK && window.BridgeSDK.registerPoller) {
+    window.BridgeSDK.registerPoller({stop: stopPollingForAuth});
+  }
   refresh(true);
 })();

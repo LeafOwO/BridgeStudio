@@ -93,8 +93,15 @@ function followJob(id){
       missed=d.status==='unknown'?missed+1:0;
       const label=progress?.max ? `采样 ${progress.value} / ${progress.max}` : d.queue_pos!=null?`排队位置 ${d.queue_pos}`:jobLabels[d.status];
       box.innerHTML=`<div class="tracking"><strong>${esc(label)}</strong><progress ${progress?.max?`max="${Number(progress.max)}" value="${Number(progress.value)}"`:''}></progress></div>`;
-    }catch(e){if(version!==watchVersion)return;box.textContent=e.message;missed++;}
+    }catch(e){
+      if(version!==watchVersion)return;
+      if(e && (e.status===401 || e.unauthorized)){box.textContent='登录已过期，请重新登录';return;}
+      box.textContent=e.message;missed++;
+    }
     if(missed>=10){box.textContent='暂时找不到该任务，已暂停跟踪。';addAction('重新查询',()=>followJob(id));return;}
+    if(typeof window!=='undefined' && window.BridgeSDK && window.BridgeSDK.isAuthLost && window.BridgeSDK.isAuthLost()){
+      box.textContent='登录已过期，请重新登录';return;
+    }
     state.timer=setTimeout(tick,document.hidden?10000:1600);
   }
   tick();
@@ -309,6 +316,7 @@ function watchQueue(active){
 async function refreshQueue(){
   clearTimeout(queueTimer);const ver=++queueVersion;
   if(!queueActive||document.hidden)return;
+  if(typeof window!=='undefined' && window.BridgeSDK && window.BridgeSDK.isAuthLost && window.BridgeSDK.isAuthLost())return;
   const draw=async(op,selector,live)=>{
     try{
       const d=await studio(op);if(ver!==queueVersion)return;
@@ -317,7 +325,9 @@ async function refreshQueue(){
     }catch(e){if(ver===queueVersion)renderTasks($(selector),[],live,e.message);}
   };
   await Promise.all([draw('queue','#liveJobs',true),draw('history','#pastJobs',false)]);
-  if(ver===queueVersion&&queueActive&&!document.hidden)queueTimer=setTimeout(refreshQueue,7000);
+  if(ver===queueVersion&&queueActive&&!document.hidden &&
+     !(typeof window!=='undefined' && window.BridgeSDK && window.BridgeSDK.isAuthLost && window.BridgeSDK.isAuthLost()))
+    queueTimer=setTimeout(refreshQueue,7000);
 }
 document.addEventListener?.('visibilitychange',()=>{
   if(document.hidden){clearTimeout(queueTimer);queueVersion++;return;}

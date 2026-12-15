@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS gallery_state(
 INSERT OR IGNORE INTO gallery_state(key,value) VALUES('revision','0');
 CREATE TABLE IF NOT EXISTS gallery_snapshots(
   snapshot_id TEXT PRIMARY KEY, scope TEXT NOT NULL, signature TEXT NOT NULL,
+  tree_signature TEXT NOT NULL DEFAULT '',
   revision INTEGER NOT NULL DEFAULT 0, created_ns INTEGER NOT NULL, expires_ns INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS media_index(
   snapshot_id TEXT NOT NULL, scope TEXT NOT NULL, relative TEXT NOT NULL,
@@ -279,6 +280,10 @@ def _schema(db):
         with sqlite_util.immediate_tx(db):
             if 'revision' not in columns('gallery_snapshots'):
                 db.execute("ALTER TABLE gallery_snapshots ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
+    if 'tree_signature' not in columns('gallery_snapshots'):
+        with sqlite_util.immediate_tx(db):
+            if 'tree_signature' not in columns('gallery_snapshots'):
+                db.execute("ALTER TABLE gallery_snapshots ADD COLUMN tree_signature TEXT NOT NULL DEFAULT ''")
 
 
 @contextmanager
@@ -363,6 +368,51 @@ def _snapshot_signature(db, home, scope):
     return hashlib.sha256(repr((scope, _directory(home), tuple(parts))).encode('utf-8')).hexdigest()
 
 
+def _tree_fingerprint(src):
+    """轻量文件树变更签名：目录 mtime + 媒体文件名/大小/mtime，不解析元数据。"""
+    root = src.root
+    parts = []
+    stack = [root]
+    while stack:
+        directory = stack.pop()
+        rel = directory.relative_to(root).as_posix() if directory != root else ''
+        try:
+            dst = os.lstat(directory)
+            _check(not _linked(dst) and stat.S_ISDIR(dst.st_mode), 'source_stale', '来源目录已变化')
+            with os.scandir(directory) as entries:
+                rows = []
+                for entry in entries:
+                    if _reserved(entry.name) or not _component(entry.name):
+                        continue
+                    try:
+                        st = os.lstat(entry.path)
+                    except OSError:
+                        continue
+                    if _linked(st):
+                        continue
+                    path = Path(entry.path)
+                    if stat.S_ISDIR(st.st_mode):
+                        stack.append(path)
+                    elif _regular(st) and path.suffix.lower() in MEDIA_EXT:
+                        rows.append((entry.name, st.st_size, st.st_mtime_ns))
+                rows.sort()
+                parts.append((rel, dst.st_mtime_ns, tuple(rows)))
+        except OSError as exc:
+            raise CliError('source_stale', '来源目录已变化，请刷新图库') from exc
+    return hashlib.sha256(repr(tuple(sorted(parts))).encode('utf-8')).hexdigest()
+
+
+def _snapshot_tree_signature(db, home, scope):
+    catalog = _catalog(db)
+    selected = [_lookup(catalog, scope)] if scope else catalog
+    parts = []
+    for src in selected:
+        checked = _validate(src, catalog, home)
+        parts.append((checked.scope, str(checked.root), checked.identity, bool(checked.default),
+                      _tree_fingerprint(checked)))
+    return hashlib.sha256(repr((scope, _directory(home), tuple(parts))).encode('utf-8')).hexdigest()
+
+
 def _snapshot_row(row):
     return dict(scope=row['scope'], relative=row['relative'], version=row['version'],
                 name=Path(row['relative']).name, kind=row['kind'], size=row['size'],
@@ -386,6 +436,7 @@ def _build_snapshot(db, home, scope):
     # Validate the registration set and status directory before scanning. A failure
     # aborts the whole build; no source subset is ever published.
     signature = _snapshot_signature(db, home, scope)
+    tree_signature = _snapshot_tree_signature(db, home, scope)
     # Stream into a connection-private SQLite table. Scanning does not hold the
     # catalog write lock; a failed scan cannot publish a partial snapshot.
     db.execute('''CREATE TEMP TABLE snapshot_stage AS
@@ -407,8 +458,10 @@ def _build_snapshot(db, home, scope):
         db.execute('''INSERT INTO media_index(snapshot_id,scope,relative,version,size,mtime,kind)
                       SELECT ?,scope,relative,version,size,mtime,kind FROM snapshot_stage''', (snapshot_id,))
         now = time.time_ns()
-        db.execute('INSERT INTO gallery_snapshots VALUES(?,?,?,?,?,?)',
-                   (snapshot_id, scope, signature, revision, now, now + _SNAPSHOT_TTL_NS))
+        db.execute('''INSERT INTO gallery_snapshots
+                      (snapshot_id, scope, signature, tree_signature, revision, created_ns, expires_ns)
+                      VALUES(?,?,?,?,?,?,?)''',
+                   (snapshot_id, scope, signature, tree_signature, revision, now, now + _SNAPSHOT_TTL_NS))
     return snapshot_id
 
 
@@ -466,12 +519,15 @@ def latest_snapshot(scope: str = '') -> str | None:
     with _store() as (db, home):
         now = time.time_ns()
         _drop_expired(db, now)
-        row = db.execute('''SELECT snapshot_id,signature,revision FROM gallery_snapshots
+        row = db.execute('''SELECT snapshot_id,signature,tree_signature,revision
+                            FROM gallery_snapshots
                             WHERE scope=? AND expires_ns>? ORDER BY created_ns DESC LIMIT 1''',
                          (scope, now)).fetchone()
         if row is not None:
             if (row['revision'] == _revision(db) and
-                    row['signature'] == _snapshot_signature(db, home, scope)):
+                    row['signature'] == _snapshot_signature(db, home, scope) and
+                    row['tree_signature'] and
+                    row['tree_signature'] == _snapshot_tree_signature(db, home, scope)):
                 return row['snapshot_id']
         return None
 

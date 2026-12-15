@@ -1,9 +1,9 @@
 {
   "id": "style",
-  "name": "画风切换",
-  "version": "1.1.0",
+  "name": "工作流配方",
+  "version": "1.2.0",
   "api": 2,
-  "description": "一键切换画风：LoRA 栈 + 提示词/参数一起换，支持继承与局部覆盖，带撤销",
+  "description": "工作流配方（参数快照）：LoRA 栈 + 提示词/参数一键切换，支持继承、局部覆盖、撤销与从画风档案生成",
   "author": "agent-bridge",
   "entry": "plugin.py"
 }

@@ -50,6 +50,31 @@ TEXT_ENCODERS = ("CLIPTextEncode", "CLIPTextEncodeSDXL", "BNK_CLIPTextEncodeAdva
 LATENTS = ("EmptyLatentImage", "EmptySD3LatentImage", "EmptyFlux2LatentImage")
 LORA_LOADERS = ("Lora Loader (LoraManager)", "LoraLoader", "LoraLoaderModelOnly")
 UNET_LOADERS = ("UNETLoader", "CheckpointLoaderSimple")
+VIDEO_LOADERS = (
+    "LoadVideo", "VHS_LoadVideo", "VHS_LoadVideoPath",
+    "VHS_LoadVideoFFmpeg", "VHS_LoadVideoFFmpegPath", "VHS_LoadImages",
+)
+VIDEO_OUTPUTS = ("VHS_VideoCombine", "SaveVideo", "SaveAnimatedWEBP", "SaveAnimatedPNG")
+VIDEO_LOADER_FIELDS = (
+    ("video", "输入视频", "text", {}),
+    ("video_path", "输入视频路径", "text", {}),
+    ("video_file", "输入视频文件", "text", {}),
+    ("force_rate", "读取帧率", "float", {"min": 0, "max": 240, "step": 0.01}),
+    ("force_size", "视频缩放模式", "text", {}),
+    ("custom_width", "视频宽", "int", {"min": 64, "max": 8192, "step": 1}),
+    ("custom_height", "视频高", "int", {"min": 64, "max": 8192, "step": 1}),
+    ("frame_load_cap", "最多读取帧数", "int", {"min": 0, "max": 100000, "step": 1}),
+    ("skip_first_frames", "跳过开头帧数", "int", {"min": 0, "max": 100000, "step": 1}),
+    ("select_every_nth", "每 N 帧取 1", "int", {"min": 1, "max": 1000, "step": 1}),
+)
+VIDEO_OUTPUT_FIELDS = (
+    ("frame_rate", "输出帧率", "float", {"min": 1, "max": 240, "step": 0.01}),
+    ("format", "输出格式", "text", {}),
+    ("filename_prefix", "输出文件名前缀", "text", {}),
+    ("loop_count", "循环次数", "int", {"min": 0, "max": 100, "step": 1}),
+    ("pingpong", "往返循环", "bool", {}),
+    ("crf", "CRF 质量", "int", {"min": 0, "max": 51, "step": 1}),
+)
 
 # 规模与并发上限（2026-11 性能修复）：设置向导会 rglob + 逐个解析 JSON。
 # 大目录（用户把整个模型盘当 workflows）以前能一次扫几万个文件把面板拖死。
@@ -667,6 +692,27 @@ def auto_fields(graph: dict, lora_loader: str | None = None) -> dict:
         inp = "unet_name" if cls == "UNETLoader" else "ckpt_name"
         if inp in (node.get("inputs") or {}):
             add("unet", "主模型", nid, inp, "select", lookup=[str(nid), inp])
+
+    def add_video(key, label, nid, inp, typ, **extra):
+        unique = key
+        n = 2
+        while any(f["key"] == unique for f in fields):
+            unique = f"{key}_{n}"
+            n += 1
+        data = {"key": unique, "label": label, "node": str(nid), "input": inp, "type": typ}
+        data.update(extra)
+        fields.append(data)
+
+    for vid, node in (graph or {}).items():
+        cls = node.get("class_type")
+        ins = node.get("inputs") or {}
+        linked = _linked_inputs(node)
+        specs = VIDEO_LOADER_FIELDS if cls in VIDEO_LOADERS else (
+            VIDEO_OUTPUT_FIELDS if cls in VIDEO_OUTPUTS else ())
+        for inp, label, typ, extra in specs:
+            if inp not in ins or inp in linked:
+                continue
+            add_video(inp, label, vid, inp, typ, default=ins.get(inp), **extra)
 
     slot = "positive" if positive_id else None
     defaults = {}

@@ -1,8 +1,8 @@
-# Bridge Studio 0.17.0 文档
+# Bridge Studio 0.18.0 文档
 
 两种发行包均自带[离线阅读版](../00-使用与维护手册.html)和[AI 纯文本版](../01-给AI的操作与维护指南.txt)。网页仓库可按下面的任务直接打开 Markdown。
 
-- [26 个顶层插件速查](features.md)
+- [26 个顶层插件速查（13 核心底座 + 13 扩展工作台）](features.md)
 - [日常维护、备份与迁移](maintenance.md)
 - [按症状排障和反馈模板](troubleshooting.md)
 - [安装与快速开始](quickstart.md)
@@ -14,6 +14,6 @@
 - [构建测试与发行](release.md)
 - [变更记录](../CHANGELOG.md) · [第三方许可](../THIRD_PARTY.md)
 
-组件：[查看器](../plugins/viewer/README.md) · [入库](../plugins/intake/README.md) · [画风](../plugins/style/README.md) · [工作流](../plugins/toolflow/README.md) · [LoRA 中心](../plugins/lora_hub/README.md) · [Civitai 中心](../plugins/civitai_hub/README.md) · [采集箱](../plugins/qqinbox/README.md)。
+组件：[查看器](../plugins/viewer/README.md) · [画风档案库](../plugins/intake/README.md) · [工作流配方](../plugins/style/README.md) · [工作流](../plugins/toolflow/README.md) · [LoRA 中心](../plugins/lora_hub/README.md) · [Civitai 中心](../plugins/civitai_hub/README.md) · [采集箱](../plugins/qqinbox/README.md)。
 
 独立安装项：[Windows 桌面](../companions/desktop/README.md) · [ComfyUI 节点](../companions/ComfyUI-Image-Meta-Inspector/README.md) · [AstrBot 适配器](../companions/astrbot_plugin_studio_inbox/README.md)。
