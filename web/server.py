@@ -113,6 +113,38 @@ SECURITY_HEADERS = {
     "X-Frame-Options": "SAMEORIGIN",
 }
 
+# 按路由分层下发 CSP：HTTP 头与页面 <meta> 保持同一份内容（严格交集）。
+INDEX_CSP = (
+    "default-src 'self'; script-src 'self' 'sha256-7daTJ2LpbYy/osJwjBaOKRSb8D6DQTclSIfF0dBGAS4='; "
+    "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; "
+    "connect-src 'self'; frame-src 'self'; font-src 'self' data:; object-src 'none'; "
+    "base-uri 'none'; form-action 'self'"
+)
+BASE_PAGE_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; "
+    "frame-src 'self'; font-src 'self' data:; base-uri 'none'; form-action 'self'; object-src 'none'"
+)
+PLUGIN_CSP = {
+    "lora_hub": ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                 "img-src data:; frame-src http:; base-uri 'none'; form-action 'none'; object-src 'none'"),
+    "civitai_hub": ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+                    "connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"),
+}
+LOGIN_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; "
+    "frame-ancestors 'none'; object-src 'none'"
+)
+
+
+def page_csp(path: str) -> str | None:
+    if path in ("/", "/index.html", "/static/index.html"):
+        return INDEX_CSP
+    match = re.match(r"^/plugin/([^/]+)(?:/|$)", str(path or ""))
+    if not match:
+        return None
+    return PLUGIN_CSP.get(match.group(1), BASE_PAGE_CSP)
+
 # 每个请求的线程局部状态：cookie 是否加 Secure、当前令牌/角色（仅供本请求内使用）
 _req = threading.local()
 
@@ -681,11 +713,12 @@ def host_allowed(host_header: str, bind_host: str | None = None) -> bool:
 
 
 def origin_allowed(headers, bind_host: str | None = None) -> bool:
-    """POST 的 Origin / Referer 校验：缺失按 CLI 放行，`null` 与跨源拒绝。"""
+    """POST 的 Origin / Referer 校验：CLI 可缺省；带浏览器 Cookie 时必须有同源来源。"""
     origin = (headers.get("Origin") or "").strip()
     referer = (headers.get("Referer") or "").strip()
     if not origin and not referer:
-        return True
+        # 同主机跨端口页面也能带 Cookie 发起简单 POST：浏览器会话必须有 Origin/Referer。
+        return not bool(headers.get("Cookie"))
     value = origin or referer
     if value.lower() == "null":
         return False
@@ -1538,8 +1571,14 @@ class Handler(BaseHTTPRequestHandler):
                         origins = {f'{name}:{port}' for name in ('127.0.0.1', 'localhost', '[::1]')}
                         if port == 80:
                             origins.update(('127.0.0.1', 'localhost', '[::1]'))
+                        site = (self.headers.get('Sec-Fetch-Site') or '').strip().lower()
+                        proxied = any(k in self.headers for k in (
+                            'Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host',
+                            'X-Forwarded-Proto', 'X-Real-IP'))
                         if (role != 'admin' or not plugins.is_loopback(self.client_address[0])
-                                or host not in origins or (method == 'POST' and
+                                or host not in origins or proxied
+                                or (site and site not in ('same-origin', 'none'))
+                                or (method == 'POST' and
                                     self.headers.get('Origin') != 'http://' + host)):
                             self._send(err('forbidden', '请从本机管理员面板操作。', status=403))
                             return
@@ -1690,9 +1729,23 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             self._send(err("not_found", "文件不存在", status=404))
             return
-        mime = mimetypes.guess_type(str(fp))[0] or "application/octet-stream"
+        suffix = fp.suffix.lower()
+        if suffix in (".js", ".mjs"):
+            mime = "text/javascript; charset=utf-8"      # 不受 Windows 注册表污染影响
+        elif suffix == ".css":
+            mime = "text/css; charset=utf-8"
+        elif suffix == ".html":
+            mime = "text/html; charset=utf-8"
+        elif suffix == ".json":
+            mime = "application/json; charset=utf-8"
+        else:
+            mime = mimetypes.guess_type(str(fp))[0] or "application/octet-stream"
         etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
         headers = {"Content-Type": mime, "Cache-Control": "no-cache", "ETag": etag}
+        if mime.startswith("text/html"):
+            csp = page_csp(path)
+            if csp:
+                headers["Content-Security-Policy"] = csp
         if cookie_token:
             headers["Set-Cookie"] = _cookie_header(cookie_token)
         if (self.headers.get("If-None-Match") or "").strip() == etag:
@@ -1708,6 +1761,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", LOGIN_CSP)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         try:
@@ -1721,6 +1775,7 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in SECURITY_HEADERS.items():
             self.send_header(k, v)
         self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Security-Policy", INDEX_CSP)
         self.send_header("Set-Cookie", _cookie_header(cookie_token))
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -1773,6 +1828,7 @@ class Handler(BaseHTTPRequestHandler):
                 for k, v in SECURITY_HEADERS.items():
                     self.send_header(k, v)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Security-Policy", INDEX_CSP)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 try:

@@ -568,6 +568,8 @@ def _api_export(query):
     """`?kind=md|json|image&path=` → `(200, headers, bytes)` 附件下载。"""
     if _CTX is not None and not _CTX.can_write():
         raise CliError("forbidden", "只读账号不能导出文件。")
+    if _CTX is not None and not _CTX.is_loopback():
+        raise CliError("forbidden", "导出只允许本机操作。")
     return api.export(_q(query, "kind"), _q(query, "path"))
 
 

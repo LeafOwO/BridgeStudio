@@ -115,6 +115,8 @@ DEFAULT_SETTINGS = {
 }
 SETTINGS_PATH_KEYS = ("asset_root", "asset_index", "preview_dir", "vault_root", "viewer_exe", "original_image_dir",
                       "prompt_library_dir", "style_library_dir")
+# 会触达子进程 / 旧总览脚本的设置：只能改 settings.json 配置文件，HTTP 写入白名单不含它们。
+SETTINGS_CONFIG_ONLY = frozenset({"viewer_exe", "register_legacy"})
 
 _SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
 _REPLACE_DELAYS = (0.0, 0.05, 0.2, 0.5)  # 首次 + 3 次重试（50/200/500 ms）
@@ -348,6 +350,12 @@ def update_settings(patch: dict, state: Path | None = None) -> dict:
     raw, settings_file = load_settings(state)
     merged = dict(DEFAULT_SETTINGS)
     merged.update(raw or {})
+    forbidden = sorted(set(patch) & SETTINGS_CONFIG_ONLY)
+    if forbidden:
+        raise CliError(
+            "forbidden",
+            f"{', '.join(forbidden)} 不能通过 HTTP 修改；请编辑 settings.json。",
+        )
     unknown = sorted(set(patch) - set(DEFAULT_SETTINGS))
     if unknown:
         raise CliError("bad_param", f"未知设置项：{', '.join(unknown)}")
@@ -1475,9 +1483,17 @@ def export(kind, path) -> tuple:
 
     if kind in ("md", "json"):
         vault = vault_of(None, settings)
-        resolved = _first_existing([Path(vault), state], raw)
+        resolved = _first_existing([Path(vault)], raw)
+        if resolved is not None:
+            # 默认 vault 就是 state：settings/registry 等内部配置不属于可导出资料。
+            try:
+                internal = {(Path(state) / name).resolve() for name in ("settings.json", "library-registry.json")}
+                if resolved.resolve() in internal:
+                    resolved = None
+            except OSError:
+                resolved = None
         if resolved is None:
-            raise CliError("not_found", f"导出目标不存在：{raw}", hint="确认文件在 vault 或 state 内。")
+            raise CliError("not_found", f"导出目标不存在：{raw}", hint="确认文件在 vault 内。")
         ext = resolved.suffix.lower().lstrip(".")
         if ext != kind:
             raise CliError("bad_param", f"kind={kind} 与文件扩展名 .{ext} 不匹配。", hint="md 只导 .md，json 只导 .json。")

@@ -15,6 +15,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import quote
 
 from . import config, pathsafe
 from .output import (
@@ -174,7 +175,9 @@ class ComfyClient:
 
     def alive(self) -> bool:
         try:
-            return self._session.get(self._url("/system_stats"), timeout=2.5).status_code < 400
+            return self._session.get(
+                self._url("/system_stats"), timeout=2.5, allow_redirects=False
+            ).status_code < 400
         except Exception:
             return False
 
@@ -185,7 +188,9 @@ class ComfyClient:
         这里合并成一次，超时也收紧到 2.5s。
         """
         try:
-            r = self._session.get(self._url("/system_stats"), timeout=timeout)
+            r = self._session.get(
+                self._url("/system_stats"), timeout=timeout, allow_redirects=False
+            )
             if r.status_code >= 400:
                 return None
             data = r.json() if r.content else {}
@@ -238,7 +243,7 @@ class ComfyClient:
                         data = None
                 if data is None:
                     try:
-                        raw = self.get(f"/object_info/{cls}") or {}
+                        raw = self.get(f"/object_info/{quote(str(cls), safe='')}") or {}
                     except CliError as exc:
                         raw = {}
                         # 连不上 / 超时：后面的 class 也不用再等，一次失败就收手
@@ -255,7 +260,7 @@ class ComfyClient:
         return self.get("/queue") or {}
 
     def history(self, prompt_id: str) -> dict:
-        data = self.get(f"/history/{prompt_id}") or {}
+        data = self.get(f"/history/{quote(str(prompt_id), safe='')}") or {}
         return data.get(prompt_id) or {}
 
     def history_all(self, limit: int = 20) -> dict:
@@ -420,7 +425,7 @@ class ComfyClient:
 
     def job(self, prompt_id: str) -> dict | None:
         try:
-            data = self.get(f"/api/jobs/{prompt_id}")
+            data = self.get(f"/api/jobs/{quote(str(prompt_id), safe='')}")
         except CliError:
             return None
         return data if isinstance(data, dict) else None
@@ -428,7 +433,7 @@ class ComfyClient:
     def cancel_job(self, prompt_id: str) -> bool:
         """原子取消：排队中移除、运行中只中断「这一个」，已完成/不存在是 no-op。"""
         try:
-            res = self.post(f"/api/jobs/{prompt_id}/cancel", {}) or {}
+            res = self.post(f"/api/jobs/{quote(str(prompt_id), safe='')}/cancel", {}) or {}
         except CliError as exc:
             # 接口存在但这次请求被拒（异常 id / 别的版本差异）：交给调用方走回落逻辑
             if exc.code == E_COMFY_HTTP:
@@ -506,12 +511,15 @@ class ComfyClient:
         last_state = "queued"
         last_queue_poll = 0.0
         ids: list[str] = []
+        history_seen_at: float | None = None
 
         while True:
             elapsed = time.time() - started
 
             hist = self.history(prompt_id)
             if hist:
+                if history_seen_at is None:
+                    history_seen_at = elapsed
                 state, detail = self.history_status(hist)
                 if state == "cancelled":
                     raise CliError(
@@ -536,8 +544,8 @@ class ComfyClient:
                         "elapsed": round(time.time() - started, 2),
                         "status": "done",
                     }
-                # 历史里已经有记录却没图：给一个宽限期（慢机器 / 大图落盘慢）
-                if elapsed > grace:
+                # 历史里已经有记录却没图：从首次见到 history 起算宽限期（慢机器 / 大图落盘慢）
+                if elapsed - history_seen_at > grace:
                     raise CliError(
                         E_IMAGE_MISSING,
                         f"执行完成但 {grace:.0f} 秒内没有输出图片",

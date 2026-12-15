@@ -627,7 +627,7 @@ def _parse(fields, png, *, details=False):
                 if result:
                     return result
     for key in ('parameters', 'comment', 'description'):
-        result = _a1111(fields.get(key))
+        result = _a1111(fields.get(key), details=details)
         if result:
             return result
     return None

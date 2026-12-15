@@ -32,13 +32,13 @@ function harness(){
 }
 
 test('style workflow chips escape both the label and data attribute', () => {
-  const html = src('plugins/style/static/index.html');
-  const start = html.indexOf('  function esc(s)');
-  const end = html.indexOf('  function use(name)', start);
+  const script = src('plugins/style/static/style-page.js');
+  const start = script.indexOf('  function esc(s)');
+  const end = script.indexOf('  function use(name)', start);
   assert.ok(start > 0 && end > start);
   const chips = {children: []};
   const state = {q: '', items: [], current: {}, filter: '', workflows: ['a<b>&"']};
-  vm.runInNewContext(html.slice(start, end) + '\nrender();', {
+  vm.runInNewContext(script.slice(start, end) + '\nrender();', {
     state, window: {}, $: id => id === 'wfChips' ? chips : {children: []}
   });
   assert.ok(chips.innerHTML.includes('data-wf="a&lt;b&gt;&amp;&quot;">a&lt;b&gt;&amp;&quot;</div>'));

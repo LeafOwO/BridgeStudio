@@ -200,6 +200,10 @@ def _parse_params(raw_file: str | None, raw_json: str | None) -> dict:
 
 def gen_picks(count: int, gen_kwargs: dict, engine: str = "anima") -> list[dict]:
     """用随机词引擎抽 count 条互不重复的正文。"""
+    if count < 1:
+        raise CliError(E_BAD_PARAM, "count 至少为 1")
+    if count > MAX_BATCH:
+        raise CliError(E_BAD_PARAM, f"一次最多 {MAX_BATCH} 张", hint="分批跑，或把 --count 调小。")
     draw = None
     if engine == "moss":
         from .mossgen import draw_moss
@@ -330,8 +334,9 @@ def refresh(batch: dict, client: ComfyClient | None = None) -> dict:
     """
     c = client or ComfyClient()
     changed = False
+    final = ("done", "empty", "failed", "error", "cancelled")
     for job in batch["jobs"]:
-        if job["status"] in ("done", "empty", "failed", "error"):
+        if job["status"] in final:
             continue
         pid = job.get("prompt_id")
         if not pid:
@@ -341,21 +346,27 @@ def refresh(batch: dict, client: ComfyClient | None = None) -> dict:
             continue
         status_of = getattr(c, "history_status", None) or ComfyClient.history_status
         state, detail = status_of(hist)
+        if state == "cancelled":
+            job["status"] = "cancelled"
+            job["error"] = {"code": "comfy_interrupted", "message": "任务被中断", "hint": detail}
+            changed = True
+            continue
         if state == "error":
             job["status"] = "failed"
             job["error"] = {"code": "comfy_execution_error", "message": "ComfyUI 执行失败", "hint": detail}
             changed = True
             continue
-        images = c.extract_images(hist)
+        outputs = c.extract_outputs(hist) if hasattr(c, "extract_outputs") else c.extract_images(hist)
+        job["outputs"] = outputs
         job["images"] = [
             {
-                "path": i["path"],
-                "url": i["url"],
-                "filename": i["filename"],
+                "path": i.get("path", ""),
+                "url": i.get("url", ""),
+                "filename": i.get("filename", ""),
             }
-            for i in images
+            for i in outputs if i.get("kind") == "image"
         ]
-        job["status"] = "done" if images else "empty"
+        job["status"] = "done" if outputs else "empty"
         changed = True
     if changed:
         save_batch(batch)
@@ -371,7 +382,11 @@ def wait(batch_id: str, timeout: float | None = None, interval: float = 3.0) -> 
 
     while True:
         batch = refresh(batch, client)
-        left = [j for j in batch["jobs"] if j["status"] not in ("done", "empty", "failed")]
+        # 只等待真正已提交（有 prompt_id）且未终结的任务；提交中途失败留下的
+        # pending 项没有 prompt_id，不能被 wait() 死等。
+        left = [j for j in batch["jobs"]
+                if j["status"] not in ("done", "empty", "failed", "error", "cancelled")
+                and j.get("prompt_id")]
         if not left:
             batch["finished"] = int(time.time())
             save_batch(batch)

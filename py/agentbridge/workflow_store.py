@@ -109,20 +109,47 @@ def _read_json(path: Path) -> Any:
 
 
 def _atomic_replace(src: Path, dst: Path) -> None:
-    """统一替换入口（测试 monkeypatch 这里）。跨卷时回退 copy + fsync + replace。"""
+    """统一替换入口（测试 monkeypatch 这里）。
+
+    - 同卷：os.replace；Windows 短暂占锁（errno 13 / PermissionError）短退避原地重试；
+    - 跨卷（EXDEV）：独立临时文件写入 + fsync 后一次 os.replace，再删源文件；
+      绝不自递归调用，避免 SameFileError 与只读句柄 fsync EBADF。
+    """
     src, dst = Path(src), Path(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.replace(src, dst)
-        return
-    except OSError as exc:
-        if getattr(exc, "errno", None) not in (18, 13):  # EXDEV / 部分 Windows 场景
+    last_error: OSError | None = None
+    for attempt in range(5):
+        try:
+            os.replace(src, dst)
+            return
+        except OSError as exc:
+            last_error = exc
+            if getattr(exc, "errno", None) == 18:  # EXDEV
+                break
+            if isinstance(exc, PermissionError) or getattr(exc, "errno", None) == 13:
+                if attempt < 4:
+                    time.sleep(0.02 * (2 ** attempt))
+                    continue
             raise
-    tmp = dst.parent / f".{dst.name}.copying"
-    shutil.copy2(src, tmp)
-    with open(tmp, "rb") as fh:
-        os.fsync(fh.fileno())
-    _atomic_replace(tmp, dst)
+    if last_error is not None and getattr(last_error, "errno", None) != 18:
+        raise last_error
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dst.name}.", suffix=".copying", dir=str(dst.parent))
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as out, src.open("rb") as fin:
+            shutil.copyfileobj(fin, out)
+            out.flush()
+            os.fsync(out.fileno())
+        try:
+            os.replace(tmp, dst)
+        except OSError as exc:
+            raise CliError(E_WF_INVALID, f"跨卷写入目标失败：{exc}") from exc
+        with contextlib.suppress(OSError):
+            src.unlink()
+    finally:
+        with contextlib.suppress(OSError):
+            if tmp.exists():
+                tmp.unlink()
 
 
 def _sidecar_paths(*dirs: Path, wf_id: str) -> list[Path]:

@@ -1743,8 +1743,8 @@ def _import_prompt_impl(lib: dict, entry: dict, vault: Path | None = None, *,
                         _record_source_image(lib_dir, "prompt", image_digest, image_rel)
                 if changed:
                     newline = _newline_of(path) if path.is_file() else "\n"
-                    _atomic_write_text(path, _json_text(data, newline))
                     _backup(path)
+                    _atomic_write_text(path, _json_text(data, newline))
                 return {
                     "ok": True,
                     "path": str(path),
@@ -1804,8 +1804,8 @@ def _import_prompt_impl(lib: dict, entry: dict, vault: Path | None = None, *,
                 row["image_sha1"] = stored_hash
         data.append(row)
         newline = _newline_of(path) if path.is_file() else "\n"
-        _atomic_write_text(path, _json_text(data, newline))
         _backup(path)
+        _atomic_write_text(path, _json_text(data, newline))
         _record_source_image(lib_dir, "prompt", image_digest, image_rel)
     return {"ok": True, "path": str(path), "skipped": False, "updated": False,
             "image": image_rel, "duplicate": False, "message": ""}

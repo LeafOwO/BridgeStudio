@@ -104,6 +104,47 @@ class HostTests(unittest.TestCase):
         with patch.dict(self.server.config.load(), local_auto_login=False):
             self.assertNotIn('Set-Cookie', self._local_request()[1])
 
+    def test_csp_headers_mime_origin_and_cookie_rules(self):
+        import re
+        status, headers, _ = self._local_request('/')
+        self.assertEqual(status, 200)
+        index_csp = headers.get('Content-Security-Policy', '')
+        self.assertIn("sha256-7daTJ2LpbYy/osJwjBaOKRSb8D6DQTclSIfF0dBGAS4=", index_csp)
+        token = headers.get('Set-Cookie', '').partition(';')[0].partition('=')[2]
+        self.addCleanup(self.server._revoke_session, token)
+        # 插件页按路由下发 CSP（禁止内联脚本）且不受 mimetypes 注册表污染影响
+        for path in ('/plugin/annotations/', '/plugin/style/', '/plugin/intake/',
+                     '/plugin/extractor/', '/plugin/qqinbox/', '/plugin/toolflow/',
+                     '/plugin/viewer/'):
+            with self.subTest(path=path):
+                status, h, _ = self._local_request(path, {'Cookie': 'ab_token=' + token})
+                self.assertEqual(status, 200)
+                csp = h.get('Content-Security-Policy', '')
+                self.assertIn("script-src 'self'", csp)
+                self.assertNotIn('unsafe-eval', csp)
+                self.assertIn('style-src', csp)
+        with patch.object(self.server.mimetypes, 'guess_type', return_value=('text/plain', None)):
+            status, h, _ = self._local_request('/static/app.js', {'Cookie': 'ab_token=' + token})
+        self.assertEqual(status, 200)
+        self.assertEqual(h.get('Content-Type'), 'text/javascript; charset=utf-8')
+        # 登录页也有 CSP
+        with patch.object(self.server.Handler, 'local_auto_login', False):
+            status, h, _ = self._local_request('/')
+        self.assertEqual(status, 200)
+        self.assertIn("default-src 'none'", h.get('Content-Security-Policy', ''))
+        # Origin / Cookie 规则：带 Cookie 的 POST 缺 Origin/Referer 必须拒绝
+        self.assertFalse(self.server.origin_allowed({'Host': '127.0.0.1:8196', 'Cookie': 'ab_token=x'}))
+        self.assertTrue(self.server.origin_allowed({'Host': '127.0.0.1:8196'}))
+        self.assertTrue(self.server.origin_allowed({
+            'Host': '127.0.0.1:8196', 'Origin': 'http://127.0.0.1:8196', 'Cookie': 'ab_token=x'}))
+        # 所有插件页均带 <meta> CSP，且没有内联 <script> 执行体
+        files = source_release.collect()
+        for name, data in files.items():
+            if name.startswith('plugins/') and name.endswith('/static/index.html'):
+                text = data.decode('utf-8')
+                self.assertIn('Content-Security-Policy', text, name)
+                self.assertIsNone(re.search(r'<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)</script>', text, re.I), name)
+
     def test_viewer_pair_is_not_upgraded_by_local_entry(self):
         path = '/?t=' + self.server._new_pair('viewer')
         status, headers, _ = self._local_request(path)

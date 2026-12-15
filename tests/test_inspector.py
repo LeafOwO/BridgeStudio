@@ -142,7 +142,8 @@ class InspectorTests(unittest.TestCase):
         base_headers = {"Host": "127.0.0.1:8188", "Origin": "http://127.0.0.1:8188",
                         "Content-Type": "application/json"}
         base_headers.update(headers or {})
-        request = SimpleNamespace(json=AsyncMock(return_value=payload), headers=base_headers, method="POST")
+        request = SimpleNamespace(json=AsyncMock(return_value=payload), headers=base_headers,
+                                  method="POST", remote="127.0.0.1")
         with patch.object(asyncio, "to_thread", AsyncMock(side_effect=lambda fn, *a: fn(*a))):
             with self.assertRaises(StopIteration) as done:
                 call(request).send(None)
@@ -183,13 +184,36 @@ class InspectorTests(unittest.TestCase):
     def test_routes_reject_cross_origin_and_remote_host(self):
         for headers in ({"Host": "example.invalid:8188"},
                         {"Origin": "http://example.invalid:8188"},
+                        {"Origin": None},
                         {"Sec-Fetch-Site": "cross-site"},
-                        {"Content-Type": "text/plain"}):
+                        {"Content-Type": "text/plain"},
+                        {"X-Forwarded-For": "203.0.113.9"},
+                        {"Forwarded": "for=203.0.113.9"},
+                        {"X-Real-IP": "203.0.113.9"}):
             status, body = self.route("hello", headers=headers)
             self.assertEqual(status, 403)
             self.assertFalse(body["ok"])
         status, body = self.route("report", {"image": NAME}, headers={"Origin": "http://evil.invalid"})
         self.assertEqual(status, 403)
+        # 真实 TCP 对端不是回环：伪造 Host/Origin 也拒绝
+        call = self.server.routes["/image_meta_inspector/push"]
+        request = SimpleNamespace(
+            json=AsyncMock(return_value={"prompt": "test"}),
+            headers={"Host": "127.0.0.1:8188", "Origin": "http://127.0.0.1:8188",
+                     "Content-Type": "application/json"},
+            method="POST", remote="203.0.113.9")
+        with self.assertRaises(StopIteration) as done:
+            call(request).send(None)
+        self.assertEqual(done.exception.value[0], 403)
+        # GET 探活无 Origin 允许（真实浏览器直接打开）
+        self.assertTrue(self.node.request_allowed(SimpleNamespace(
+            headers={"Host": "127.0.0.1:8188"}, method="GET", remote="127.0.0.1")))
+        self.assertFalse(self.node.request_allowed(SimpleNamespace(
+            headers={"Host": "127.0.0.1:8188", "Content-Type": "application/json"},
+            method="POST", remote="127.0.0.1")))
+        self.assertTrue(self.node.request_allowed(SimpleNamespace(
+            headers={"Host": "127.0.0.1:8188", "Origin": "http://127.0.0.1:8188",
+                     "Content-Type": "application/json"}, method="POST", remote="127.0.0.1")))
 
     def test_scan_confirm_contract(self):
         scan = self.scan(temporary=False, path="ignored", data_b64="ignored")
@@ -317,7 +341,8 @@ class InspectorTests(unittest.TestCase):
                              "http://127.0.0.1:8296")
             with self.assertRaises(n.FrameworkError):
                 n.framework_base({"base": "https://example.invalid:8443/"})
-            for base in ("localhost:8190", "http://[::1]:08190", "file:///abc", "http://u:p@localhost",
+            for base in ("localhost:8196", "http://localhost:8196", "localhost:8190",
+                         "http://[::1]:08190", "file:///abc", "http://u:p@localhost",
                          BASE + "/path", BASE + "?t=sample", BASE + "#fragment"):
                 with self.assertRaises(n.FrameworkError):
                     n.framework_probe({"base": base})

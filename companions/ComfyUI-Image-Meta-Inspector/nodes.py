@@ -220,14 +220,24 @@ class FrameworkError(RuntimeError):
         self.hint = hint
 
 
+def _loopback_ip(host: str) -> bool:
+    """仅接受字面量回环 IP（不做 DNS / localhost 名称解析）。"""
+    text = str(host or "").strip().strip("[]").lower()
+    try:
+        ip = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    if getattr(ip, "ipv4_mapped", None):
+        ip = ip.ipv4_mapped
+    return bool(ip.is_loopback)
+
+
 def _loopback_host(host: str) -> bool:
+    """浏览器 Host 头：允许 localhost 名称与字面量回环 IP。"""
     text = str(host or "").strip().lower()
     if text == "localhost":
         return True
-    try:
-        return ipaddress.ip_address(text).is_loopback
-    except ValueError:
-        return False
+    return _loopback_ip(text)
 
 
 def framework_base(payload: dict | None = None) -> str:
@@ -243,8 +253,8 @@ def framework_base(payload: dict | None = None) -> str:
             raise ValueError
     except ValueError:
         raise FrameworkError("bad_param", "框架地址只接受 HTTP(S) 主机及端口，不含凭据、路径或查询参数。") from None
-    if not _loopback_host(host):
-        raise FrameworkError("not_local", "框架地址只允许本机回环地址（localhost / 127.0.0.1 / ::1）。")
+    if not _loopback_ip(host):
+        raise FrameworkError("not_local", "框架地址只允许本机回环 IP 字面量（127.0.0.1 / ::1）。")
     if port == 8190:
         raise FrameworkError("legacy_address", "旧框架地址已停用。", "清空旧地址使用 8196，或填写新版 Studio 地址。")
     host = f"[{host}]" if ":" in host else host
@@ -671,6 +681,9 @@ def _source_mtime(module) -> str:
         return ""
 
 
+_RELOAD_LOCK = threading.Lock()
+
+
 def reload_self() -> dict:
     """热重载：重读 parsers.py / nodes.py，并把新类换进 ComfyUI 的节点表。
 
@@ -678,38 +691,46 @@ def reload_self() -> dict:
     （execution.py 里是查表不是缓存），所以换掉表项＝下一次执行就走新代码；
     已注册的 aiohttp 路由闭包引用的是本模块的 globals 字典，重载后同一字典
     里就是新函数，因此**不需要**重新注册路由（重复注册反而会 409）。
+    重载期间串行化，并保留扫描缓存/锁与路由注册标记，避免在途扫描状态丢失。
     """
     import importlib
     import sys
 
-    package = sys.modules.get(__package__ or "")
-    if package is None:
-        raise FrameworkError("reload_failed", "找不到自身包模块", "确认插件目录名没被改过。")
-    try:
-        parsers_mod = importlib.reload(P)
-        nodes_mod = importlib.reload(sys.modules[__name__])
-    except Exception as exc:  # noqa: BLE001 - 语法错误等要让前端看到原文
-        raise FrameworkError("reload_failed", f"重载失败：{type(exc).__name__}: {exc}") from exc
+    with _RELOAD_LOCK:
+        package = sys.modules.get(__package__ or "")
+        if package is None:
+            raise FrameworkError("reload_failed", "找不到自身包模块", "确认插件目录名没被改过。")
+        keep = {name: globals().get(name) for name in (
+            "_RELOAD_LOCK", "_SCAN_LOCK", "_SCANS", "_ROUTES_REGISTERED")}
+        try:
+            parsers_mod = importlib.reload(P)
+            nodes_mod = importlib.reload(sys.modules[__name__])
+        except Exception as exc:  # noqa: BLE001 - 语法错误等要让前端看到原文
+            raise FrameworkError("reload_failed", f"重载失败：{type(exc).__name__}: {exc}") from exc
+        finally:
+            for name, value in keep.items():
+                if value is not None:
+                    globals()[name] = value
 
-    try:
-        import nodes as comfy_nodes  # pyright: ignore[reportMissingImports]
+        try:
+            import nodes as comfy_nodes  # pyright: ignore[reportMissingImports]
 
-        comfy_nodes.NODE_CLASS_MAPPINGS.update(nodes_mod.NODE_CLASS_MAPPINGS)
-        comfy_nodes.NODE_DISPLAY_NAME_MAPPINGS.update(nodes_mod.NODE_DISPLAY_NAME_MAPPINGS)
-        package.NODE_CLASS_MAPPINGS = nodes_mod.NODE_CLASS_MAPPINGS
-        package.NODE_DISPLAY_NAME_MAPPINGS = nodes_mod.NODE_DISPLAY_NAME_MAPPINGS
-    except Exception as exc:  # noqa: BLE001
-        raise FrameworkError("reload_failed", f"更新 ComfyUI 节点表失败：{exc}") from exc
+            comfy_nodes.NODE_CLASS_MAPPINGS.update(nodes_mod.NODE_CLASS_MAPPINGS)
+            comfy_nodes.NODE_DISPLAY_NAME_MAPPINGS.update(nodes_mod.NODE_DISPLAY_NAME_MAPPINGS)
+            package.NODE_CLASS_MAPPINGS = nodes_mod.NODE_CLASS_MAPPINGS
+            package.NODE_DISPLAY_NAME_MAPPINGS = nodes_mod.NODE_DISPLAY_NAME_MAPPINGS
+        except Exception as exc:  # noqa: BLE001
+            raise FrameworkError("reload_failed", f"更新 ComfyUI 节点表失败：{exc}") from exc
 
-    return {
-        "version": getattr(nodes_mod, "NODE_VERSION", ""),
-        "node_types": sorted(nodes_mod.NODE_CLASS_MAPPINGS),
-        "files": {
-            "parsers.py": _source_mtime(parsers_mod),
-            "nodes.py": _source_mtime(nodes_mod),
-        },
-        "note": "Python 已热重载；前端需要在页面上刷新一次（或点面板的 ↻）",
-    }
+        return {
+            "version": getattr(nodes_mod, "NODE_VERSION", ""),
+            "node_types": sorted(nodes_mod.NODE_CLASS_MAPPINGS),
+            "files": {
+                "parsers.py": _source_mtime(parsers_mod),
+                "nodes.py": _source_mtime(nodes_mod),
+            },
+            "note": "Python 已热重载；前端需要在页面上刷新一次（或点面板的 ↻）",
+        }
 
 
 _ROUTES_REGISTERED = False
@@ -725,16 +746,42 @@ def _request_hostname(host_header: str) -> str:
     return value
 
 
+_PROXY_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host",
+                  "X-Forwarded-Proto", "X-Forwarded-Port", "X-Real-IP")
+
+
+def _request_peer(request) -> str:
+    """取真实 TCP 对端 IP（aiohttp request.remote 或 transport peername）。"""
+    remote = getattr(request, "remote", None)
+    if remote:
+        return str(remote).strip()
+    transport = getattr(request, "transport", None)
+    if transport is not None:
+        try:
+            peer = transport.get_extra_info("peername")
+            if peer:
+                return str(peer[0]).strip()
+        except Exception:  # noqa: BLE001 - 传输已关闭时保守拒绝
+            return ""
+    return ""
+
+
 def request_allowed(request) -> bool:
-    """默认只允许本机回环并校验浏览器同源；面板设置地址仍在本地发起。"""
+    """只允许真实回环 TCP 对端、非反代请求；写接口还要求同源 Origin/Referer。"""
     headers = getattr(request, "headers", None)
     if headers is None:
+        return False
+    # 反代头一律拒绝：外部请求经本机反代转发时，TCP 对端会变成 127.0.0.1。
+    if any(key in headers for key in _PROXY_HEADERS):
         return False
     host = str(headers.get("Host") or getattr(request, "host", "") or "").strip().lower()
     hostname = _request_hostname(host)
     if not hostname:
         return False
     allow_remote = str(os.environ.get(ALLOW_REMOTE_ENV, "")).strip().lower() in ("1", "true", "yes", "on")
+    peer = _request_peer(request)
+    if not _loopback_ip(peer) and not allow_remote:
+        return False
     if not _loopback_host(hostname) and not allow_remote:
         return False
     origin = str(headers.get("Origin") or "").strip().lower()
@@ -743,7 +790,7 @@ def request_allowed(request) -> bool:
             parsed = urllib.parse.urlsplit(origin)
         except ValueError:
             return False
-        if parsed.netloc.lower() != host:
+        if parsed.scheme not in ("http", "https") or parsed.netloc.lower() != host:
             return False
     referer = str(headers.get("Referer") or "").strip().lower()
     if not origin and referer:
@@ -760,6 +807,8 @@ def request_allowed(request) -> bool:
     if method == "POST":
         ctype = str(headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         if ctype != "application/json":
+            return False
+        if not origin and not referer:
             return False
     return True
 

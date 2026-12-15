@@ -341,6 +341,10 @@ class GatewayTests(unittest.TestCase):
         self.assertIsNone(self.g._destination)
 
     def test_bounds_and_sensitive_projection(self):
+        # 自然英文里的 secret/token 不应被误杀；真实凭据与键值赋值仍然拦截
+        self.assertIsNone(self.g.SENSITIVE.search('secret garden and token of love'))
+        self.assertTrue(self.g.SENSITIVE.search('Bearer internal-canary'))
+        self.assertTrue(self.g.SENSITIVE.search("api_key='internal-canary'"))
         for ident in (True, None, '', 2**54, 'a'*65, 'Bearer internal-canary'):
             self.reply(dict(id=ident, op='help'), 'bad_param')
         for payload in ({'limit':True}, {'limit':101}, {'offset':-1}, {'q':'x'*32769}, {'q':'\0'},

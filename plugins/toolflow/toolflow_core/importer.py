@@ -82,6 +82,19 @@ def _suggested_id(path: str | Path | None = None, filename: str | None = None) -
     return "wf_imported"
 
 
+def _unique_workflow_id(base: str, used: set[str] | None = None) -> str:
+    """自动 id 撞名时追加 _2/_3；显式指定的 wf_id 不走这里。"""
+    taken = {str(k).casefold() for k in registry.load_all()}
+    if used:
+        taken.update(str(k).casefold() for k in used)
+    candidate, n = base, 2
+    while candidate.casefold() in taken or workflow_store.find_layers(candidate):
+        suffix = f"_{n}"
+        candidate = base[:max(1, 64 - len(suffix))].rstrip("._-") + suffix
+        n += 1
+    return candidate
+
+
 def _read_text(path: str | Path | None = None, text: str | None = None) -> str:
     if text is not None:
         if len(text.encode("utf-8")) > 20 * 1024 * 1024:
@@ -136,7 +149,7 @@ def _prepare_preview_data(path: str | None = None, text: str | None = None,
         "status": "ok",
         "source_format": kind,
         "source_fingerprint": _json_fingerprint(data),
-        "suggested_id": _suggested_id(path, filename),
+        "suggested_id": _unique_workflow_id(_suggested_id(path, filename)),
         "convert": None,
         "convert_raw": None,
         "analysis": None,
@@ -154,6 +167,7 @@ def _prepare_preview_data(path: str | None = None, text: str | None = None,
         conv = uiconvert.convert(data, info, strict=True)
         prep["convert"] = conv.get("stats")
         prep["convert_raw"] = conv
+        prep["warnings"] = conv.get("warnings") or []
         if conv["status"] != "ok":
             prep.update({
                 "status": conv["status"],
@@ -195,6 +209,7 @@ def preview(path: str | None = None, text: str | None = None,
         "source_fingerprint": prep["source_fingerprint"],
         "suggested_id": prep["suggested_id"],
         "convert": prep.get("convert"),
+        "warnings": prep.get("warnings"),
         "analysis": prep["analysis"],
         "graph": prep["graph"],
         "convert_raw": prep.get("convert_raw"),
@@ -210,13 +225,36 @@ def _apply_remaps(graph: dict, analysis: dict) -> None:
         if isinstance(ins, dict):
             ins[str(asset.get("input"))] = asset["local_name"]
     for stack in (analysis.get("lora") or {}).get("stacks") or []:
-        if stack.get("bypassed") or stack.get("format") == "power":
+        if stack.get("bypassed"):
             continue
         node = graph.get(str(stack.get("node"))) or {}
         ins = node.get("inputs") if isinstance(node.get("inputs"), dict) else None
         if ins is None:
             continue
         items = stack.get("items") or []
+        if stack.get("format") == "power":
+            # rgthree Power Lora Loader：inputs 是 lora_1 / lora_2 字典槽。
+            by_name = {str(it.get("name")): it.get("local_name") for it in items
+                       if it.get("status") == "remapped" and it.get("local_name")}
+            for value in ins.values():
+                if isinstance(value, dict) and isinstance(value.get("lora"), str):
+                    if value["lora"] in by_name:
+                        value["lora"] = by_name[value["lora"]]
+            continue
+
+        def lora_tags(entries):
+            tags = []
+            for e in entries:
+                if not isinstance(e, dict) or not e.get("name") or not e.get("active", True):
+                    continue
+                strength = e.get("strength", 1.0)
+                clip = e.get("clipStrength", e.get("clip_strength", strength))
+                if clip is not None and str(clip) != str(strength):
+                    tags.append(f"<lora:{e.get('name')}:{strength}:{clip}>")
+                else:
+                    tags.append(f"<lora:{e.get('name')}:{strength}>")
+            return " ".join(tags)
+
         if isinstance(ins.get("loras"), (dict, list)):
             raw = ins["loras"]
             entries = raw.get("__value__") if isinstance(raw, dict) else raw
@@ -229,14 +267,22 @@ def _apply_remaps(graph: dict, analysis: dict) -> None:
                     e["name"] = by_name[str(e.get("name"))]
             ins["loras"] = {"__value__": entries} if isinstance(raw, dict) else entries
             if isinstance(ins.get("text"), str):
-                ins["text"] = " ".join(
-                    f"<lora:{e.get('name')}:{e.get('strength', 1.0)}>"
-                    for e in entries if isinstance(e, dict) and e.get("name") and e.get("active", True)
-                )
+                ins["text"] = lora_tags(entries)
         elif isinstance(ins.get("lora_name"), str) and items:
             first = items[0]
             if first.get("status") == "remapped" and first.get("local_name"):
                 ins["lora_name"] = first["local_name"]
+        elif isinstance(ins.get("text"), str) and items:
+            # LoraManager 只有 text 的图：按分析项重建，保留 clipStrength。
+            mapped = []
+            for it in items:
+                entry = dict(it)
+                if entry.get("status") == "remapped" and entry.get("local_name"):
+                    entry["name"] = entry["local_name"]
+                if entry.get("clip_strength") is not None:
+                    entry["clipStrength"] = entry.get("clip_strength")
+                mapped.append(entry)
+            ins["text"] = lora_tags(mapped)
 
 
 def _src_name(wf_id: str, source_format: str) -> str:
@@ -305,7 +351,7 @@ def import_workflow(*, path: str | None = None, text: str | None = None,
         if not registry.valid_id(wf_id):
             raise CliError(E_BAD_PARAM, f"工作流 id 不合法：{wf_id!r}")
     else:
-        wf_id = _suggested_id(path, filename)
+        wf_id = _unique_workflow_id(_suggested_id(path, filename))
     prep = _prepare_preview_data(path, text, filename)
     if prep["status"] != "ok":
         return {

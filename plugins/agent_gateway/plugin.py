@@ -117,7 +117,7 @@ CHILDREN = set((NOTES + ' ' + PAGE + ' ' + JOB + '''
 SENSITIVE = re.compile(
     r'(?i)(?:\b(?:authorization|cookie|bearer|basic\s+[a-z0-9+/]{12,}|sk-[\w-]{6,}|gh[pousr]_\w{8,}|'
     r'eyJ[\w-]+\.[\w-]+\.[\w-]+)|(?:api[ _-]?key|access[ _-]?key|token|password|passwd|secret|private[ _-]?key)'
-    r'[\s\x22\x27:=]+\S|-----BEGIN [A-Z ]*PRIVATE KEY|(?:https?|file|data|ftp|wss?)\s*:|'
+    r'["\x27]?\s*[:=]\s*["\x27]?\S|-----BEGIN [A-Z ]*PRIVATE KEY|(?:https?|file|data|ftp|wss?)\s*:|'
     r'[a-z]:[\\/]|\\\\|(?:^|[\s\x22\x27=])/(?!\s)|(?:^|[\\/])\.\.(?:[\\/]|$))')
 BAD_KEY = re.compile(r'(?i)(?:token|secret|password|passwd|api[_-]?key|authorization|cookie|private[_-]?key|credential)')
 IDENT = re.compile(r'[\w.:-]{1,64}')

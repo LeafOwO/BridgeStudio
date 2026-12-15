@@ -1,5 +1,14 @@
 # 版本变更
 
+## 0.16.1
+
+- 安全加固：ComfyUI 伴随节点校验真实 TCP 对端 IP、拒绝反代头、写接口要求同源 Origin、框架地址只接受回环 IP 字面量与热重载互斥；intake 独立服务新增会话 Token（`?t=`/Cookie/`X-Intake-Token`）、并发上限和安全响应头；`viewer_exe`/`register_legacy` 不再允许通过 HTTP 修改；导出仅限回环并移除 state 内部配置；PNG 压缩块有界解压。
+- Web 纵深：9 个插件页与登录页补齐 CSP，HTTP 头按路由分层下发（主页面保留内联脚本 sha256）；画风页/收藏页内联脚本与样式外置；`.js`/`.css`/`.html`/`.json` MIME 固定不受 Windows 注册表影响；`local_browser_only` 增加反代头与 `Sec-Fetch-Site` 校验，带 Cookie 的 POST 必须带同源 `Origin`/`Referer`。
+- 必现 Bug 修复：设置页工作流字段下拉不再因把 `{default, workflows}` 当数组而崩溃；自动字段 `batch` 改为 `1..16`（不再跟宽高共用 `64..2048`）；`workflow_store._atomic_replace` 拆分 EXDEV 与 Windows 占用重试并消除只读句柄 `fsync`/自递归 `SameFileError`。
+- 数据与导入：`auto_id` 保留合法中文并做 NFC 归一化，自动 id 重名追加 `_2`/`_3`（显式 id 不覆盖）；`preview()` 保留转换警告；补齐 rgthree Power Lora Loader 与 LoraManager `text` 重映射（保留 `:clipStrength`）；提示词库先备份后写入；图库 A1111 详情（`vae`/`clip_skip`/`hires_steps`/`loras`）与 intake EXIF 子 IFD 补齐；64 位 seed 在面板保留字符串；intake 预览/查看器链接限定同源并加 `noopener,noreferrer`；Agent 网关敏感正则只拦键值赋值不再误杀 `secret garden`。
+- 稳定性：`batch` 补 `cancelled` 终态、视频输出、未提交 pending 不再死等与 `gen_picks` 上限；ComfyUI 客户端动态路径 URL 编码、探测禁重定向、图片宽限期从首次见到 `history` 起算；intake 缩略图回退导入加锁；extractor 路径导入补大小上限。
+- 回归：Python 513 / JS 123 / 语法 30，0 跳过。SQLite 并发底座与性能热点重构仍按原报告排期在 0.17.0 处理。
+
 ## 0.16.0
 
 - 工作流导入体验重做：首次设置向导与工作流工具台支持选择/拖入 `.json` 工作流文件，设置向导新增文本上传通道；工作流 id 可留空按文件名自动生成；工具台把「预览（不写入）」与「导入并写入」明确分开并结构化展示重复/错误/缺失节点。

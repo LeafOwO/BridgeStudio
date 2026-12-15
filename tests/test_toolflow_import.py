@@ -197,7 +197,7 @@ class ToolflowImportTests(unittest.TestCase):
         cases = {
             "My Cool Flow.json": "My_Cool_Flow",
             "../../CON.json": "wf_CON",
-            "工作流.json": "wf_imported",
+            "工作流.json": "工作流",
             "x" * 100 + ".json": "x" * 64,
         }
         text = json.dumps(api_graph(), ensure_ascii=False)
@@ -395,6 +395,93 @@ class ToolflowImportTests(unittest.TestCase):
         self.assertTrue(res["applied"])
         self.assertEqual(graph["1"]["inputs"]["ckpt_name"], "old.safetensors")
         self.assertEqual(saved["graph_data"]["1"]["inputs"]["ckpt_name"], "new.safetensors")
+
+    def test_auto_id_nfc_unicode_and_collision_suffix(self):
+        self.assertEqual(registry.auto_id("Cafe\u0301"), "Caf\u00e9")
+        self.assertEqual(registry.auto_id("工作流"), "工作流")
+        self.assertEqual(registry.auto_id("🎨"), "wf_imported")
+        with patch.object(importer, "ComfyClient", FakeComfy):
+            first = importer.import_workflow(
+                text=json.dumps(ui_workflow("撞名一"), ensure_ascii=False),
+                filename="撞名.json", apply=True,
+            )
+            preview = importer.preview(
+                text=json.dumps(ui_workflow("撞名二"), ensure_ascii=False),
+                filename="撞名.json",
+            )
+            second = importer.import_workflow(
+                text=json.dumps(ui_workflow("撞名二"), ensure_ascii=False),
+                filename="撞名.json", apply=True,
+            )
+        self.assertEqual(first["id"], "撞名")
+        self.assertEqual(preview["suggested_id"], "撞名_2")
+        self.assertEqual(second["id"], "撞名_2")
+
+    def test_preview_keeps_conversion_warnings(self):
+        ui = ui_workflow()
+        ui["nodes"][0]["inputs"] = [{"name": "note", "type": "STRING", "link": 99}]
+        with patch.object(importer, "ComfyClient", FakeComfy):
+            res = importer.preview(text=json.dumps(ui, ensure_ascii=False), filename="Warn Flow.json")
+        self.assertEqual(res["status"], "ok")
+        self.assertTrue(any("链路断开" in w for w in (res.get("warnings") or [])))
+
+    def test_power_lora_and_lora_manager_remap_preserve_clip(self):
+        from toolflow_core import analyzer
+        power = {"class_type": "Power Lora Loader (rgthree)", "inputs": {
+            "lora_1": {"on": True, "lora": "old.safetensors", "strength": 0.8, "strengthTwo": 0.4}}}
+        items = analyzer._parse_lora_items(power)
+        self.assertEqual(
+            [(i["name"], i["strength"], i["clip_strength"], i["active"]) for i in items],
+            [("old.safetensors", 0.8, 0.4, True)],
+        )
+        graph = {"1": json.loads(json.dumps(power))}
+        importer._apply_remaps(graph, {"lora": {"stacks": [{"node": "1", "format": "power", "items": [
+            {"name": "old.safetensors", "status": "remapped", "local_name": "sub/new.safetensors"},
+        ]}]}})
+        self.assertEqual(graph["1"]["inputs"]["lora_1"]["lora"], "sub/new.safetensors")
+        mgraph = {"1": {"class_type": "Lora Loader (LoraManager)", "inputs": {"text": "<lora:old:0.8:0.4>"}}}
+        importer._apply_remaps(mgraph, {"lora": {"stacks": [{"node": "1", "format": "manager", "items": [
+            {"name": "old", "strength": 0.8, "clip_strength": 0.4, "status": "remapped",
+             "local_name": "sub/new.safetensors"},
+        ]}]}})
+        self.assertEqual(mgraph["1"]["inputs"]["text"], "<lora:sub/new.safetensors:0.8:0.4>")
+
+    def test_atomic_replace_retries_and_exdev_copy(self):
+        import errno
+        import os as _os
+        from agentbridge import workflow_store
+
+        root = Path(tempfile.mkdtemp(dir=HOME))
+        src, dst = root / "src.txt", root / "dst.txt"
+        src.write_text("hello", encoding="utf-8")
+        real = _os.replace
+        calls = []
+
+        def flaky(a, b):
+            calls.append((Path(a), Path(b)))
+            if len(calls) < 3:
+                raise PermissionError(errno.EACCES, "locked")
+            return real(a, b)
+
+        with patch.object(workflow_store.os, "replace", side_effect=flaky):
+            workflow_store._atomic_replace(src, dst)
+        self.assertEqual(dst.read_text(encoding="utf-8"), "hello")
+        self.assertFalse(src.exists())
+        self.assertEqual(len(calls), 3)
+
+        src2, dst2 = root / "src2.txt", root / "dst2.txt"
+        src2.write_text("world", encoding="utf-8")
+
+        def exdev(a, b):
+            if Path(a) == src2 and Path(b) == dst2:
+                raise OSError(errno.EXDEV, "cross-device")
+            return real(a, b)
+
+        with patch.object(workflow_store.os, "replace", side_effect=exdev):
+            workflow_store._atomic_replace(src2, dst2)
+        self.assertEqual(dst2.read_text(encoding="utf-8"), "world")
+        self.assertFalse(src2.exists())
+        self.assertEqual([p.name for p in root.iterdir() if ".copying" in p.name], [])
 
 
 if __name__ == "__main__":

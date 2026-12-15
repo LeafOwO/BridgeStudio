@@ -30,6 +30,7 @@ import os
 import re
 import tempfile
 import threading
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -136,15 +137,15 @@ def valid_id(wf_id: str) -> bool:
 
 
 def auto_id(stem: str) -> str:
-    """把文件名 stem / 工作流名归一为合法的自动工作流 id。"""
-    raw = str(stem or "").strip()
+    """把文件名 stem / 工作流名归一为合法的自动工作流 id（NFC，保留合法中文）。"""
+    raw = unicodedata.normalize("NFC", str(stem or "")).strip()
     while True:
         low = raw.lower()
         if low.endswith(".api") or low.endswith(".raw"):
             raw = raw[:-4].rstrip("._- ")
             continue
         break
-    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", raw)
+    slug = re.sub(r"[^\w.\-]+", "_", raw)
     slug = re.sub(r"\.{2,}", "_", slug)
     slug = re.sub(r"\.(api|raw)\.", r"_\1_", slug, flags=re.IGNORECASE)
     slug = slug.strip("._-")[:64].strip("._-")
@@ -397,10 +398,18 @@ def parse_lora_specs(raw: Any) -> list[dict]:
 
 
 def _loras_text(entries: list[dict]) -> str:
-    """把栈渲染成 `<lora:名字:权重>` 串（兼容老节点）。"""
-    return " ".join(
-        f"<lora:{e['name']}:{e['strength']}>" for e in entries if e.get("active", True)
-    )
+    """把栈渲染成 `<lora:名字:权重[:CLIP权重]>` 串（兼容老节点，保留 clipStrength）。"""
+    parts = []
+    for e in entries:
+        if not e.get("active", True):
+            continue
+        strength = e.get("strength", 1.0)
+        clip = e.get("clipStrength", strength)
+        if clip is not None and str(clip) != str(strength):
+            parts.append(f"<lora:{e['name']}:{strength}:{clip}>")
+        else:
+            parts.append(f"<lora:{e['name']}:{strength}>")
+    return " ".join(parts)
 
 
 def dump_lora_specs(entries: list[dict]) -> list[dict]:

@@ -31,6 +31,7 @@ from .terminal_core import (
     validate_prompt,
 )
 from .terminal_core.errors import E_BAD_PARAM, E_BAD_PATH, E_NOT_FOUND, E_READ_ONLY
+from .terminal_core.importers import MAX_IMPORT_BYTES
 
 PLUGIN_ID = "extractor"
 API_VERSION = 2
@@ -808,7 +809,14 @@ def _register_capabilities(ctx) -> None:
         fp = Path(str(payload.get("path") or ""))
         if not fp.is_file():
             raise CliError("not_found", f"文件不存在：{fp}")
-        raw = fp.read_text(encoding="utf-8-sig")
+        try:
+            if fp.stat().st_size > MAX_IMPORT_BYTES:
+                raise CliError("limit", f"文件过大（上限 {MAX_IMPORT_BYTES // 1024 // 1024} MB）")
+            raw = fp.read_text(encoding="utf-8-sig")
+        except CliError:
+            raise
+        except (OSError, UnicodeDecodeError) as exc:
+            raise CliError("bad_param", f"读取文件失败：{exc}") from None
         return store.import_payload(
             kind=payload.get("kind") or None,
             raw=raw,

@@ -96,19 +96,38 @@ class IntakePaths(unittest.TestCase):
                                '--state', str(self.state), '--port', '0'], cwd=self.home,
                               stdout=subprocess.PIPE, encoding='utf-8') as server:
             try:
-                port = int(re.search(r'127\.0\.0\.1:(\d+)', server.stdout.readline())[1])
-                def request(path, body=None, code=200):
+                first_line = server.stdout.readline()
+                port = int(re.search(r'127\.0\.0\.1:(\d+)', first_line)[1])
+                token = re.search(r'\?t=([^&\s]+)', first_line)[1]
+                def request(path, body=None, code=200, auth=True, sent_token=None):
+                    headers = {'Content-Type': 'application/json'}
+                    if auth:
+                        headers['X-Intake-Token'] = token if sent_token is None else sent_token
                     conn = http.client.HTTPConnection('127.0.0.1', port, timeout=6)
                     try:
                         conn.request('GET' if body is None else 'POST', '/api/intake/' + path,
-                                     None if body is None else json.dumps(body), {'Content-Type':'application/json'})
+                                     None if body is None else json.dumps(body), headers)
                         response = conn.getresponse()
                         raw = response.read()
                         self.assertEqual(response.status, code, raw[:100])
                         return json.loads(raw)['data'] if response.getheader('Content-Type').startswith('application/json') else raw
                     finally:
                         conn.close()
+                # 无令牌 / 错令牌被拒；带令牌可用
+                self.assertIsNone(request('libraries', code=401, auth=False))
+                self.assertIsNone(request('libraries', code=401, sent_token='wrong-token'))
                 self.assertEqual(request('libraries')['defaults'], second)
+                # 浏览器 ?t= 换取 HttpOnly Cookie 与严格 CSP
+                conn = http.client.HTTPConnection('127.0.0.1', port, timeout=6)
+                try:
+                    conn.request('GET', '/plugin/intake/?t=' + token)
+                    page = conn.getresponse(); page.read()
+                    cookie = page.getheader('Set-Cookie', '')
+                    self.assertIn('intake_token=', cookie)
+                    self.assertIn('HttpOnly', cookie)
+                    self.assertIn("script-src 'self'", page.getheader('Content-Security-Policy', ''))
+                finally:
+                    conn.close()
                 saved = request('import', payload(3))
                 self.assertEqual([r['library_id'] for r in saved['results']], [second['prompt-json'], second['style-md']])
                 asset_id = saved['asset']['id']
@@ -152,6 +171,35 @@ class IntakePaths(unittest.TestCase):
         result = api.import_images(payload(6))
         self.assertTrue(all(r['indexed'] and r['legacy_status'] == 'disabled' for r in result['results']))
         self.assertEqual(before, path.read_bytes())
+
+    def test_http_settings_whitelist_export_and_png_bounds(self):
+        api = self.api
+        settings_file = api.settings_path(self.state)
+        before = settings_file.read_bytes()
+        for key, value in (('viewer_exe', sys.executable), ('register_legacy', True)):
+            with self.subTest(key=key), self.assertRaises(self.error) as err:
+                api.update_settings({key: value})
+            self.assertEqual(err.exception.code, 'forbidden')
+        self.assertEqual(settings_file.read_bytes(), before)
+        # 即使默认 vault 就是 state，内部配置也不允许导出
+        with self.assertRaises(self.error) as err:
+            api.export('json', 'settings.json')
+        self.assertEqual(err.exception.code, 'not_found')
+        # PNG 压缩块有界解压
+        meta = api.metadata
+        packed = zlib.compress(b'A' * 4096)
+        self.assertEqual(meta._decompress_limited(packed, 1024), b'')
+        self.assertEqual(meta._decompress_limited(packed, 4096), b'A' * 4096)
+        self.assertEqual(meta._decompress_limited(b'not-zlib', 1024), b'')
+
+    def test_nested_exif_comment_is_read(self):
+        meta = self.api.metadata
+        comment = b'ASCII\0\0\0Steps: 12, Seed: 7, Model: paper'
+        prefix = b'II' + struct.pack('<HI', 42, 8)
+        main = struct.pack('<HHHIII', 1, 0x8769, 4, 1, 26, 0)
+        sub = struct.pack('<HHHIII', 1, 0x9286, 7, len(comment), 44, 0)
+        self.assertEqual(meta._tiff_user_comment(prefix + main + sub + comment),
+                         'Steps: 12, Seed: 7, Model: paper')
 
     def test_legacy_settings_and_invalid_export(self):
         api = self.api

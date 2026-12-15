@@ -16,6 +16,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -31,7 +32,7 @@ HASH_CHUNK = 1 << 20
 _THUMB_REL = "thumbs/{bucket}/{digest}.webp"
 _SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
 _REPLACE_DELAYS = (0.0, 0.05, 0.2, 0.5)  # 首次 + 3 次重试
-
+_PIL_LOCK = threading.Lock()  # 回退导入期间串行化 sys.path 修改，避免并发请求互相踩踏
 
 
 def pillow_image():
@@ -45,23 +46,29 @@ def pillow_image():
         from PIL import Image
         return Image
     except Exception as first:  # noqa: BLE001
-        original = list(sys.path)
-        try:
-            import site
-            for path in reversed([p for p in site.getsitepackages() if p]):
-                if path in sys.path:
-                    sys.path.remove(path)
-                sys.path.insert(0, path)
-            for name in [m for m in sys.modules if m == "PIL" or m.startswith("PIL.")]:
-                sys.modules.pop(name, None)
-            from PIL import Image
-            return Image
-        except Exception:
-            for name in [m for m in sys.modules if m == "PIL" or m.startswith("PIL.")]:
-                sys.modules.pop(name, None)
-            raise first
-        finally:
-            sys.path[:] = original
+        with _PIL_LOCK:
+            try:
+                from PIL import Image
+                return Image
+            except Exception:
+                pass
+            original = list(sys.path)
+            try:
+                import site
+                for path in reversed([p for p in site.getsitepackages() if p]):
+                    if path in sys.path:
+                        sys.path.remove(path)
+                    sys.path.insert(0, path)
+                for name in [m for m in sys.modules if m == "PIL" or m.startswith("PIL.")]:
+                    sys.modules.pop(name, None)
+                from PIL import Image
+                return Image
+            except Exception:
+                for name in [m for m in sys.modules if m == "PIL" or m.startswith("PIL.")]:
+                    sys.modules.pop(name, None)
+                raise first
+            finally:
+                sys.path[:] = original
 
 
 # --------------------------------------------------------------------------- #

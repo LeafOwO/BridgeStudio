@@ -48,8 +48,9 @@ async function openShare(){
   body.innerHTML='<div class="hint">加载中…</div>';
   try{
     const q=await api('/api/qr');
-    const img = q.png
-      ? `<img src="${q.png}" alt="手机访问二维码">`
+    const pngSrc = typeof q.png === 'string' && (q.png.startsWith('data:image/') || q.png.startsWith('/')) ? q.png : '';
+    const img = pngSrc
+      ? `<img src="${esc(pngSrc)}" alt="手机访问二维码">`
       : `<div class="hint" style="color:var(--warn)">${esc(q.hint||'二维码不可用')}</div>`;
     body.innerHTML = img +
       `<div class="share-url"><input value="${esc(q.lan_url)}" readonly id="shareUrl">
@@ -125,7 +126,7 @@ async function loadConfig(){
     sel.innerHTML = '<option value="">（不设默认）</option>' + (r.workflows || [])
       .filter(w => w.prompt_slot)
       .map(w => `<option value="${esc(w.id)}"${w.id === cur ? ' selected' : ''}>`
-        + `${esc(w.name || w.id)}${w.source === 'builtin' ? ' · 内置' : ' · ' + (SRC_LABEL[w.source] || w.source)}`
+        + `${esc(w.name || w.id)}${w.source === 'builtin' ? ' · 内置' : ' · ' + esc(SRC_LABEL[w.source] || w.source || '')}`
         + `</option>`).join('');
     $('#defWfHint').innerHTML = cur
       ? `当前默认：<b>${esc(cur)}</b>。自定义工作流描述可放在 <code>workflows/custom/</code>，同名 id 会覆盖内置/用户层（优先级最高）。`
@@ -205,12 +206,13 @@ let feSlot = null;
 
 async function feLoadWfList(){
   try{
-    const list = await api('/api/workflows');
+    const r = await api('/api/workflows');
+    const list = (r && Array.isArray(r.workflows)) ? r.workflows : [];
     const sel = $('#feWf');
     const cur = sel.value;
     sel.innerHTML = list.map(w=>`<option value="${esc(w.id)}">${esc(w.name||w.id)}</option>`).join('');
     if(cur) sel.value = cur;
-  }catch(e){}
+  }catch(e){ $('#feMsg').textContent = '工作流列表加载失败：' + (e && e.message ? e.message : e); }
 }
 
 async function feLoad(){

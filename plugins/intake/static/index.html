@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-src 'self'; font-src 'self' data:; base-uri 'none'; form-action 'self'; object-src 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0b0d12">
@@ -279,9 +280,9 @@
           <summary>高级</summary>
           <label class="field-label" for="settings-vault">vault 根目录</label>
           <input type="text" id="settings-vault" autocomplete="off" spellcheck="false" placeholder="留空使用插件状态目录（启动参数优先）">
-          <label class="field-label" for="settings-viewer-exe">外部查看器 exe</label>
-          <input type="text" id="settings-viewer-exe" autocomplete="off" spellcheck="false" placeholder="留空 = 用内置 /plugin/viewer/">
-          <label class="check"><input type="checkbox" id="settings-register-legacy"><span>style 导入后重跑旧总览脚本</span></label>
+          <label class="field-label" for="settings-viewer-exe">外部查看器 exe（仅可编辑 settings.json）</label>
+          <input type="text" id="settings-viewer-exe" autocomplete="off" spellcheck="false" placeholder="留空 = 用内置 /plugin/viewer/" disabled>
+          <label class="check"><input type="checkbox" id="settings-register-legacy" disabled><span>style 导入后重跑旧总览脚本（仅可编辑 settings.json）</span></label>
         </details>
 
         <div class="row actions">

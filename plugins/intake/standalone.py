@@ -24,8 +24,10 @@ import argparse
 import ipaddress
 import json
 import os
+import secrets
 import socket
 import sys
+import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -42,6 +44,14 @@ from intake_core.errors import CliError, resolve_within  # noqa: E402
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8778  # 框架 8196 / 查看器 8777，这里用 8778
 MAX_BODY = 16 * 1024 * 1024  # 与框架 web/server.py 一致；11 MiB 图 base64 后约 14.7 MiB
+MAX_CONCURRENCY = 16  # 并发请求上限：超出的连接直接 503，避免线程无限膨胀
+TOKEN_ENV = "INTAKE_TOKEN"
+AUTH_COOKIE = "intake_token"
+PAGE_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; "
+    "frame-src 'self'; font-src 'self' data:; base-uri 'none'; form-action 'self'; object-src 'none'"
+)
 
 STATIC_DIR = _PLUGIN_DIR / "static"
 STATIC_PREFIX = "/plugin/intake"
@@ -306,6 +316,25 @@ class StandaloneHandler(BaseHTTPRequestHandler):
         ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         return ctype == "application/json"
 
+    def _auth(self, query) -> tuple[bool, bool]:
+        """校验访问令牌：支持 ?t=、X-Intake-Token 头、HttpOnly Cookie。"""
+        expected = str(getattr(self.server, "auth_token", "") or "")
+        if not expected:
+            return False, False
+        query_token = _q(query, "t")
+        header_token = str(self.headers.get("X-Intake-Token") or "")
+        cookie_token = ""
+        raw_cookie = str(self.headers.get("Cookie") or "")
+        for part in raw_cookie.split(";"):
+            key, sep, value = part.strip().partition("=")
+            if sep and key == AUTH_COOKIE:
+                cookie_token = value
+                break
+        given = query_token or header_token or cookie_token
+        ok = bool(given) and secrets.compare_digest(str(given), expected)
+        via_query = bool(query_token) and secrets.compare_digest(str(query_token), expected)
+        return ok, via_query
+
     def _handle(self, method: str) -> None:
         parsed = urlparse(self.path)
         path = parsed.path or "/"
@@ -316,6 +345,16 @@ class StandaloneHandler(BaseHTTPRequestHandler):
         if method == "POST" and not self._post_ok():
             self._send_json(403, _error_envelope("forbidden", "请使用同源 JSON 请求"))
             return
+        auth_ok, via_query = self._auth(query)
+        if via_query:
+            # 页面用 ?t= 打开时写入 HttpOnly 会话 Cookie，后续 fetch/img 自动携带；
+            # 不在静态 HTML 里注入令牌，未带令牌的客户端拿不到它。
+            self._auth_cookie = (
+                f"{AUTH_COOKIE}={getattr(self.server, 'auth_token', '')}; "
+                "HttpOnly; SameSite=Strict; Path=/"
+            )
+        else:
+            self._auth_cookie = ""
 
         if path in ("/", STATIC_PREFIX):
             self._redirect(STATIC_PREFIX + "/")
@@ -323,6 +362,13 @@ class StandaloneHandler(BaseHTTPRequestHandler):
         if path.startswith(STATIC_PREFIX + "/"):
             self._serve_static(path[len(STATIC_PREFIX) + 1:])
             return
+        if path.startswith("/api/"):
+            if not auth_ok:
+                self._send_json(401, _error_envelope(
+                    "unauthorized",
+                    "缺少或错误的访问令牌：请打开启动时打印的带 ?t= 参数的地址。",
+                ))
+                return
         if path == "/api/intake/mode":
             self._send_json(200, {"ok": True, "data": {"standalone": True, "comfy": False}, "error": None})
             return
@@ -450,6 +496,14 @@ class StandaloneHandler(BaseHTTPRequestHandler):
         headers = dict(headers or {})
         if "Content-Type" not in headers:
             headers["Content-Type"] = "application/octet-stream"
+        if str(headers.get("Content-Type") or "").lower().startswith("text/html"):
+            headers.setdefault("Content-Security-Policy", PAGE_CSP)
+        headers.setdefault("X-Content-Type-Options", "nosniff")
+        headers.setdefault("Referrer-Policy", "no-referrer")
+        headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        cookie = getattr(self, "_auth_cookie", "")
+        if cookie:
+            headers.setdefault("Set-Cookie", cookie)
         self.send_response(int(status))
         for key, value in headers.items():
             self.send_header(str(key), str(value))
@@ -472,6 +526,11 @@ class StandaloneServer(ThreadingHTTPServer):
     request_queue_size = 32
     allow_reuse_address = False
 
+    def __init__(self, *args, **kwargs):
+        self._slots = threading.BoundedSemaphore(MAX_CONCURRENCY)
+        self.auth_token = ""
+        super().__init__(*args, **kwargs)
+
     def server_bind(self):
         if os.name == "nt":
             try:
@@ -479,6 +538,29 @@ class StandaloneServer(ThreadingHTTPServer):
             except (AttributeError, OSError):
                 pass
         super().server_bind()
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            try:
+                request.sendall(
+                    b"HTTP/1.1 503 Service Unavailable\r\n"
+                    b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
 
 def _loopback_host(host: str) -> bool:
@@ -558,6 +640,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"intake standalone: 首启初始化失败：{type(error).__name__}: {error}", file=sys.stderr, flush=True)
         state = None
 
+    token = os.environ.get(TOKEN_ENV, "").strip() or secrets.token_urlsafe(24)
     try:
         server = StandaloneServer((host, port), StandaloneHandler)
     except OSError as error:
@@ -569,15 +652,21 @@ def main(argv: list[str] | None = None) -> int:
             flush=True,
         )
         return 2
+    server.auth_token = token
 
     bound_host, bound_port = server.server_address[0], int(server.server_address[1])
-    print(f"intake standalone: http://{bound_host}:{bound_port}{STATIC_PREFIX}/", flush=True)
+    display_host = "127.0.0.1" if str(bound_host) in ("0.0.0.0", "::") else str(bound_host)
+    print(
+        f"intake standalone: http://{display_host}:{bound_port}{STATIC_PREFIX}/?t={token}",
+        flush=True,
+    )
     print(
         f"  vault={paths['vault'] or '<env/default>'}  state={state or '<unresolved>'}"
         f"  registry={paths['registry'] or '<default>'}  settings={paths['settings'] or '<default>'}",
         flush=True,
     )
     print("  入库 / 浏览 / 编辑 / 导出照常；生图接口（/api/run 等）返回 offline。", flush=True)
+    print("  API 需要访问令牌：打开上面的带 ?t= 地址（会写入 HttpOnly Cookie），或带 X-Intake-Token 头。", flush=True)
 
     try:
         server.serve_forever(poll_interval=0.2)

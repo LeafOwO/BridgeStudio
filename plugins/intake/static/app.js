@@ -445,12 +445,24 @@
     }
   }
 
+  function safePreviewUrl(url) {
+    var raw = String(url || '').trim();
+    if (!raw) return '';
+    if (raw.charAt(0) === '/' && raw.charAt(1) !== '/') return raw;
+    try {
+      var parsed = new URL(raw, location.origin);
+      if (parsed.origin !== location.origin) return '';
+      return parsed.pathname + parsed.search + parsed.hash;
+    } catch (error) { return ''; }
+  }
+
   function openPreview(url, name) {
-    if (!url) {
+    var target = safePreviewUrl(url);
+    if (!target) {
       toast('这张图没有可用地址', 'warn');
       return;
     }
-    var win = window.open(url, '_blank');
+    var win = window.open(target, '_blank', 'noopener,noreferrer');
     if (win) win.opener = null;
     else toast('新窗口被浏览器拦截，请允许弹窗后重试', 'warn');
     if (name) toast('已打开预览：' + name, 'ok');
@@ -1434,12 +1446,12 @@
   }
 
   function openViewerWindow(url) {
-    var target = withToken(url);
+    var target = safePreviewUrl(withToken(url));
     if (!target) {
       toast('查看器没有返回地址', 'warn');
       return;
     }
-    var win = window.open(target, '_blank');
+    var win = window.open(target, '_blank', 'noopener,noreferrer');
     if (win) win.opener = null;
     else toast('新窗口被浏览器拦截，请允许弹窗后重试', 'warn');
   }
@@ -1548,7 +1560,9 @@
         control.value = loraFieldText(value);
       } else if (type === 'int' || type === 'float' || type === 'seed') {
         control = document.createElement('input');
-        control.type = 'number';
+        // 64 位 seed 超出 JS Number 安全整数范围：seed 用文本输入，保留原始十进制字符串。
+        control.type = type === 'seed' ? 'text' : 'number';
+        if (type === 'seed') control.inputMode = 'numeric';
         control.step = field.step !== undefined && field.step !== null ? String(field.step) : (type === 'float' ? '0.1' : '1');
         if (field.min !== undefined && field.min !== null) control.min = String(field.min);
         if (field.max !== undefined && field.max !== null) control.max = String(field.max);
@@ -1679,7 +1693,13 @@
     if (entry.type === 'bool') return control.checked;
     var raw = String(control.value === null || control.value === undefined ? '' : control.value).trim();
     if (raw === '') return undefined;
-    if (entry.type === 'int' || entry.type === 'seed') {
+    if (entry.type === 'seed') {
+      if (!/^-?\d+$/.test(raw)) return undefined;
+      // 安全整数内仍发 number；超过 2^53 保留字符串，由后端 int() 精确解析。
+      var safe = Number(raw);
+      return Number.isSafeInteger(safe) ? safe : raw;
+    }
+    if (entry.type === 'int') {
       var intValue = Number(raw);
       return isFinite(intValue) ? Math.trunc(intValue) : undefined;
     }
@@ -2581,8 +2601,7 @@
           preview_dir: byId('asset-mini').value.trim(), legacy_write: byId('asset-legacy').checked,
           original_image_dir: settingsOriginalDir ? settingsOriginalDir.value.trim() : '',
           vault_root: settingsVault ? settingsVault.value.trim() : '',
-          viewer_exe: settingsViewerExe ? settingsViewerExe.value.trim() : '',
-          register_legacy: !!(settingsRegisterLegacy && settingsRegisterLegacy.checked),
+          // viewer_exe / register_legacy 会触达子进程与旧脚本，只能改 settings.json。
           cross_library_dedupe: !!(settingsCrossDedupe && settingsCrossDedupe.checked)
         }
       };

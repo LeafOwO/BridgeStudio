@@ -124,7 +124,7 @@ class Mapping(unittest.TestCase):
         self.assertEqual(v['original']['seed'], str(SEED))
         self.assertIsInstance(v['params']['seed'], str)
         self.assertEqual(v['original']['positive'], self.origin['3']['inputs']['text'])
-        self.assertNotIn('batch', v['params'])
+        self.assertEqual(v['params']['batch'], 1)
         self.assertEqual(final['6']['inputs']['batch_size'], 1)
         types = {f['key']: f['type'] for f in v['fields']}
         self.assertEqual((types['positive'], types['lora_stack']), ('text', 'lora_stack'))

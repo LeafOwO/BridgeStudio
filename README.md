@@ -1,12 +1,12 @@
 <div align="center">
 
-<h1>🌉 Bridge Studio <sub>0.16.0</sub></h1>
+<h1>🌉 Bridge Studio <sub>0.16.1</sub></h1>
 
 <p><strong>本地优先的 ComfyUI 素材管理与创作工作台</strong><br>
 把图片参数、图库、提示词、画风、LoRA、工作流和队列收进一个可在本机运行的工作台。</p>
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
-[![Version 0.16.0](https://img.shields.io/badge/version-0.16.0-2ea44f?style=flat-square)](CHANGELOG.md)
+[![Version 0.16.1](https://img.shields.io/badge/version-0.16.1-2ea44f?style=flat-square)](CHANGELOG.md)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 [![tests: 505 Python · 123 JS](https://img.shields.io/badge/tests-505%20Python%20%C2%B7%20123%20JS-6f42c1?style=flat-square)](tests/run_release.py)
 [![26 plugins](https://img.shields.io/badge/plugins-26-8b5cf6?style=flat-square)](docs/features.md)
@@ -41,7 +41,9 @@ Bridge Studio 是一个**本地优先（local-first）**的 ComfyUI 周边工作
 - 📚 **离线可用、可维护**：根目录内置中文离线手册与给 AI 的纯文本指南，文档、测试、发行白名单和卸载器均有独立校验流程。
 
 <a id="release"></a>
-## 🆕 0.16.0 新特性
+## 🆕 0.16 新特性
+
+> 0.16.1 安全与稳定性修复见 [CHANGELOG.md](CHANGELOG.md)。
 
 ### 工作流导入体验重做
 
@@ -136,9 +138,9 @@ flowchart LR
 
 ### 方式一：Windows 便携版（推荐）
 
-1. 从可信发行渠道取得 `BridgeStudio-v0.16.0-win64.zip` 与独立 `SHA256SUMS`，在下载目录核对摘要：
+1. 从可信发行渠道取得 `BridgeStudio-v0.16.1-win64.zip` 与独立 `SHA256SUMS`，在下载目录核对摘要：
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.16.0-win64.zip
+   Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.16.1-win64.zip
    ```
 2. 将 ZIP 解压到**新的本地 NTFS 目录**；不要在压缩包内直接运行，不要覆盖正在使用的实例，也不要放在网络共享或链接目录。
 3. 双击 `Bridge Studio.exe`（需要 .NET Framework 4.8 与 Microsoft Edge WebView2 Evergreen Runtime）或运行 `启动面板.cmd`（使用系统浏览器）。二者选其一，不要重复启动。
@@ -146,7 +148,7 @@ flowchart LR
    ```powershell
    .\runtime\python.exe -I -B -X utf8 py/main.py --version
    ```
-   应输出 `agent-bridge 0.16.0`。
+   应输出 `agent-bridge 0.16.1`。
 
 ### 方式二：从源码运行
 
@@ -396,5 +398,5 @@ python -I -B -X utf8 tools/build_manual.py --out "$env:TEMP\bridge-manual-review
 ---
 
 <div align="center">
-<sub>Bridge Studio 0.16.0 · Studio 负责组织和提交，ComfyUI 负责生成。</sub>
+<sub>Bridge Studio 0.16.1 · Studio 负责组织和提交，ComfyUI 负责生成。</sub>
 </div>

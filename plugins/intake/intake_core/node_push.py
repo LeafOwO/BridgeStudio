@@ -9,14 +9,45 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .errors import CliError
 
 PUSH_PATH = "/image_meta_inspector/push"
 DEFAULT_TIMEOUT = 8.0
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _push_url(comfy_url) -> str:
+    """只允许指向本机回环 ComfyUI 的纯净 HTTP(S) 基址，防 SSRF/凭据/路径拼接。"""
+    raw = str(comfy_url or "http://127.0.0.1:8188").strip().rstrip("/")
+    try:
+        parsed = urllib.parse.urlsplit(raw)
+        host = parsed.hostname or ""
+    except ValueError as error:
+        raise CliError("bad_param", f"comfy_url 无效：{error}") from None
+    if (parsed.scheme not in ("http", "https") or not host or parsed.username is not None
+            or parsed.password is not None or parsed.path not in ("", "/")
+            or parsed.query or parsed.fragment):
+        raise CliError("bad_param", "comfy_url 只接受 HTTP(S) 主机及端口，不含凭据、路径或查询参数。")
+    if host.lower() == "localhost":
+        loopback = True
+    else:
+        try:
+            loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            loopback = False
+    if not loopback:
+        raise CliError("forbidden", "节点推送只允许本机回环 ComfyUI 地址。")
+    return raw + PUSH_PATH
 
 # 面板传来的口语键 → 节点认的标准键（与 nodes.py 的 PUSH_FIELD_ALIASES 保持同一套）
 FIELD_ALIASES = {
@@ -72,7 +103,7 @@ def push_to_node(body, comfy_url: str, timeout: float = DEFAULT_TIMEOUT) -> dict
     if node_id not in (None, ""):
         payload["node_id"] = node_id
 
-    url = str(comfy_url or "http://127.0.0.1:8188").rstrip("/") + PUSH_PATH
+    url = _push_url(comfy_url)
     request = urllib.request.Request(
         url,
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -80,7 +111,8 @@ def push_to_node(body, comfy_url: str, timeout: float = DEFAULT_TIMEOUT) -> dict
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+        with opener.open(request, timeout=timeout) as response:
             raw = response.read()
     except urllib.error.HTTPError as error:
         detail = ""

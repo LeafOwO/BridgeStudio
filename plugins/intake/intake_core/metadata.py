@@ -151,15 +151,31 @@ def _text_value(raw: bytes) -> str:
         return raw.decode("latin-1", "replace")
 
 
+MAX_PNG_TEXT_BYTES = 16 * 1024 * 1024
+
+
+def _decompress_limited(blob: bytes, limit: int = MAX_PNG_TEXT_BYTES) -> bytes:
+    """有界解压单个 zTXt/iTXt 文本块：超限或流式解压未结束返回空串。"""
+    try:
+        decompressor = zlib.decompressobj()
+        out = decompressor.decompress(blob, limit + 1)
+        if len(out) > limit or decompressor.unconsumed_tail:
+            return b""
+        return out
+    except zlib.error:
+        return b""
+
+
 def parse_png_text(data: bytes):
     """从 PNG 字节里取 {prompt, workflow, parameters} 文本；非 PNG 返回 None。
 
     ComfyUI 写 prompt/workflow 两个 tEXt；A1111 写 parameters。三个键总是存在，
-    缺失为空串，便于调用方分别判断。
+    缺失为空串，便于调用方分别判断。压缩块与总文本量都有上限，防解压炸弹。
     """
     if not isinstance(data, (bytes, bytearray)) or bytes(data[:8]) != _PNG_SIG:
         return None
     out = {"prompt": "", "workflow": "", "parameters": ""}
+    budget = MAX_PNG_TEXT_BYTES
     try:
         for ctype, body in _png_chunks(data):
             if ctype not in (b"tEXt", b"zTXt", b"iTXt"):
@@ -172,18 +188,21 @@ def parse_png_text(data: bytes):
                 if ctype == b"tEXt":
                     value = _text_value(rest)
                 elif ctype == b"zTXt":
-                    value = _text_value(zlib.decompress(rest[1:]))
+                    value = _text_value(_decompress_limited(rest[1:]))
                 else:
                     comp_flag = rest[0]
                     # rest[1] = 压缩方法，随后 lang\0translated\0text
                     chunks = rest[2:].split(b"\x00", 2)
                     payload = chunks[2] if len(chunks) == 3 else b""
                     if comp_flag:
-                        payload = zlib.decompress(payload)
+                        payload = _decompress_limited(payload)
                     value = _text_value(payload)
             except (zlib.error, IndexError):
                 continue
             if key in ("prompt", "workflow", "parameters") and value:
+                if len(value) > budget:
+                    continue
+                budget -= len(value)
                 out[key] = value
     except (struct.error, ValueError):
         return out
@@ -287,34 +306,48 @@ def _tiff_user_comment(tiff: bytes) -> str:
         (ifd_offset,) = struct.unpack(endian + "I", tiff[4:8])
         if ifd_offset + 2 > len(tiff):
             return ""
-        (count,) = struct.unpack(endian + "H", tiff[ifd_offset:ifd_offset + 2])
-        for index in range(min(count, 512)):
-            entry = ifd_offset + 2 + index * 12
-            if entry + 12 > len(tiff):
-                return ""
-            tag, dtype, amount = struct.unpack(endian + "HHI", tiff[entry:entry + 8])
-            if tag not in (0x9286, 0x010E):
+        offsets = [ifd_offset]
+        seen_offsets: set[int] = set()
+        while offsets:
+            offset = offsets.pop(0)
+            if offset in seen_offsets or len(seen_offsets) >= 2 or offset + 2 > len(tiff):
                 continue
-            value_field = tiff[entry + 8:entry + 12]
-            if amount <= 4:
-                payload = value_field[:amount]
-            else:
-                (value_offset,) = struct.unpack(endian + "I", value_field)
-                if value_offset + amount > len(tiff):
+            seen_offsets.add(offset)
+            (count,) = struct.unpack(endian + "H", tiff[offset:offset + 2])
+            for index in range(min(count, 512)):
+                entry = offset + 2 + index * 12
+                if entry + 12 > len(tiff):
+                    return ""
+                tag, dtype, amount = struct.unpack(endian + "HHI", tiff[entry:entry + 8])
+                value_field = tiff[entry + 8:entry + 12]
+                if tag == 0x8769:
+                    # Exif 子 IFD（主 IFD 只有一个指针，防止畸形链无限展开）
+                    if dtype in (3, 4, 13) and amount == 1:
+                        (sub_offset,) = struct.unpack(endian + "I", value_field)
+                        if sub_offset not in seen_offsets and sub_offset != offset:
+                            offsets.append(sub_offset)
                     continue
-                payload = tiff[value_offset:value_offset + amount]
-            if tag == 0x9286 and payload[:8] in (b"UNICODE\x00", b"ASCII\x00\x00\x00"):
-                prefix, payload = payload[:8], payload[8:]
-                if prefix.startswith(b"UNICODE"):
-                    try:
-                        return payload.decode("utf-16-le", "replace").strip("\x00").strip()
-                    except (UnicodeDecodeError, ValueError):
-                        return ""
-                return payload.decode("latin-1", "replace").strip("\x00").strip()
-            if tag == 0x010E:
-                text = payload.decode("latin-1", "replace").strip("\x00").strip()
-                if "Steps:" in text:
-                    return text
+                if tag not in (0x9286, 0x010E):
+                    continue
+                if amount <= 4:
+                    payload = value_field[:amount]
+                else:
+                    (value_offset,) = struct.unpack(endian + "I", value_field)
+                    if value_offset + amount > len(tiff):
+                        continue
+                    payload = tiff[value_offset:value_offset + amount]
+                if tag == 0x9286 and payload[:8] in (b"UNICODE\x00", b"ASCII\x00\x00\x00"):
+                    prefix, payload = payload[:8], payload[8:]
+                    if prefix.startswith(b"UNICODE"):
+                        try:
+                            return payload.decode("utf-16-le", "replace").strip("\x00").strip()
+                        except (UnicodeDecodeError, ValueError):
+                            return ""
+                    return payload.decode("latin-1", "replace").strip("\x00").strip()
+                if tag == 0x010E:
+                    text = payload.decode("latin-1", "replace").strip("\x00").strip()
+                    if "Steps:" in text:
+                        return text
     except (struct.error, ValueError):
         return ""
     return ""

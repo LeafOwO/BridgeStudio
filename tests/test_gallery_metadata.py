@@ -246,6 +246,26 @@ class GalleryMetadataTests(unittest.TestCase):
                       'foo\nSteps: 10, Seed: NaN, CFG scale: inf', 'foo\nSteps: 0, Sampler: DDIM'):
             self.assertEqual(self.inspect(png(tag('parameters', value))), EMPTY)
 
+    def test_a1111_details_only_in_evidence_projection(self):
+        text = ('云海 <lora:ink:0.7:0.35>\n远山\nNegative prompt: fog\n'
+                'Steps: 24, Sampler: Euler a, CFG scale: 5.5, Schedule type: normal, Seed: 7, '
+                'Size: 640x384, Model: art/paper, VAE: vae/foo.safetensors, Clip skip: 2, '
+                'Hires steps: 12, Batch size: 4, Hires upscaler: 4x-UltraSharp')
+        path = self.directory / 'details.png'
+        path.write_bytes(png(tag('parameters', text)))
+        evidence = media.inspect_evidence(path, verify=lambda st: None)
+        self.assertEqual(evidence['blocked'], '')
+        parsed = evidence['parsed']
+        self.assertEqual(parsed['vae'], 'foo.safetensors')
+        self.assertEqual(parsed['settings']['clip_skip'], 2)
+        self.assertEqual(parsed['settings']['hires_steps'], 12)
+        self.assertEqual(parsed['settings']['batch_size'], 4)
+        self.assertEqual(parsed['loras'], [{'name': 'ink', 'model_weight': 0.7, 'clip_weight': 0.35}])
+        # 常规图库投影保持旧字段集合，不把详情塞进缓存
+        public = media.inspect_media(path)
+        self.assertNotIn('vae', public)
+        self.assertNotIn('loras', public)
+
     def test_jpeg_and_webp_header_size_only_for_identified_media(self):
         text = b'ASCII\0\0\0lake\nSteps: 21, Seed: 0'
         sof = b'\xff\xc0' + struct.pack('>HBHHB', 11, 8, 300, 400, 1) + b'\x01\x11\0'

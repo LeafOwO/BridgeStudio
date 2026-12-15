@@ -219,12 +219,23 @@ def _parse_lora_tags(text: str) -> list[dict[str, Any]]:
 
 # ---------------------------------------------------------------- 容器读取
 
-def _decompress_limited(blob: bytes, limit: int = 16 * 1024 * 1024) -> bytes:
+MAX_PNG_TEXT_BYTES = 16 * 1024 * 1024
+
+
+def _decompress_limited(blob: bytes, limit: int = MAX_PNG_TEXT_BYTES) -> bytes:
     """压缩文本块解压设上限，防 zTXt/iTXt 炸弹。"""
     try:
-        return zlib.decompressobj().decompress(blob, limit)
+        decompressor = zlib.decompressobj()
+        out = decompressor.decompress(blob, limit + 1)
+        if len(out) > limit or decompressor.unconsumed_tail:
+            return b""
+        return out
     except zlib.error:
         return b""
+
+
+def _text_total(out: dict[str, str]) -> int:
+    return sum(len(value) for value in out.values())
 
 
 def _apply_png_text_chunk(ctype: bytes, chunk: bytes, out: dict[str, str]) -> None:
@@ -263,6 +274,8 @@ def read_png_text(data: bytes) -> dict[str, str]:
             _apply_png_text_chunk(ctype, chunk, out)
         except Exception:  # 坏块不影响其余元数据
             pass
+        if _text_total(out) > MAX_PNG_TEXT_BYTES:
+            break
         i += 12 + length
     return out
 
@@ -294,6 +307,8 @@ def read_png_text_file(path: str) -> dict[str, str]:
                     _apply_png_text_chunk(ctype, chunk, out)
                 except Exception:
                     pass
+                if _text_total(out) > MAX_PNG_TEXT_BYTES:
+                    break
     return out
 
 

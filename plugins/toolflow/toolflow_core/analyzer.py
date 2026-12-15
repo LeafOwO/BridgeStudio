@@ -79,6 +79,30 @@ def _parse_lora_items(node: dict) -> list[dict]:
             "status": "missing",
         })
     if not items:
+        # rgthree Power Lora Loader：inputs 的 lora_1 / lora_2 ... 是字典槽。
+        for key in sorted(ins, key=lambda k: (len(str(k)), str(k))):
+            if not re.fullmatch(r"lora_\d+", str(key)):
+                continue
+            slot = ins.get(key)
+            if not isinstance(slot, dict):
+                continue
+            name = slot.get("lora") if isinstance(slot.get("lora"), str) else slot.get("name")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            strength = slot.get("strength", slot.get("strength_model", 1.0))
+            clip = slot.get("strengthTwo", slot.get("clipStrength"))
+            if clip is None:
+                clip = strength
+            items.append({
+                "name": name.strip(),
+                "strength": float(strength) if strength is not None else 1.0,
+                "clip_strength": float(clip) if clip is not None else 1.0,
+                "active": bool(slot.get("on", slot.get("active", True))),
+                "local": False,
+                "candidates": [],
+                "status": "missing",
+            })
+    if not items:
         text = ins.get("text")
         if isinstance(text, str):
             items = _items_from_text(text)

@@ -639,10 +639,12 @@ def auto_fields(graph: dict, lora_loader: str | None = None) -> dict:
         nid, node = latent
         ins = node.get("inputs") or {}
         linked = _linked_inputs(node)
-        for key, label in (("width", "宽"), ("height", "高"), ("batch", "每批张数")):
-            inp = "batch_size" if key == "batch" else key
+        for key, label in (("width", "宽"), ("height", "高")):
+            inp = key
             if inp in ins and inp not in linked:
                 add(key, label, nid, inp, "int", min=64, max=2048, step=16)
+        if "batch_size" in ins and "batch_size" not in linked:
+            add("batch", "每批张数", nid, "batch_size", "int", min=1, max=16, step=1)
 
     lora = None
     if lora_loader:
@@ -673,6 +675,21 @@ def auto_fields(graph: dict, lora_loader: str | None = None) -> dict:
 def _auto_workflow_id(stem: str) -> str:
     """从文件名 stem 生成合法工作流 id（import_one / import_upload 共用）。"""
     return registry.auto_id(stem)
+
+
+def _unique_workflow_id(base: str, used: set[str] | None = None) -> str:
+    """自动 id 撞名时追加 _2/_3；显式指定的 id 不走这里。"""
+    from .. import workflow_store
+
+    taken = {str(k).casefold() for k in registry.load_all()}
+    if used:
+        taken.update(str(k).casefold() for k in used)
+    candidate, n = base, 2
+    while candidate.casefold() in taken or workflow_store.find_layers(candidate):
+        suffix = f"_{n}"
+        candidate = base[:max(1, 64 - len(suffix))].rstrip("._-") + suffix
+        n += 1
+    return candidate
 
 
 def _safe_upload_filename(raw: str | None) -> str:
@@ -727,7 +744,8 @@ def import_one(ui_json: str | Path, wf_id: str | None = None, name: str | None =
     if not conv.exists():
         raise CliError(E_NOT_FOUND, "找不到 tools/ui2api.py")
 
-    if wf_id is not None and str(wf_id).strip():
+    explicit_id = bool(wf_id is not None and str(wf_id).strip())
+    if explicit_id:
         raw_id = str(wf_id).strip()
         if not registry.valid_id(raw_id):
             raise CliError(
@@ -740,7 +758,9 @@ def import_one(ui_json: str | Path, wf_id: str | None = None, name: str | None =
 
     tmp_dir = config.state_dir("workflow_store") / "tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
-    api_out = tmp_dir / f"{raw_id}.api.json"
+    fd, api_name = tempfile.mkstemp(prefix="convert_", suffix=".api.json", dir=str(tmp_dir))
+    os.close(fd)
+    api_out = Path(api_name)
     env = {**os.environ, "AGENT_BRIDGE_UI_ROOTS": str(src.parent) + "," + str(tmp_dir)}
     try:
         proc = subprocess.run(
@@ -754,6 +774,8 @@ def import_one(ui_json: str | Path, wf_id: str | None = None, name: str | None =
     except OSError as exc:
         raise CliError("convert_failed", f"无法启动转换进程：{exc}")
     if proc.returncode != 0 or not api_out.exists():
+        with contextlib.suppress(OSError):
+            api_out.unlink()
         raise CliError("convert_failed", "UI → API 转换失败", hint=(proc.stderr or proc.stdout or "")[-800:])
 
     try:
@@ -761,6 +783,9 @@ def import_one(ui_json: str | Path, wf_id: str | None = None, name: str | None =
     finally:
         with contextlib.suppress(OSError):
             api_out.unlink()
+
+    if not explicit_id:
+        raw_id = _unique_workflow_id(raw_id)
 
     for nid, node in graph.items():
         if node.get("class_type") == "SaveImage" and "filename_prefix" not in (node.get("inputs") or {}):
@@ -837,7 +862,7 @@ def import_upload(
     safe_filename = _safe_upload_filename(filename)
     resolved_id = str(wf_id).strip() if wf_id is not None else ""
     if not resolved_id:
-        resolved_id = _auto_workflow_id(Path(safe_filename).stem)
+        resolved_id = _unique_workflow_id(_auto_workflow_id(Path(safe_filename).stem))
     resolved_name = str(name).strip() if name is not None else ""
     if not resolved_name:
         resolved_name = Path(safe_filename).stem
@@ -847,12 +872,15 @@ def import_upload(
     fd, tmp_name = tempfile.mkstemp(prefix="upload_", suffix=".json", dir=str(tmp_dir))
     tmp_path = Path(tmp_name)
     try:
+        owned = True
         try:
             with os.fdopen(fd, "wb") as fh:
+                owned = False  # fdopen 接管句柄，离开 with 自动关闭
                 fh.write(encoded)
         except Exception:
-            with contextlib.suppress(OSError):
-                os.close(fd)
+            if owned:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
             with contextlib.suppress(OSError):
                 tmp_path.unlink()
             raise
