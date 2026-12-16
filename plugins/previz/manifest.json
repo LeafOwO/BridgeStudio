@@ -1,0 +1,10 @@
+{
+  "id": "previz",
+  "name": "构图预演（试验版）",
+  "version": "1.0.0",
+  "api": 2,
+  "min_framework_version": "0.21.0",
+  "entry": "plugin.py",
+  "description": "三维构图预演工作台：Frustum 3D 视锥预演、MOSS 空间编译、姿态/视角扩展与无头渲染（试验版）",
+  "author": "agent-bridge"
+}

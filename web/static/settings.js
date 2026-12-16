@@ -1,5 +1,5 @@
 // ---------- 插件 / 网络 ----------
-// 27 个顶层插件分两组展示：13 个核心底座模块 + 14 个扩展工作台。
+// 28 个顶层插件分两组展示：13 个核心底座模块 + 15 个扩展工作台（标题按实际行数生成）。
 const CORE_PLUGIN_IDS = new Set(['studio','setup','workflow','toolflow','prompt','style','preset','lora','batch','run','queue','models','status']);
 async function loadExtras(){
   try{
@@ -8,8 +8,8 @@ async function loadExtras(){
     box.replaceChildren();
     const plugins = Array.isArray(p.plugins) ? p.plugins : [];
     const groups = [
-      ['核心底座模块（13）', x => CORE_PLUGIN_IDS.has(x.id)],
-      ['扩展工作台（13）', x => !CORE_PLUGIN_IDS.has(x.id)]
+      [`核心底座模块（${plugins.filter(x => CORE_PLUGIN_IDS.has(x.id)).length}）`, x => CORE_PLUGIN_IDS.has(x.id)],
+      [`扩展工作台（${plugins.filter(x => !CORE_PLUGIN_IDS.has(x.id)).length}）`, x => !CORE_PLUGIN_IDS.has(x.id)]
     ];
     for (const [label, match] of groups){
       const rows = plugins.filter(match);

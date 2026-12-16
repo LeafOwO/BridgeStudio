@@ -11,7 +11,7 @@ if not defined MODE goto usage
 :launch
 set "AGENT_BRIDGE_HOME=%CD%"
 set "AGENT_BRIDGE_ROOT=%CD%"
-for %%V in (PYTHONHOME PYTHONPATH INTAKE_STATE INTAKE_VAULT INTAKE_REGISTRY INTAKE_SETTINGS EXTRACTOR_HOME) do set "%%V="
+for %%V in (PYTHONHOME PYTHONPATH INTAKE_STATE INTAKE_VAULT INTAKE_REGISTRY INTAKE_SETTINGS EXTRACTOR_HOME PREVIZ_BROWSER) do set "%%V="
 set "PYEXE=%CD%\runtime\python.exe"
 if not exist "%PYEXE%" for %%I in (python.exe) do set "PYEXE=%%~$PATH:I"
 if not defined PYEXE goto missing

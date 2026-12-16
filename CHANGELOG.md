@@ -1,5 +1,13 @@
 # 版本变更
 
+## 0.21.0
+
+- 新增**试验版**插件 `previz`（构图预演 1.0.0，最低宿主 0.21.0）：全量并入 Frustum 3D 视锥预演工具包——27 种投影与 A/B 矢量混合、21 个视角/快捷投影预设、3D 场景与 26 关节人偶、32 套姿势库＋9 个快捷姿势、自由摆姿、2D 排版框、参考底图、主光源（补齐形状/强度/硬度/色温控件）、MOSS Layout 编译（保留 UI `compileLayout` 与 CLI/API 诊断 `compile` 双入口）、PNG 四通道/SVG/AI 提示词导出、v4 工程库并兼容导入 v3、`previz-pack/1` 用户扩展库（自定义姿势/视角/场景与分类）与 241 个原 UI 控件/全部键盘鼠标交互。
+- 新增无头渲染 `comfyctl previz render`：单镜/批量/多通道/layout JSON/联系表；以标准库 CDP 直连本机 Chrome/Chromium/Edge 替代 Selenium/ChromeDriver，保留原始 spec 额外警告（`BYSTANDER_CAMERA_WARN` / `FLOATING_PROP_WARN`）与原脚本输出文件命名/JSON 字段契约；`--html` 移除并明确报错，参数作用域严格校验，输出 JSON 信封（`--human` 摘要，进度/警告走 stderr）。
+- 新增外部姿势参考库本地登记（不随包分发）：`comfyctl previz refs list|register|remove`、`/api/previz/v1/refs/*` 与「参考姿势」模态；支持 `Goohai-ImageLibrary-Comfyui` 的 `models/GHIL/pose` 或 `ai-pose-gallery-zh` 目录（`data/pose-zh.json`+`thumbs/`+`img/`），按体系/分类/角度浏览/搜索/灯箱/复制参考信息/设为 3D 参考底图；插件与发行包不含任何真实素材或索引，需用户自行下载；保留原作者 ギア（@giaaibusi）与中文版 Anhao 署名及非商业/不再分发许可提示。
+- 路由/权限：`/api/previz/v1/*` 所有 POST 仅管理员（含 `validate` 与参考库 `register/remove`，后者另加 `local_browser_only` 限本机管理员浏览器）；viewer 只读（可浏览/载入已存工程/内置示例/参考底图/参考库浏览/客户端导出）；只读能力 `previz.catalog`、`previz.scene.validate` 不开放 Agent 网关。状态与路径安全：项目/扩展库/参考库状态文件与锁经 `pathsafe.resolve_within` + 未解引用 `lstat`/重解析点检查 + 锁与原子写。
+- 测试/文档：新增 `tests/test_previz.py`（目录/校验/存储/真实 HTTP 权限/参考库合成 fixture/无头编排/CLI/gateway）、`tests/previz.test.cjs`（241 原 id、CSP/安全门禁、27 投影与 golden 精确对比、引擎/编译/工程往返/API）与 `tests/previz-golden.json`（从原始 HTML 采集，合成数据）；新增 `docs/previz.md` 与 `plugins/previz/README.md`（试验版标记）；同步 28 插件（13 核心 + 15 扩展）、离线手册与发行白名单。回归：Python 623 / JS 159 / 语法 47，0 跳过（profile standard）。
+
 ## 0.20.0
 
 - 预览面板兼容 `PreviewImage` 等 `type=temp` 预览节点输出（经 `/api/job/file` 票据代理读取，支持图片/视频/音频），并支持无 UI 返回的保存节点（如 `SaveImageKJ`、WAS `Image Save`）按执行时间窗与文件名前缀有界兜底发现；`ui.files` 路径去重转媒体项、不再误当文本；音频输出可播放；任务中心历史不触发兜底扫描。

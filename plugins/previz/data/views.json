@@ -1,0 +1,296 @@
+{
+  "schema_version": 1,
+  "categories": [
+    {
+      "id": "pose_preview",
+      "name": "姿势预览"
+    },
+    {
+      "id": "camera_angle",
+      "name": "快速机位"
+    },
+    {
+      "id": "moss_camera",
+      "name": "MOSS 高级构图机位"
+    },
+    {
+      "id": "quick_projection",
+      "name": "快捷投影"
+    },
+    {
+      "id": "custom",
+      "name": "我的收藏"
+    }
+  ],
+  "views": [
+    {
+      "id": "front",
+      "name": "正面",
+      "cat": "pose_preview",
+      "toast": "已切换视角：正面",
+      "patch": {
+        "yaw": 0,
+        "pitch": -4,
+        "roll": 0
+      }
+    },
+    {
+      "id": "threequarter",
+      "name": "斜前45°",
+      "cat": "pose_preview",
+      "toast": "已切换视角：斜前45°",
+      "patch": {
+        "yaw": 35,
+        "pitch": -8,
+        "roll": 0
+      }
+    },
+    {
+      "id": "side",
+      "name": "侧面",
+      "cat": "pose_preview",
+      "toast": "已切换视角：侧面",
+      "patch": {
+        "yaw": 90,
+        "pitch": -4,
+        "roll": 0
+      }
+    },
+    {
+      "id": "back",
+      "name": "背面",
+      "cat": "pose_preview",
+      "toast": "已切换视角：背面",
+      "patch": {
+        "yaw": 180,
+        "pitch": -6,
+        "roll": 0
+      }
+    },
+    {
+      "id": "top",
+      "name": "俯视",
+      "cat": "pose_preview",
+      "toast": "已切换视角：俯视",
+      "patch": {
+        "yaw": 18,
+        "pitch": -58,
+        "roll": 0
+      }
+    },
+    {
+      "id": "eye",
+      "name": "平视",
+      "cat": "camera_angle",
+      "patch": {
+        "pitch": 0,
+        "roll": 0
+      }
+    },
+    {
+      "id": "worm",
+      "name": "仰视",
+      "cat": "camera_angle",
+      "patch": {
+        "pitch": 35,
+        "roll": 0
+      }
+    },
+    {
+      "id": "bird",
+      "name": "俯视",
+      "cat": "camera_angle",
+      "patch": {
+        "pitch": -38,
+        "roll": 0
+      }
+    },
+    {
+      "id": "dutch",
+      "name": "荷兰角",
+      "cat": "camera_angle",
+      "patch": {
+        "pitch": -10,
+        "roll": 22
+      }
+    },
+    {
+      "id": "rooftop170",
+      "name": "170° 五点高空天台",
+      "cat": "moss_camera",
+      "toast": "已切换：170° 五点高空天台机位",
+      "patch": {
+        "projA": "stereographic",
+        "fov": 170,
+        "yaw": 22,
+        "pitch": -48,
+        "roll": -6,
+        "camMode": "free",
+        "blendEnabled": false,
+        "freeCamPos": {
+          "x": -1.4,
+          "z": -3.2
+        },
+        "freeCamHeightM": 2.6
+      }
+    },
+    {
+      "id": "rabbit215",
+      "name": "215° 兔洞闭合圆环",
+      "cat": "moss_camera",
+      "toast": "已切换：215° 兔洞 360° 闭合圆环机位",
+      "patch": {
+        "projA": "tiny_planet",
+        "fov": 215,
+        "yaw": 0,
+        "pitch": 0,
+        "roll": 0,
+        "camMode": "orbit",
+        "blendEnabled": false
+      }
+    },
+    {
+      "id": "ortho8mm",
+      "name": "8mm 正交纯黑圆框",
+      "cat": "moss_camera",
+      "toast": "已切换：8mm 正交球面纯黑圆框机位",
+      "patch": {
+        "projA": "ortho_sphere",
+        "fov": 180,
+        "yaw": 18,
+        "pitch": -15,
+        "roll": 0,
+        "camMode": "orbit",
+        "blendEnabled": false
+      }
+    },
+    {
+      "id": "canyon89",
+      "name": "89° 摩天楼峡谷仰天",
+      "cat": "moss_camera",
+      "toast": "已切换：89° 摩天楼峡谷仰天机位",
+      "patch": {
+        "projA": "stereographic",
+        "fov": 155,
+        "yaw": 0,
+        "pitch": 89,
+        "roll": 0,
+        "camMode": "free",
+        "blendEnabled": false,
+        "freeCamPos": {
+          "x": 0,
+          "z": 0
+        },
+        "freeCamHeightM": 0.25
+      }
+    },
+    {
+      "id": "pannini_wide",
+      "name": "帕尼尼大广角建筑低机位",
+      "cat": "moss_camera",
+      "toast": "已切换：帕尼尼大广角低机位建筑仰拍",
+      "patch": {
+        "projA": "pannini",
+        "fov": 130,
+        "yaw": 20,
+        "pitch": 18,
+        "roll": -5,
+        "camMode": "free",
+        "blendEnabled": false,
+        "freeCamPos": {
+          "x": -1,
+          "z": -4.2
+        },
+        "freeCamHeightM": 0.55
+      }
+    },
+    {
+      "id": "1pt",
+      "name": "1点",
+      "cat": "quick_projection",
+      "patch": {
+        "projA": "rect_1pt",
+        "fov": 75,
+        "yaw": 0,
+        "pitch": 0,
+        "roll": 0,
+        "blendEnabled": false
+      }
+    },
+    {
+      "id": "2pt",
+      "name": "2点",
+      "cat": "quick_projection",
+      "patch": {
+        "projA": "rect_2pt",
+        "fov": 75,
+        "yaw": 32,
+        "pitch": 0,
+        "roll": 0,
+        "blendEnabled": false
+      }
+    },
+    {
+      "id": "3pt",
+      "name": "3点",
+      "cat": "quick_projection",
+      "patch": {
+        "projA": "rect_3pt",
+        "fov": 82,
+        "yaw": 28,
+        "pitch": -24,
+        "roll": 0,
+        "blendEnabled": false
+      }
+    },
+    {
+      "id": "4pt",
+      "name": "4点柱面",
+      "cat": "quick_projection",
+      "patch": {
+        "projA": "cyl_h",
+        "fov": 155,
+        "yaw": 20,
+        "pitch": 0,
+        "blendEnabled": false
+      }
+    },
+    {
+      "id": "5pt",
+      "name": "5点鱼眼",
+      "cat": "quick_projection",
+      "patch": {
+        "projA": "stereographic",
+        "fov": 165,
+        "yaw": 15,
+        "pitch": -10,
+        "blendEnabled": false
+      }
+    },
+    {
+      "id": "6pt",
+      "name": "6点全景",
+      "cat": "quick_projection",
+      "patch": {
+        "projA": "six_point",
+        "fov": 330,
+        "yaw": 18,
+        "pitch": -12,
+        "blendEnabled": false
+      }
+    },
+    {
+      "id": "iso",
+      "name": "等轴测",
+      "cat": "quick_projection",
+      "patch": {
+        "projA": "axon_iso",
+        "fov": 80,
+        "yaw": 45,
+        "pitch": -35,
+        "roll": 0,
+        "blendEnabled": false
+      }
+    }
+  ]
+}

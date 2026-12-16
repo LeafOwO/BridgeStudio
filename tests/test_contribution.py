@@ -44,7 +44,7 @@ class ContributionTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(
-            ('INTAKE_', 'AGENT_BRIDGE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'COMFY'))}
+            ('INTAKE_', 'AGENT_BRIDGE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'PREVIZ_', 'COMFY'))}
         env.update({k: tmp.name for k in ('HOME', 'USERPROFILE', 'TEMP', 'TMP', 'TMPDIR', 'APPDATA', 'LOCALAPPDATA')})
         for context in (patch.dict(os.environ, env, clear=True),
                         patch.multiple(api, _STATE_DIR=self.home, _VAULT_ROOT=self.home, _STANDALONE=True)):

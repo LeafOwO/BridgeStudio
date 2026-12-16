@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-src 'self'; font-src 'self' data:; base-uri 'none'; form-action 'self'; object-src 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<title>构图预演 · Bridge Studio</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="mark">◭</span><strong>构图预演</strong><span class="badge">Frustum 3D · 试验版</span></div>
+  <div id="pvModuleTabs" class="tabs"></div>
+  <span id="pvReadonlyBadge" class="ro-badge" hidden>只读会话</span>
+  <div id="pvQuickProjections" class="quick-row"></div>
+  <div class="top-actions">
+    <select id="topMossResSelect" title="MOSS 取景框画幅比例">
+      <option value="1024x1536">2:3 竖版</option><option value="1536x1024">3:2 横版</option>
+      <option value="1152x1536">3:4 竖版</option><option value="1280x1280">1:1 方形</option><option value="1536x864">16:9 宽屏</option>
+    </select>
+    <button id="pvRefsBtn" class="btn" type="button" title="外部姿势参考库（本地登记）">参考姿势</button>
+    <button id="pvProjectBtn" class="btn" type="button">工程库</button>
+    <button id="pvLibraryBtn" class="btn" type="button">扩展库</button>
+    <button id="togglePaperBtn" class="btn icon" type="button" title="切换白纸/蓝图">◐</button>
+    <button id="openMossBtn" class="btn primary-violet" type="button">MOSS 编译</button>
+    <button id="openExportBtn" class="btn primary" type="button">导出预览图</button>
+    <button id="toggleSidebarBtn" class="btn icon" type="button" title="展开/收起属性面板">☰</button>
+  </div>
+</header>
+
+<div class="workspace">
+  <aside class="toolrail">
+    <div class="seg">
+      <button id="modeSphereBtn" class="tool-btn active" type="button" title="球面透视画布">球面</button>
+      <button id="mode3DBtn" class="tool-btn" type="button" title="3D 立体画布">3D</button>
+    </div>
+    <button data-tool="orbit" class="tool-btn active" type="button" title="旋转视角/观察 (H)">视角</button>
+    <button data-tool="select" class="tool-btn" type="button" title="选择并拖动物体 (V)">选择</button>
+    <button data-tool="brush" class="tool-btn" type="button" title="透视画笔 (B)">画笔</button>
+    <button data-tool="line" class="tool-btn" type="button" title="透视直线 (L)">直线</button>
+    <button data-tool="eraser" class="tool-btn" type="button" title="橡皮擦 (E)">橡皮</button>
+    <button data-tool="layout2d" class="tool-btn" type="button" title="2D 排版占位框 (T)">2D框</button>
+    <button id="snapToggleBtn" class="tool-btn" type="button" title="透视轴线吸附 (S)">吸附</button>
+    <div id="strokeColorPalette" class="swatches">
+      <button data-color="#1e293b" class="swatch" style="background:#1e293b" type="button" title="炭黑"></button>
+      <button data-color="#dc2626" class="swatch" style="background:#dc2626" type="button" title="红线"></button>
+      <button data-color="#2563eb" class="swatch" style="background:#2563eb" type="button" title="蓝线"></button>
+      <button data-color="#16a34a" class="swatch" style="background:#16a34a" type="button" title="绿线"></button>
+      <button data-color="#ea580c" class="swatch" style="background:#ea580c" type="button" title="橙线"></button>
+      <input type="color" id="customStrokeColor" value="#1e293b" title="自定义画笔颜色">
+    </div>
+    <div class="brush-row"><span id="brushSizeLabel">2.5px</span><input type="range" id="brushSizeSlider" min="1" max="8" step="0.5" value="2.5" title="画笔粗细"></div>
+    <button id="undoBtn" class="tool-btn" type="button" title="撤销 (Ctrl+Z)">撤销</button>
+    <button id="redoBtn" class="tool-btn" type="button" title="重做 (Ctrl+Y)">重做</button>
+    <button id="clearStrokesBtn" class="tool-btn danger" type="button" title="清空当前画布笔触">清笔</button>
+  </aside>
+
+  <main class="viewport" id="viewportContainer">
+    <canvas id="mainCanvas"></canvas>
+    <div class="hud">
+      <div class="hud-row"><span id="hudProjName">—</span><span id="hudBlendBadge" class="pill violet" hidden>混合</span></div>
+      <div class="hud-row mono"><span id="hudFov">FOV —</span><span id="hudAngles">Y:0° P:0° R:0°</span><span id="hudStrokeCount">笔触: 0</span></div>
+    </div>
+    <div id="planeControlBar" class="floatbar" hidden>
+      <span class="muted">3D 工作平面</span>
+      <button data-plane="xz" class="plane-btn active" type="button">水平地面 (Y)</button>
+      <button data-plane="xy" class="plane-btn" type="button">正面墙 (Z)</button>
+      <button data-plane="yz" class="plane-btn" type="button">侧面墙 (X)</button>
+      <span class="muted">偏移</span><input type="range" id="planeOffsetSlider" min="-4" max="4" step="0.25" value="-1"><span id="planeOffsetVal" class="mono">-1.0</span>
+    </div>
+    <div id="poseStudioPanel" class="drawer" hidden>
+      <div class="drawer-head"><strong>四肢自由摆姿</strong>
+        <label class="check"><input type="checkbox" id="mirrorPoseChk">镜像</label>
+        <button id="closePosePanelBtn" class="btn icon" type="button">×</button>
+      </div>
+      <p class="hint">按住关节圆点拖动，或拖动红 X / 蓝 Z / 绿 Y 胶囊单轴微调。</p>
+      <div class="limb-tabs">
+        <button data-limb-tab="legs" class="limb-tab-btn active" type="button">双腿/开腿</button>
+        <button data-limb-tab="arms" class="limb-tab-btn" type="button">双臂/手肘</button>
+        <button data-limb-tab="torso" class="limb-tab-btn" type="button">头/躯干</button>
+      </div>
+      <div id="limbTab-legs" class="limb-panel">
+        <label>左髋前后 <span id="valLLegPitch">0°</span><input type="range" id="pLLegPitch" min="-180" max="180" step="2" value="0"></label>
+        <label>左髋外展 <span id="valLLegSpread">0°</span><input type="range" id="pLLegSpread" min="-180" max="180" step="2" value="0"></label>
+        <label>左髋扭转 <span id="valLLegTwist">0°</span><input type="range" id="pLLegTwist" min="-180" max="180" step="2" value="0"></label>
+        <label>左膝屈伸/侧摆 <span id="valLKnee">0°</span><input type="range" id="pLKnee" min="-180" max="180" step="2" value="0"><input type="range" id="pLKneeSwing" min="-180" max="180" step="2" value="0"></label>
+        <label>右髋前后 <span id="valRLegPitch">0°</span><input type="range" id="pRLegPitch" min="-180" max="180" step="2" value="0"></label>
+        <label>右髋外展 <span id="valRLegSpread">0°</span><input type="range" id="pRLegSpread" min="-180" max="180" step="2" value="0"></label>
+        <label>右髋扭转 <span id="valRLegTwist">0°</span><input type="range" id="pRLegTwist" min="-180" max="180" step="2" value="0"></label>
+        <label>右膝屈伸/侧摆 <span id="valRKnee">0°</span><input type="range" id="pRKnee" min="-180" max="180" step="2" value="0"><input type="range" id="pRKneeSwing" min="-180" max="180" step="2" value="0"></label>
+      </div>
+      <div id="limbTab-arms" class="limb-panel" hidden>
+        <label>左肩前后 <span id="valLArmPitch">0°</span><input type="range" id="pLArmPitch" min="-180" max="180" step="2" value="0"></label>
+        <label>左肩侧展 <span id="valLArmSpread">0°</span><input type="range" id="pLArmSpread" min="-180" max="180" step="2" value="0"></label>
+        <label>左肩扭转 <span id="valLArmTwist">0°</span><input type="range" id="pLArmTwist" min="-180" max="180" step="2" value="0"></label>
+        <label>左肘屈伸/侧摆 <span id="valLElbow">0°</span><input type="range" id="pLElbow" min="-180" max="180" step="2" value="0"><input type="range" id="pLElbowSwing" min="-180" max="180" step="2" value="0"></label>
+        <label>右肩前后 <span id="valRArmPitch">0°</span><input type="range" id="pRArmPitch" min="-180" max="180" step="2" value="0"></label>
+        <label>右肩侧展 <span id="valRArmSpread">0°</span><input type="range" id="pRArmSpread" min="-180" max="180" step="2" value="0"></label>
+        <label>右肩扭转 <span id="valRArmTwist">0°</span><input type="range" id="pRArmTwist" min="-180" max="180" step="2" value="0"></label>
+        <label>右肘屈伸/侧摆 <span id="valRElbow">0°</span><input type="range" id="pRElbow" min="-180" max="180" step="2" value="0"><input type="range" id="pRElbowSwing" min="-180" max="180" step="2" value="0"></label>
+      </div>
+      <div id="limbTab-torso" class="limb-panel" hidden>
+        <label>头部偏航 <span id="valHeadYaw">0°</span><input type="range" id="pHeadYaw" min="-180" max="180" step="2" value="0"></label>
+        <label>抬头/低头 <span id="valHeadPitch">0°</span><input type="range" id="pHeadPitch" min="-180" max="180" step="2" value="0"></label>
+        <label>歪头 <span id="valHeadRoll">0°</span><input type="range" id="pHeadRoll" min="-180" max="180" step="2" value="0"></label>
+        <label>躯干前倾/后仰 <span id="valTorsoPitch">0°</span><input type="range" id="pTorsoPitch" min="-180" max="180" step="2" value="0"></label>
+        <label>躯干侧倾 <span id="valTorsoRoll">0°</span><input type="range" id="pTorsoRoll" min="-180" max="180" step="2" value="0"></label>
+        <label>扭腰 <span id="valTorsoYaw">0°</span><input type="range" id="pTorsoYaw" min="-180" max="180" step="2" value="0"></label>
+      </div>
+      <div class="row2"><button id="openPoseLibDrawerBtn" class="btn" type="button">打开姿势库</button><button id="poseResetQuickBtn" class="btn" type="button">重置全部关节</button></div>
+    </div>
+    <div id="objectControlBar" class="floatbar" hidden>
+      <span id="selObjTitle">物体</span>
+      <div class="seg">
+        <button data-gizmo="move" class="gizmo-btn active" type="button">移动 G</button>
+        <button data-gizmo="rotate" class="gizmo-btn" type="button">旋转 R</button>
+        <button data-gizmo="scale" class="gizmo-btn" type="button">缩放 S</button>
+      </div>
+      <label>Y<input type="range" id="quickObjY" min="-4" max="4" step="0.1" value="0"></label>
+      <label>朝向<input type="range" id="quickObjRot" min="-180" max="180" step="5" value="0"></label>
+      <label>缩放<input type="range" id="quickObjScale" min="0.15" max="6" step="0.05" value="1"></label>
+      <select id="quickObjPose" hidden>
+        <option value="stand">站立</option><option value="walk">行走</option><option value="run">奔跑</option>
+        <option value="sit">坐姿</option><option value="wave">举手</option><option value="ledge">坐高台垂腿</option>
+        <option value="lean">俯身看镜头</option><option value="jump">腾空飞跃</option><option value="hero_land">单膝落地</option>
+      </select>
+      <button id="openPoseLibBarBtn" class="btn" type="button" hidden>姿势库</button>
+      <button id="togglePoseStudioBtn" class="btn" type="button" hidden>自由摆姿</button>
+      <button id="quickStackBtn" class="btn" type="button" hidden>吸附叠放 F</button>
+      <button id="quickGroundBtn" class="btn" type="button">贴地</button>
+      <button id="quickDupBtn" class="btn" type="button">复制</button>
+      <button id="quickDelBtn" class="btn danger" type="button">删除</button>
+    </div>
+    <div id="pvNotice" class="notice" hidden></div>
+    <div id="toast" class="toast"></div>
+  </main>
+
+  <aside id="inspectorSidebar" class="inspector">
+    <div class="tabbar">
+      <button data-tab="proj" class="tab-btn active" type="button">透视</button>
+      <button data-tab="lines" class="tab-btn" type="button">线色</button>
+      <button data-tab="scene" class="tab-btn" type="button">场景</button>
+    </div>
+    <div id="tab-proj" class="tab-panel">
+      <section class="card">
+        <label class="check"><input type="checkbox" id="blendEnableChk">矢量混合透视</label>
+        <button id="morphPlayBtn" class="btn small" type="button">演示</button>
+        <div id="blendControls" class="dim">
+          <select id="projBSelect"></select>
+          <div class="slider-row"><span>A ↔ B 混合</span><span id="blendWeightVal" class="mono">0%</span></div>
+          <input type="range" id="blendWeightSlider" min="0" max="1" step="0.01" value="0">
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-head"><strong>相机与视角</strong><button id="resetCamBtn" class="linkbtn" type="button">重置</button></div>
+        <label>FOV <span id="fovVal" class="mono">120°</span><input type="range" id="fovSlider" min="15" max="360" step="1" value="120"></label>
+        <label>推拉距离 <span id="camDistVal" class="mono">6.5m</span><input type="range" id="camDistSlider" min="0.25" max="18" step="0.05" value="6.5"></label>
+        <label>水平偏航 Yaw <span id="yawVal" class="mono">0°</span><input type="range" id="yawSlider" min="-180" max="180" step="1" value="0"></label>
+        <label>俯仰角 Pitch <span id="pitchVal" class="mono">0°</span><input type="range" id="pitchSlider" min="-89" max="89" step="1" value="0"></label>
+        <label>横滚角 Roll <span id="rollVal" class="mono">0°</span><input type="range" id="rollSlider" min="-180" max="180" step="1" value="0"></label>
+        <div id="pvAnglePresets" class="btn-grid3"></div>
+        <div class="seg"><button id="camModeOrbitBtn" class="active" type="button">轨道相机</button><button id="camModeFreeBtn" type="button">自由机位</button></div>
+        <div id="freeCamControls" hidden>
+          <label class="check"><input type="checkbox" id="clampGroundChk" checked>锁定地面以上（<span id="freeCamHReadout" class="mono">0.40m</span>）</label>
+          <label>机位离地高度 <span id="freeCamYVal" class="mono">0.40m</span><input type="range" id="freeCamYSlider" min="0.05" max="6" step="0.05" value="0.4"></label>
+          <label>前后 Z <span id="freeCamZVal" class="mono">-4.5</span><input type="range" id="freeCamZSlider" min="-10" max="6" step="0.2" value="-4.5"></label>
+          <label>左右 X <span id="freeCamXVal" class="mono">0.0</span><input type="range" id="freeCamXSlider" min="-8" max="8" step="0.2" value="0"></label>
+        </div>
+        <div id="pvMossCamPresets" class="btn-grid2"></div>
+      </section>
+      <section class="card">
+        <div class="card-head"><strong>27 种标准透视库</strong><input id="projSearch" type="search" placeholder="筛选透视..."></div>
+        <div id="projectionList" class="list"></div>
+      </section>
+      <section class="card">
+        <div class="card-head"><strong>我的视角</strong><button id="pvSaveCurrentView" class="btn small" type="button">收藏当前视角</button></div>
+        <div id="pvCustomViews" class="btn-grid2"></div>
+      </section>
+    </div>
+
+    <div id="tab-lines" class="tab-panel" hidden>
+      <section class="card">
+        <strong>透视线配色主题</strong>
+        <div class="btn-grid2" id="pvThemes">
+          <button data-theme="paper" class="theme-btn" type="button">经典白纸 RGB</button>
+          <button data-theme="blueprint" class="theme-btn" type="button">深色建筑蓝图</button>
+          <button data-theme="neon" class="theme-btn" type="button">高对比霓虹</button>
+          <button data-theme="warm" class="theme-btn" type="button">暖色速写本</button>
+        </div>
+      </section>
+      <section class="card">
+        <strong>各轴透视线开关与颜色</strong>
+        <label class="check"><input type="checkbox" id="showXChk" checked>X轴（左右）<input type="color" id="colorXInput" value="#fb7185"></label>
+        <label class="check"><input type="checkbox" id="showYChk" checked>Y轴（垂直）<input type="color" id="colorYInput" value="#34d399"></label>
+        <label class="check"><input type="checkbox" id="showZChk" checked>Z轴（纵深）<input type="color" id="colorZInput" value="#38bdf8"></label>
+        <label class="check"><input type="checkbox" id="showHorizonChk" checked>视平线/地平线<input type="color" id="colorHorizonInput" value="#fbbf24"></label>
+        <label class="check"><input type="checkbox" id="showFovRingsChk" checked>FOV 参考圈<input type="color" id="colorFovInput" value="#f97316"></label>
+        <label class="check"><input type="checkbox" id="showDiagChk">45° 对角测点线<input type="color" id="colorDiagInput" value="#c084fc"></label>
+        <label class="check"><input type="checkbox" id="showVPChk" checked>显示灭点标记 (VP)</label>
+      </section>
+      <section class="card">
+        <label>网格密度 <span id="gridDensityVal" class="mono">12 份</span><input type="range" id="gridDensitySlider" min="4" max="24" step="2" value="12"></label>
+        <label>网格透明度 <span id="gridOpacityVal" class="mono">42%</span><input type="range" id="gridOpacitySlider" min="0.1" max="1" step="0.02" value="0.42"></label>
+        <label>透视线粗细 <span id="gridWidthVal" class="mono">1.0px</span><input type="range" id="gridWidthSlider" min="0.5" max="3" step="0.25" value="1"></label>
+      </section>
+    </div>
+
+    <div id="tab-scene" class="tab-panel" hidden>
+      <section class="card">
+        <label class="check"><input type="checkbox" id="showCubesChk" checked>3D 透视参考体</label>
+        <label class="check"><input type="checkbox" id="cubeSolidChk" checked>彩色面</label>
+        <div class="btn-grid3">
+          <button id="addHumanBtn" class="btn" type="button">+ 人偶</button>
+          <button id="addBoxBtn" class="btn" type="button">+ 立方体</button>
+          <button id="addPlaneBtn" class="btn" type="button">+ 平面</button>
+        </div>
+        <div id="pvScenePresets" class="btn-grid2"></div>
+        <div class="card-head"><span>场景物体列表</span><span id="sceneObjCount" class="mono">0 个</span></div>
+        <div id="sceneObjectList" class="list"></div>
+        <div id="objInspectorBox" class="subcard" hidden>
+          <div class="row"><input type="text" id="inspObjLabel" class="grow" placeholder="label"><span id="inspObjName" hidden></span>
+            <button id="inspStackBtn" class="btn small" type="button" hidden>吸附叠放</button>
+            <button id="inspGroundBtn" class="btn small" type="button">一键贴地</button>
+            <button id="inspFocusSelectBtn" class="linkbtn" type="button">切换移动工具</button>
+          </div>
+          <div class="grid3"><label>X<input type="number" id="inspObjX" step="0.2"></label><label>Y<input type="number" id="inspObjY" step="0.2"></label><label>Z<input type="number" id="inspObjZ" step="0.2"></label></div>
+          <label>水平朝向 <span id="inspRotVal" class="mono">0°</span><input type="range" id="inspRotSlider" min="-180" max="180" step="5" value="0"></label>
+          <div class="grid2"><label>俯仰 X <span id="inspRotXVal" class="mono">0°</span><input type="range" id="inspRotXSlider" min="-180" max="180" step="5" value="0"></label><label>侧倾 Z <span id="inspRotZVal" class="mono">0°</span><input type="range" id="inspRotZSlider" min="-180" max="180" step="5" value="0"></label></div>
+          <label>整体缩放/身高 <span id="inspScaleVal" class="mono">1.00x</span><input type="range" id="inspScaleSlider" min="0.15" max="6" step="0.05" value="1"></label>
+          <div id="inspBoxDimRow" class="subcard" hidden>
+            <div class="card-head"><span>独立尺寸 W/H/D</span><button id="flipPlaneBtn" class="btn small" type="button" hidden>立起当墙/放平</button></div>
+            <div class="grid3"><label>宽 W<input type="number" id="inspBoxW" step="0.2" min="0.04" max="24"></label><label>高 H<input type="number" id="inspBoxH" step="0.2" min="0.04" max="24"></label><label>深 D<input type="number" id="inspBoxD" step="0.2" min="0.04" max="24"></label></div>
+          </div>
+          <div id="inspPoseRow" class="subcard" hidden>
+            <div id="pvQuickPoses" class="btn-grid3"></div>
+            <div class="row"><span>真实身高 (cm)</span><input type="number" id="inspHeightCm" min="90" max="230" step="1" value="170">
+              <button data-hcm="142" class="hcm-btn btn small" type="button">142</button><button data-hcm="156" class="hcm-btn btn small" type="button">156</button><button data-hcm="170" class="hcm-btn btn small" type="button">170</button><button data-hcm="182" class="hcm-btn btn small" type="button">182</button></div>
+            <div class="subcard">
+              <div class="card-head"><span>关节与防盯镜头微调</span><button id="resetJointsBtn" class="linkbtn" type="button">归零</button></div>
+              <div class="grid2">
+                <label>头部偏航<input type="range" id="jHeadYaw" min="-75" max="75" step="2" value="0"></label>
+                <label>抬头/低头<input type="range" id="jHeadPitch" min="-45" max="45" step="2" value="0"></label>
+                <label>弯腰/后仰<input type="range" id="jTorsoPitch" min="-35" max="55" step="5" value="0"></label>
+                <label>左臂抬举<input type="range" id="jLArm" min="-160" max="75" step="5" value="0"></label>
+                <label>右臂抬举<input type="range" id="jRArm" min="-160" max="75" step="5" value="0"></label>
+                <label>左腿迈步<input type="range" id="jLLeg" min="-95" max="65" step="5" value="0"></label>
+                <label>右腿迈步<input type="range" id="jRLeg" min="-95" max="65" step="5" value="0"></label>
+              </div>
+            </div>
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" id="showGroundGridChk" checked>参考地面网格</label>
+        <label class="check"><input type="checkbox" id="showShadowChk" checked>动态主光地面投影</label>
+        <label class="check"><input type="checkbox" id="showBboxOverlayChk">实时叠加 MOSS BBox</label>
+        <label>参考体透明度 <span id="cubeOpacityVal" class="mono">65%</span><input type="range" id="cubeOpacitySlider" min="0.1" max="1" step="0.05" value="0.65"></label>
+      </section>
+      <section class="card">
+        <div class="card-head"><strong>主光源</strong><span id="lightSummaryBadge" class="mono">10:00 · 16°</span></div>
+        <label>时钟方位 <span id="lightClockVal" class="mono">10:00</span><input type="range" id="lightClockSlider" min="0" max="355" step="5" value="300"></label>
+        <label>仰角 <span id="lightElevVal" class="mono">16°</span><input type="range" id="lightElevSlider" min="5" max="85" step="1" value="16"></label>
+        <div class="grid2">
+          <label>光源形状<select id="pvLightShape"></select></label>
+          <label>强度<select id="pvLightIntensity"></select></label>
+          <label>边缘硬度<select id="pvLightHardness"></select></label>
+          <label>色温<select id="pvLightColorTemp"></select></label>
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-head"><strong>2D 排版占位框</strong><button id="activateLayout2dBtn" class="btn small" type="button">拉框 (T)</button></div>
+        <div class="grid2">
+          <select id="layout2dTypeSelect"><option value="text_title">text_title</option><option value="text_sub">text_sub</option><option value="negative_space">negative_space</option></select>
+          <select id="layout2dLayerSelect"><option value="front">前层</option><option value="behind">后层</option></select>
+        </div>
+        <div id="layout2dList" class="list muted">暂无 2D 占位框</div>
+      </section>
+      <section class="card">
+        <strong>构图裁剪与安全框</strong>
+        <label>画幅比例<select id="cropRatioSelect">
+          <option value="moss">锁定 MOSS 画幅</option><option value="none">无裁剪框</option><option value="16:9">16:9</option><option value="4:3">4:3</option><option value="1:1">1:1</option><option value="9:16">9:16</option><option value="2.35:1">2.35:1</option>
+        </select></label>
+        <label class="check"><input type="checkbox" id="showThirdsChk">三分构图线</label>
+        <label class="check"><input type="checkbox" id="showCenterCrossChk" checked>中心十字准星</label>
+      </section>
+      <section class="card">
+        <strong>参考底图</strong>
+        <div class="row"><input type="file" id="refImgInput" accept="image/*"><button id="clearRefImgBtn" class="btn small" type="button">清除</button></div>
+        <label>底图透明度 <span id="refOpacityVal" class="mono">40%</span><input type="range" id="refOpacitySlider" min="0.05" max="1" step="0.05" value="0.4"></label>
+      </section>
+      <section class="card">
+        <strong>本地工程存档 JSON</strong>
+        <div class="row"><button id="saveProjectBtn" class="btn" type="button">导出本地工程 JSON</button><label class="btn file-btn">导入本地工程<input type="file" id="loadProjectInput" accept=".json" hidden></label></div>
+      </section>
+    </div>
+  </aside>
+</div>
+
+<!-- Export / MOSS modal -->
+<div id="exportModal" class="modal" hidden>
+  <div class="modal-box wide">
+    <div class="modal-head"><div><button id="expTabImageBtn" class="btn small active" type="button">预览图与 AI 通道</button><button id="expTabMossBtn" class="btn small" type="button">MOSS Layout JSON 编译</button></div><button id="closeExportBtn" class="btn icon" type="button">×</button></div>
+    <div id="expPanelImage" class="modal-body grid2">
+      <div><img id="exportPreviewImg" class="preview-img" alt="导出预览"><div id="exportMetaInfo" class="mono muted">1920 × 1080 · PNG</div></div>
+      <div class="stack">
+        <label>渲染通道<select id="exportModeSelect">
+          <option value="standard">标准透视参考图</option><option value="depth">AI 深度图 Depth</option><option value="lineart">AI 线稿 Lineart</option><option value="normal">AI 法线图 Normal</option>
+        </select></label>
+        <label>导出分辨率<select id="exportResSelect">
+          <option value="1024x1536">1024×1536</option><option value="1536x1024">1536×1024</option><option value="1152x1536">1152×1536</option><option value="1280x1280">1280×1280</option><option value="1536x864">1536×864</option><option value="1920x1080" selected>1920×1080</option><option value="2560x1440">2560×1440</option><option value="3840x2160">3840×2160</option>
+        </select></label>
+        <label class="check"><input type="checkbox" id="expTransparentChk">透明背景 PNG</label>
+        <label class="check"><input type="checkbox" id="expGridChk" checked>彩色透视网格与视平线</label>
+        <label class="check"><input type="checkbox" id="expFovChk" checked>FOV 参考圈与参数水印</label>
+        <label class="check"><input type="checkbox" id="expCubesChk" checked>3D 透视参考体</label>
+        <label class="check"><input type="checkbox" id="expStrokesChk" checked>手绘草图笔触</label>
+        <label class="check"><input type="checkbox" id="expBboxOverlayChk">叠加 MOSS 编号 BBox</label>
+        <button id="downloadPngBtn" class="btn primary" type="button">下载高清 PNG 预览图</button>
+        <button id="downloadSvgBtn" class="btn" type="button">导出无损矢量 SVG 透视线</button>
+        <button id="copyAiPromptBtn" class="btn" type="button">复制 AI 镜头构图提示词</button>
+      </div>
+    </div>
+    <div id="expPanelMoss" class="modal-body grid2" hidden>
+      <div class="stack">
+        <label>MOSS 取景分辨率<select id="mossResSelect">
+          <option value="1024x1536">1024×1536 (2:3)</option><option value="1536x1024">1536×1024 (3:2)</option><option value="1152x1536">1152×1536 (3:4)</option><option value="1280x1280">1280×1280 (1:1)</option><option value="1536x864">1536×864 (16:9)</option>
+        </select></label>
+        <img id="mossPreviewImg" class="preview-img" alt="MOSS BBox 预览">
+        <div class="row2"><button id="downloadMossPngBtn" class="btn primary" type="button">下载 MOSS 编号框截图</button><button id="downloadMossJsonBtn" class="btn" type="button">下载 .json</button></div>
+      </div>
+      <div class="stack">
+        <div class="card-head"><strong>MOSS Layout JSON</strong><button id="copyMossJsonBtn" class="btn small primary-violet" type="button">一键复制 JSON</button></div>
+        <pre id="mossJsonOutput" class="codebox"></pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Pose library modal -->
+<div id="poseLibraryModal" class="modal" hidden>
+  <div class="modal-box wide">
+    <div class="modal-head"><div><strong>3D 动作姿势库</strong><span id="poseLibCountBadge" class="pill">32 套</span></div>
+      <div class="row"><input type="search" id="poseLibSearch" placeholder="搜索姿势..."><button id="saveCustomPoseBtn" class="btn small" type="button">+ 收藏当前姿势</button><button id="pvPoseOpenRefsBtn" class="btn small" type="button">参考姿势库</button><button id="closePoseLibBtn" class="btn icon" type="button">×</button></div></div>
+    <div class="modal-head second"><div id="poseLibCatTabs" class="row wrap"></div><div id="pvPosePreviewViews" class="row"></div></div>
+    <div id="poseLibGrid" class="pose-grid modal-body"></div>
+  </div>
+</div>
+
+<!-- Project library modal -->
+<div id="pvProjectModal" class="modal" hidden>
+  <div class="modal-box">
+    <div class="modal-head"><strong>工程库（服务端保存）</strong><button id="pvProjectClose" class="btn icon" type="button">×</button></div>
+    <div class="modal-body stack">
+      <div class="row"><input id="pvProjectName" class="grow" type="text" maxlength="80" placeholder="工程名称">
+        <button id="pvProjectSave" class="btn primary" type="button">保存工程</button><button id="pvProjectNew" class="btn" type="button">新建工程</button></div>
+      <div class="row wrap"><button id="pvProjectSample" class="btn small" type="button">载入示例</button><button id="pvProjectExport" class="btn small" type="button">导出 JSON</button>
+        <label class="btn small file-btn">导入 JSON<input type="file" id="pvProjectImport" accept=".json" hidden></label></div>
+      <div id="pvProjectList" class="list"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Extension library modal -->
+<div id="pvLibraryModal" class="modal" hidden>
+  <div class="modal-box">
+    <div class="modal-head"><strong>扩展库（自定义姿势/视角/场景）</strong><button id="pvLibraryClose" class="btn icon" type="button">×</button></div>
+    <div class="modal-body stack">
+      <p class="hint">内容包格式 <code>previz-pack/1</code>；支持 poses / views / scenes 与分类。导入前先预演，默认不写入。</p>
+      <div class="row"><input type="file" id="pvLibraryFile" accept=".json"><button id="pvLibraryDryRun" class="btn" type="button">预演</button><button id="pvLibraryImport" class="btn primary" type="button">导入</button><button id="pvLibraryExport" class="btn" type="button">导出我的扩展包</button></div>
+      <textarea id="pvLibraryText" rows="5" placeholder="或粘贴 previz-pack/1 JSON"></textarea>
+      <div id="pvLibraryList" class="list"></div>
+      <div id="pvLibraryStatus" class="hint"></div>
+    </div>
+  </div>
+</div>
+
+<!-- External pose reference gallery modal -->
+<div id="pvRefsModal" class="modal" hidden>
+  <div class="modal-box wide">
+    <div class="modal-head"><strong>参考姿势库（外部本地导入，不随包分发）</strong><button id="pvRefsClose" class="btn icon" type="button">×</button></div>
+    <div class="modal-body stack">
+      <div id="pvRefsNotice" class="hint"></div>
+      <div id="pvRefsStatus" class="hint"></div>
+      <div class="row wrap">
+        <select id="pvRefsGallery"></select>
+        <button id="pvRefsRemove" class="btn small danger" type="button">移除登记</button>
+        <input id="pvRefsPath" type="text" class="grow" placeholder="输入绝对路径，如 ComfyUI/models/GHIL/pose 或 ai-pose-gallery-zh 根目录" autocomplete="off" spellcheck="false">
+        <input id="pvRefsTitle" type="text" maxlength="80" placeholder="标题（可选）">
+        <button id="pvRefsRegister" class="btn small primary" type="button">登记本地参考库</button>
+      </div>
+      <div class="row wrap">
+        <input id="pvRefsQuery" type="search" placeholder="搜索姿势名称/编号/分类...">
+        <select id="pvRefsSystem"></select><select id="pvRefsCategory"></select><select id="pvRefsAngle"></select>
+        <button id="pvRefsReset" class="btn small" type="button">重置筛选</button>
+      </div>
+      <div id="pvRefsEmpty" class="empty" hidden></div>
+      <div id="pvRefsGrid" class="pose-grid"></div>
+      <div class="row"><button id="pvRefsMore" class="btn" type="button" hidden>加载更多</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- Reference lightbox -->
+<div id="pvRefLightbox" class="modal lightbox" hidden>
+  <div class="modal-box wide">
+    <div class="modal-head"><strong>参考姿势</strong><button id="pvRefLightClose" class="btn icon" type="button">×</button></div>
+    <div class="modal-body grid2">
+      <div class="lightbox-img"><img id="pvRefImage" alt="参考姿势原图"></div>
+      <div class="stack">
+        <div id="pvRefMeta" class="meta-box"></div>
+        <div id="pvRefAngles" class="row wrap"></div>
+        <div class="row"><button id="pvRefPrev" class="btn small" type="button">上一组</button><button id="pvRefNext" class="btn small" type="button">下一组</button></div>
+        <div class="row wrap"><button id="pvRefSetBg" class="btn primary" type="button">设为 3D 参考底图</button><button id="pvRefCopy" class="btn" type="button">复制参考信息</button></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="engine.js"></script>
+<script src="/static/bridge-sdk.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

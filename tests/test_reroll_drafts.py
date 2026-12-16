@@ -13,7 +13,7 @@ sys.path[:0] = [str(ROOT / p) for p in ('py', 'plugins')]
 TEMP = tempfile.TemporaryDirectory(dir=ROOT.parent, prefix='reroll-state-')
 unittest.addModuleCleanup(TEMP.cleanup)
 for key in list(os.environ):
-    if key.startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_')):
+    if key.startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'PREVIZ_')):
         del os.environ[key]
 os.environ.update(AGENT_BRIDGE_HOME=TEMP.name, AGENT_BRIDGE_ROOT=str(ROOT))
 from agentbridge import plugins

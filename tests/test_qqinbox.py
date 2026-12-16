@@ -50,7 +50,7 @@ def setUpModule():
     (home / 'config.json').write_text('{}', encoding='utf-8')
     scope.enter_context(patch.dict(os.environ))
     for key in list(os.environ):
-        if key.upper().startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'COMFY')):
+        if key.upper().startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'PREVIZ_', 'COMFY')):
             del os.environ[key]
     os.environ.update(AGENT_BRIDGE_ROOT=str(app), AGENT_BRIDGE_HOME=str(home))
     scope.enter_context(patch.object(sys, 'path', [str(app / 'py'), *sys.path]))

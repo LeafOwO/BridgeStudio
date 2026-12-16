@@ -18,7 +18,7 @@ if __name__ == '__main__':
         os.dup2(sink.fileno(), sys.stderr.fileno())
     os.chdir(ROOT)
     for var in list(os.environ):
-        if var.upper().startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'COMFY_', 'ANIMA_MOSS_',
+        if var.upper().startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'PREVIZ_', 'COMFY_', 'ANIMA_MOSS_',
                                    'PYTHON')) or var.upper() in {
                 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'PRESET_DIR', 'USER_DIR', 'NETRC',
                 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE'}:

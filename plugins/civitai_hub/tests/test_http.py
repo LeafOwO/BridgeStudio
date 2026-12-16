@@ -22,7 +22,7 @@ TEMP = tempfile.TemporaryDirectory(dir=ROOT / 'tests')
 unittest.addModuleCleanup(TEMP.cleanup)
 HOME = Path(TEMP.name)
 for name in list(os.environ):
-    if name.startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'COMFY')):
+    if name.startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'PREVIZ_', 'COMFY')):
         del os.environ[name]
 os.environ.update(AGENT_BRIDGE_HOME=str(HOME), AGENT_BRIDGE_ROOT=str(ROOT), INTAKE_STATE=str(HOME / 'intake'),
                   INTAKE_REGISTRY=str(HOME / 'intake' / 'library-registry.json'),

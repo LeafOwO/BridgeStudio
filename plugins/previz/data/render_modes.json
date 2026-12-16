@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "modes": [
+    {
+      "id": "standard",
+      "name": "标准透视参考图",
+      "desc": "全彩透视线 + 参考体 + 草图"
+    },
+    {
+      "id": "depth",
+      "name": "AI 深度图 Depth Map",
+      "desc": "近白远黑 · ControlNet Depth"
+    },
+    {
+      "id": "lineart",
+      "name": "AI 纯净线稿 Lineart",
+      "desc": "黑白结构线 · ControlNet Canny"
+    },
+    {
+      "id": "normal",
+      "name": "AI 朝向法线图 Normal Map",
+      "desc": "三面色块 · 体积光照"
+    }
+  ],
+  "export_resolutions": [
+    {
+      "value": "1024x1536",
+      "label": "MOSS 竖版 2:3 (1024×1536 · 16倍数)"
+    },
+    {
+      "value": "1536x1024",
+      "label": "MOSS 横版 3:2 (1536×1024 · 16倍数)"
+    },
+    {
+      "value": "1152x1536",
+      "label": "MOSS 竖版 3:4 (1152×1536 · 16倍数)"
+    },
+    {
+      "value": "1280x1280",
+      "label": "MOSS 方形 1:1 (1280×1280 · 16倍数)"
+    },
+    {
+      "value": "1536x864",
+      "label": "MOSS 宽屏 16:9 (1536×864 · 16倍数)"
+    },
+    {
+      "value": "1920x1080",
+      "label": "Full HD (1920×1080)"
+    },
+    {
+      "value": "2560x1440",
+      "label": "2K QHD (2560×1440)"
+    },
+    {
+      "value": "3840x2160",
+      "label": "4K UHD (3840×2160)"
+    }
+  ],
+  "moss_resolutions": [
+    {
+      "value": "1024x1536",
+      "label": "2:3 竖版 (1024×1536)"
+    },
+    {
+      "value": "1536x1024",
+      "label": "3:2 横版 (1536×1024)"
+    },
+    {
+      "value": "1152x1536",
+      "label": "3:4 竖版 (1152×1536)"
+    },
+    {
+      "value": "1280x1280",
+      "label": "1:1 方形 (1280×1280)"
+    },
+    {
+      "value": "1536x864",
+      "label": "16:9 宽屏 (1536×864)"
+    }
+  ],
+  "light_options": {
+    "shapes": [
+      "directional_sun",
+      "window_slit",
+      "overhead_strip",
+      "point_bulb",
+      "overcast_diffused",
+      "practical_lamp",
+      "neon_sign",
+      "backlight_rim"
+    ],
+    "intensities": [
+      "low",
+      "medium",
+      "medium_high",
+      "harsh"
+    ],
+    "hardnesses": [
+      "",
+      "crisp_edge",
+      "soft_penumbra",
+      "soft_wrap"
+    ],
+    "color_temps": [
+      "neutral",
+      "warm_late_afternoon",
+      "cool_fluorescent",
+      "warm_tungsten",
+      "cool_overcast",
+      "amber_dusk"
+    ]
+  }
+}

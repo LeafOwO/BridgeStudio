@@ -91,7 +91,7 @@ class PluginPackageTests(unittest.TestCase):
         self.assertEqual(before, snapshot(self.host))
 
     def cli(self, *args, code=0):
-        env = {k: v for k, v in os.environ.items() if not k.startswith(('AGENT_BRIDGE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'INTAKE_'))}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(('AGENT_BRIDGE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'PREVIZ_', 'INTAKE_'))}
         env.update(AGENT_BRIDGE_HOME=str(self.work / 'unused'), AGENT_BRIDGE_ROOT=str(self.host),
                    HOME=str(self.work), TMP=str(self.work), TEMP=str(self.work), TMPDIR=str(self.work))
         proc = subprocess.run([sys.executable, '-X', 'utf8', '-I', '-B', str(self.script), *map(str, args)],

@@ -1,0 +1,912 @@
+{
+  "schema_version": 1,
+  "categories": [
+    {
+      "id": "standing",
+      "name": "站姿日常"
+    },
+    {
+      "id": "sitting",
+      "name": "坐姿靠卧"
+    },
+    {
+      "id": "action",
+      "name": "动感战斗"
+    },
+    {
+      "id": "portrait",
+      "name": "镜头上半身"
+    },
+    {
+      "id": "custom",
+      "name": "我的收藏"
+    }
+  ],
+  "legacy": [
+    {
+      "id": "stand",
+      "name": "自然站立",
+      "params": [
+        0,
+        0,
+        3,
+        0,
+        0,
+        3,
+        0,
+        4,
+        6,
+        -12,
+        4,
+        6,
+        -12,
+        0
+      ]
+    },
+    {
+      "id": "walk",
+      "name": "自然行走",
+      "params": [
+        6,
+        -24,
+        3,
+        10,
+        22,
+        3,
+        24,
+        24,
+        6,
+        -18,
+        -22,
+        6,
+        -18,
+        -0.05
+      ]
+    },
+    {
+      "id": "run",
+      "name": "疾速奔跑",
+      "params": [
+        18,
+        -44,
+        5,
+        36,
+        38,
+        5,
+        62,
+        50,
+        8,
+        -68,
+        -48,
+        8,
+        -74,
+        -0.14
+      ]
+    },
+    {
+      "id": "sit",
+      "name": "标准端坐",
+      "params": [
+        4,
+        -88,
+        4,
+        88,
+        -88,
+        4,
+        88,
+        -4,
+        8,
+        -74,
+        -4,
+        8,
+        -74,
+        -0.42
+      ]
+    },
+    {
+      "id": "wave",
+      "name": "挥手打招呼",
+      "params": [
+        -4,
+        0,
+        4,
+        0,
+        0,
+        4,
+        0,
+        4,
+        8,
+        -14,
+        -145,
+        22,
+        -28,
+        0
+      ]
+    },
+    {
+      "id": "ledge",
+      "name": "坐高台垂腿",
+      "params": [
+        -10,
+        -88,
+        6,
+        82,
+        -82,
+        8,
+        104,
+        26,
+        18,
+        -4,
+        26,
+        18,
+        -4,
+        -0.32
+      ]
+    },
+    {
+      "id": "lean",
+      "name": "俯身看镜头",
+      "params": [
+        38,
+        -12,
+        6,
+        14,
+        10,
+        6,
+        12,
+        -26,
+        12,
+        -22,
+        -26,
+        12,
+        -22,
+        -0.08
+      ]
+    },
+    {
+      "id": "jump",
+      "name": "腾空飞跃",
+      "params": [
+        14,
+        -76,
+        12,
+        88,
+        38,
+        8,
+        42,
+        -128,
+        24,
+        -32,
+        52,
+        20,
+        -28,
+        0.22
+      ]
+    },
+    {
+      "id": "hero_land",
+      "name": "单膝英雄落地",
+      "params": [
+        28,
+        -92,
+        16,
+        95,
+        32,
+        10,
+        95,
+        -55,
+        12,
+        -12,
+        48,
+        30,
+        -28,
+        -0.45
+      ]
+    }
+  ],
+  "library": [
+    {
+      "id": "lib_stand",
+      "name": "自然站立",
+      "cat": "standing",
+      "tag": "基础 / 正面",
+      "hipDrop": 0,
+      "j": {}
+    },
+    {
+      "id": "lib_hips",
+      "name": "叉腰自信站",
+      "cat": "standing",
+      "tag": "气场 / 立绘",
+      "hipDrop": 0,
+      "j": {
+        "torsoPitch": -4,
+        "lArmPitch": 12,
+        "lArmSpread": 44,
+        "lElbow": -88,
+        "lElbowSwing": -36,
+        "rArmPitch": 12,
+        "rArmSpread": 44,
+        "rElbow": -88,
+        "rElbowSwing": -36,
+        "lLegSpread": 10,
+        "rLegSpread": 10
+      }
+    },
+    {
+      "id": "lib_cross",
+      "name": "双臂抱胸",
+      "cat": "standing",
+      "tag": "冷酷 / 角色设定",
+      "hipDrop": 0,
+      "j": {
+        "torsoPitch": -3,
+        "headYaw": -12,
+        "lArmPitch": -34,
+        "lArmSpread": -12,
+        "lElbow": -102,
+        "lElbowSwing": -42,
+        "rArmPitch": -38,
+        "rArmSpread": -10,
+        "rElbow": -108,
+        "rElbowSwing": -40,
+        "lLegSpread": 8,
+        "rLegSpread": 6
+      }
+    },
+    {
+      "id": "lib_lookback",
+      "name": "回眸张望",
+      "cat": "standing",
+      "tag": "背面 / 叙事感",
+      "hipDrop": 0,
+      "j": {
+        "torsoYaw": 34,
+        "headYaw": 52,
+        "headPitch": -6,
+        "lArmPitch": 14,
+        "lArmSpread": 12,
+        "lElbow": -24,
+        "rArmPitch": -18,
+        "rArmSpread": 14,
+        "rElbow": -38,
+        "lLegPitch": -10,
+        "rLegPitch": 12
+      }
+    },
+    {
+      "id": "lib_casual",
+      "name": "重心斜倚站",
+      "cat": "standing",
+      "tag": "日常 / 街拍",
+      "hipDrop": -0.04,
+      "j": {
+        "torsoRoll": 10,
+        "headRoll": -8,
+        "headYaw": 14,
+        "lArmPitch": 8,
+        "lArmSpread": 16,
+        "lElbow": -42,
+        "rArmPitch": -12,
+        "rArmSpread": 8,
+        "rElbow": -28,
+        "lLegPitch": -8,
+        "lLegSpread": 14,
+        "lKnee": 16,
+        "rLegSpread": 4
+      }
+    },
+    {
+      "id": "lib_wave",
+      "name": "挥手打招呼",
+      "cat": "standing",
+      "tag": "活泼 / 互动",
+      "hipDrop": 0,
+      "j": {
+        "torsoRoll": -6,
+        "headRoll": 8,
+        "lArmPitch": 8,
+        "lArmSpread": 12,
+        "lElbow": -18,
+        "rArmPitch": -148,
+        "rArmSpread": 28,
+        "rElbow": -32,
+        "lLegSpread": 8,
+        "rLegSpread": 10
+      }
+    },
+    {
+      "id": "lib_behind",
+      "name": "背手乖巧站",
+      "cat": "standing",
+      "tag": "校园 / 乖巧",
+      "hipDrop": 0,
+      "j": {
+        "torsoPitch": 8,
+        "headPitch": -6,
+        "lArmPitch": 28,
+        "lArmSpread": 10,
+        "lElbow": -52,
+        "lElbowSwing": -22,
+        "rArmPitch": 28,
+        "rArmSpread": 10,
+        "rElbow": -52,
+        "rElbowSwing": -22,
+        "lLegSpread": 4,
+        "rLegSpread": 4
+      }
+    },
+    {
+      "id": "lib_scurve",
+      "name": "S形重心立绘",
+      "cat": "standing",
+      "tag": "时尚 / 优雅",
+      "hipDrop": -0.05,
+      "j": {
+        "torsoPitch": -6,
+        "torsoRoll": -12,
+        "torsoYaw": 16,
+        "headYaw": -18,
+        "headRoll": 10,
+        "lArmPitch": -24,
+        "lArmSpread": 22,
+        "lElbow": -64,
+        "rArmPitch": 18,
+        "rArmSpread": 28,
+        "rElbow": -26,
+        "lLegPitch": -14,
+        "lLegSpread": 8,
+        "lKnee": 18,
+        "rLegPitch": 10,
+        "rLegSpread": 12
+      }
+    },
+    {
+      "id": "lib_sit",
+      "name": "标准端坐",
+      "cat": "sitting",
+      "tag": "椅子 / 教室",
+      "hipDrop": -0.42,
+      "j": {
+        "torsoPitch": 4,
+        "headPitch": 2,
+        "lArmPitch": -8,
+        "lArmSpread": 4,
+        "lElbow": -62,
+        "lElbowSwing": -14,
+        "rArmPitch": -8,
+        "rArmSpread": 4,
+        "rElbow": -62,
+        "rElbowSwing": -14,
+        "lLegPitch": -88,
+        "lLegSpread": 4,
+        "lKnee": 88,
+        "rLegPitch": -88,
+        "rLegSpread": 4,
+        "rKnee": 88
+      }
+    },
+    {
+      "id": "lib_ledge",
+      "name": "坐高台垂腿",
+      "cat": "sitting",
+      "tag": "天台 / 塔尖",
+      "hipDrop": -0.32,
+      "j": {
+        "torsoPitch": -10,
+        "headPitch": 12,
+        "lArmPitch": 22,
+        "lArmSpread": 14,
+        "lElbow": 8,
+        "rArmPitch": 22,
+        "rArmSpread": 14,
+        "rElbow": 8,
+        "lLegPitch": -88,
+        "lLegSpread": 6,
+        "lKnee": 82,
+        "rLegPitch": -82,
+        "rLegSpread": 8,
+        "rKnee": 104
+      }
+    },
+    {
+      "id": "lib_hugknee",
+      "name": "抱膝蜷坐",
+      "cat": "sitting",
+      "tag": "情绪 / 孤独",
+      "hipDrop": -0.58,
+      "j": {
+        "torsoPitch": 26,
+        "headPitch": 14,
+        "lArmPitch": -38,
+        "lArmSpread": 6,
+        "lElbow": -52,
+        "lElbowSwing": -38,
+        "rArmPitch": -38,
+        "rArmSpread": 6,
+        "rElbow": -52,
+        "rElbowSwing": -38,
+        "lLegPitch": -126,
+        "lLegSpread": 5,
+        "lKnee": 132,
+        "rLegPitch": -126,
+        "rLegSpread": 5,
+        "rKnee": 132
+      }
+    },
+    {
+      "id": "lib_lotus",
+      "name": "盘腿打坐",
+      "cat": "sitting",
+      "tag": "室内 / 放松",
+      "hipDrop": -0.68,
+      "j": {
+        "torsoPitch": 4,
+        "headPitch": 0,
+        "lArmPitch": -10,
+        "lArmSpread": 16,
+        "lElbow": -44,
+        "lElbowSwing": -14,
+        "rArmPitch": -10,
+        "rArmSpread": 16,
+        "rElbow": -44,
+        "rElbowSwing": -14,
+        "lLegPitch": -88,
+        "lLegSpread": 0,
+        "lLegTwist": -42,
+        "lKnee": 0,
+        "lKneeSwing": -118,
+        "rLegPitch": -88,
+        "rLegSpread": 0,
+        "rLegTwist": 42,
+        "rKnee": 0,
+        "rKneeSwing": -118
+      }
+    },
+    {
+      "id": "lib_crossleg",
+      "name": "跷二郎腿",
+      "cat": "sitting",
+      "tag": "咖啡厅 / 优雅",
+      "hipDrop": -0.42,
+      "j": {
+        "torsoPitch": -6,
+        "torsoYaw": 8,
+        "headYaw": -8,
+        "lArmPitch": -8,
+        "lArmSpread": 6,
+        "lElbow": -62,
+        "lElbowSwing": -16,
+        "rArmPitch": -12,
+        "rArmSpread": 6,
+        "rElbow": -68,
+        "rElbowSwing": -22,
+        "lLegPitch": -88,
+        "lLegSpread": 2,
+        "lKnee": 88,
+        "rLegPitch": -102,
+        "rLegSpread": -14,
+        "rLegTwist": -14,
+        "rKnee": 106
+      }
+    },
+    {
+      "id": "lib_seiza",
+      "name": "正坐 / 跪坐",
+      "cat": "sitting",
+      "tag": "和风 / 室内",
+      "hipDrop": -0.66,
+      "j": {
+        "torsoPitch": 6,
+        "headPitch": 2,
+        "lArmPitch": -10,
+        "lArmSpread": 4,
+        "lElbow": -54,
+        "lElbowSwing": -20,
+        "rArmPitch": -10,
+        "rArmSpread": 4,
+        "rElbow": -54,
+        "rElbowSwing": -20,
+        "lLegPitch": -86,
+        "lLegSpread": 4,
+        "lKnee": 156,
+        "rLegPitch": -86,
+        "rLegSpread": 4,
+        "rKnee": 156
+      }
+    },
+    {
+      "id": "lib_sidefloor",
+      "name": "侧撑地斜坐",
+      "cat": "sitting",
+      "tag": "地面 / 休闲",
+      "hipDrop": -0.66,
+      "j": {
+        "torsoPitch": -10,
+        "torsoRoll": -16,
+        "headRoll": 12,
+        "headPitch": 4,
+        "lArmPitch": 18,
+        "lArmSpread": 26,
+        "lElbow": 10,
+        "rArmPitch": -12,
+        "rArmSpread": 10,
+        "rElbow": -50,
+        "rElbowSwing": -16,
+        "lLegPitch": -88,
+        "lLegSpread": 0,
+        "lLegTwist": -26,
+        "lKnee": 0,
+        "lKneeSwing": -126,
+        "rLegPitch": -86,
+        "rLegSpread": 0,
+        "rLegTwist": -52,
+        "rKnee": 0,
+        "rKneeSwing": 122
+      }
+    },
+    {
+      "id": "lib_walk",
+      "name": "自然行走",
+      "cat": "action",
+      "tag": "街景 / 动态",
+      "hipDrop": -0.05,
+      "j": {
+        "torsoPitch": 6,
+        "torsoYaw": -8,
+        "lArmPitch": 24,
+        "lArmSpread": 8,
+        "lElbow": -18,
+        "rArmPitch": -24,
+        "rArmSpread": 8,
+        "rElbow": -26,
+        "lLegPitch": -26,
+        "lLegSpread": 4,
+        "lKnee": 12,
+        "rLegPitch": 24,
+        "rLegSpread": 4,
+        "rKnee": 24
+      }
+    },
+    {
+      "id": "lib_sprint",
+      "name": "疾速奔跑",
+      "cat": "action",
+      "tag": "追逐 / 速度感",
+      "hipDrop": -0.14,
+      "j": {
+        "torsoPitch": 22,
+        "torsoYaw": -16,
+        "lArmPitch": 56,
+        "lArmSpread": 12,
+        "lElbow": -72,
+        "rArmPitch": -58,
+        "rArmSpread": 12,
+        "rElbow": -82,
+        "lLegPitch": -56,
+        "lLegSpread": 6,
+        "lKnee": 52,
+        "rLegPitch": 44,
+        "rLegSpread": 6,
+        "rKnee": 68
+      }
+    },
+    {
+      "id": "lib_leap",
+      "name": "腾空飞跃",
+      "cat": "action",
+      "tag": "高空 / 广角",
+      "hipDrop": 0.24,
+      "j": {
+        "torsoPitch": 14,
+        "torsoRoll": -8,
+        "lArmPitch": -135,
+        "lArmSpread": 32,
+        "lElbow": -28,
+        "rArmPitch": 52,
+        "rArmSpread": 28,
+        "rElbow": -32,
+        "lLegPitch": -82,
+        "lLegSpread": 16,
+        "lKnee": 98,
+        "rLegPitch": 42,
+        "rLegSpread": 12,
+        "rKnee": 46
+      }
+    },
+    {
+      "id": "lib_heroland",
+      "name": "单膝英雄落地",
+      "cat": "action",
+      "tag": "冲击 / 低机位",
+      "hipDrop": -0.45,
+      "j": {
+        "torsoPitch": 32,
+        "headPitch": -22,
+        "lArmPitch": -64,
+        "lArmSpread": 14,
+        "lElbow": -10,
+        "rArmPitch": 52,
+        "rArmSpread": 38,
+        "rElbow": -26,
+        "lLegPitch": -94,
+        "lLegSpread": 20,
+        "lKnee": 96,
+        "rLegPitch": 34,
+        "rLegSpread": 14,
+        "rKnee": 98
+      }
+    },
+    {
+      "id": "lib_kick",
+      "name": "高踢腿飞踢",
+      "cat": "action",
+      "tag": "格斗 / 透视张力",
+      "hipDrop": 0.05,
+      "j": {
+        "torsoPitch": -18,
+        "torsoRoll": -16,
+        "torsoYaw": 28,
+        "lArmPitch": -42,
+        "lArmSpread": 44,
+        "lElbow": -58,
+        "rArmPitch": 36,
+        "rArmSpread": 38,
+        "rElbow": -48,
+        "lLegPitch": -118,
+        "lLegSpread": 28,
+        "lKnee": 12,
+        "rLegPitch": 18,
+        "rLegSpread": 14,
+        "rKnee": 24
+      }
+    },
+    {
+      "id": "lib_sword",
+      "name": "蓄力挥砍",
+      "cat": "action",
+      "tag": "武器 / 战斗",
+      "hipDrop": -0.14,
+      "j": {
+        "torsoPitch": 16,
+        "torsoYaw": -34,
+        "headYaw": 32,
+        "lArmPitch": -86,
+        "lArmSpread": -10,
+        "lElbow": -42,
+        "rArmPitch": -112,
+        "rArmSpread": 36,
+        "rElbow": -48,
+        "lLegPitch": -34,
+        "lLegSpread": 18,
+        "lKnee": 38,
+        "rLegPitch": 32,
+        "rLegSpread": 18,
+        "rKnee": 22
+      }
+    },
+    {
+      "id": "lib_archer",
+      "name": "拉弓瞄准",
+      "cat": "action",
+      "tag": "弓箭 / 侧身",
+      "hipDrop": -0.05,
+      "j": {
+        "torsoYaw": 54,
+        "headYaw": -52,
+        "lArmPitch": -88,
+        "lArmSpread": 4,
+        "lElbow": -8,
+        "rArmPitch": -78,
+        "rArmSpread": 68,
+        "rElbow": -116,
+        "lLegSpread": 16,
+        "rLegSpread": 16
+      }
+    },
+    {
+      "id": "lib_guard",
+      "name": "格斗防御架势",
+      "cat": "action",
+      "tag": "对峙 / 武术",
+      "hipDrop": -0.14,
+      "j": {
+        "torsoPitch": 14,
+        "torsoYaw": 26,
+        "headYaw": -22,
+        "lArmPitch": -68,
+        "lArmSpread": 18,
+        "lElbow": -96,
+        "rArmPitch": -54,
+        "rArmSpread": 14,
+        "rElbow": -108,
+        "lLegPitch": -28,
+        "lLegSpread": 16,
+        "lKnee": 34,
+        "rLegPitch": 26,
+        "rLegSpread": 16,
+        "rKnee": 32
+      }
+    },
+    {
+      "id": "lib_float",
+      "name": "漂浮失重",
+      "cat": "action",
+      "tag": "科幻 / 梦幻",
+      "hipDrop": 0.35,
+      "j": {
+        "torsoPitch": -22,
+        "torsoRoll": 12,
+        "headPitch": -16,
+        "lArmPitch": -54,
+        "lArmSpread": 56,
+        "lElbow": -36,
+        "rArmPitch": -32,
+        "rArmSpread": 48,
+        "rElbow": -44,
+        "lLegPitch": -28,
+        "lLegSpread": 14,
+        "lKnee": 56,
+        "rLegPitch": 14,
+        "rLegSpread": 10,
+        "rKnee": 28
+      }
+    },
+    {
+      "id": "lib_lean",
+      "name": "俯身看镜头",
+      "cat": "portrait",
+      "tag": "近景 / 压迫感",
+      "hipDrop": -0.08,
+      "j": {
+        "torsoPitch": 38,
+        "headPitch": -28,
+        "lArmPitch": -28,
+        "lArmSpread": 16,
+        "lElbow": -24,
+        "rArmPitch": -28,
+        "rArmSpread": 16,
+        "rElbow": -24,
+        "lLegPitch": -12,
+        "lLegSpread": 10,
+        "lKnee": 14,
+        "rLegPitch": 10,
+        "rLegSpread": 10,
+        "rKnee": 12
+      }
+    },
+    {
+      "id": "lib_think",
+      "name": "托腮思考",
+      "cat": "portrait",
+      "tag": "特写 / 肖像",
+      "hipDrop": 0,
+      "j": {
+        "headRoll": 12,
+        "headPitch": 6,
+        "lArmPitch": -34,
+        "lArmSpread": 6,
+        "lElbow": -88,
+        "lElbowSwing": -32,
+        "rArmPitch": -68,
+        "rArmSpread": 14,
+        "rElbow": -124,
+        "rElbowSwing": -18
+      }
+    },
+    {
+      "id": "lib_salute",
+      "name": "遮阳远眺",
+      "cat": "portrait",
+      "tag": "户外 / 逆光",
+      "hipDrop": 0,
+      "j": {
+        "torsoPitch": -6,
+        "headPitch": -12,
+        "lArmPitch": 10,
+        "lArmSpread": 18,
+        "lElbow": -34,
+        "rArmPitch": -116,
+        "rArmSpread": 32,
+        "rElbow": -112,
+        "rElbowSwing": -22
+      }
+    },
+    {
+      "id": "lib_hold",
+      "name": "双手捧物 / 构图框",
+      "cat": "portrait",
+      "tag": "道具 / 互动",
+      "hipDrop": 0,
+      "j": {
+        "torsoPitch": 8,
+        "headPitch": 8,
+        "lArmPitch": -54,
+        "lArmSpread": -6,
+        "lElbow": -74,
+        "lElbowSwing": -24,
+        "rArmPitch": -54,
+        "rArmSpread": -6,
+        "rElbow": -74,
+        "rElbowSwing": -24
+      }
+    },
+    {
+      "id": "lib_stretch",
+      "name": "伸懒腰举双臂",
+      "cat": "portrait",
+      "tag": "清晨 / 舒展",
+      "hipDrop": 0.04,
+      "j": {
+        "torsoPitch": -14,
+        "headPitch": -16,
+        "lArmPitch": -158,
+        "lArmSpread": 26,
+        "lElbow": -24,
+        "rArmPitch": -158,
+        "rArmSpread": 26,
+        "rElbow": -24,
+        "lLegSpread": 10,
+        "rLegSpread": 10
+      }
+    },
+    {
+      "id": "lib_shy",
+      "name": "捂脸 / 害羞",
+      "cat": "portrait",
+      "tag": "表情 / 情绪",
+      "hipDrop": -0.02,
+      "j": {
+        "torsoPitch": 10,
+        "headPitch": 12,
+        "headRoll": -8,
+        "lArmPitch": -82,
+        "lArmSpread": -8,
+        "lElbow": -118,
+        "lElbowSwing": -24,
+        "rArmPitch": -82,
+        "rArmSpread": -8,
+        "rElbow": -118,
+        "rElbowSwing": -24,
+        "lLegSpread": 4,
+        "rLegSpread": 4
+      }
+    },
+    {
+      "id": "lib_point",
+      "name": "指尖前指镜头",
+      "cat": "portrait",
+      "tag": "强透视 / 宣言",
+      "hipDrop": 0,
+      "j": {
+        "torsoYaw": -22,
+        "headYaw": 20,
+        "lArmPitch": 16,
+        "lArmSpread": 28,
+        "lElbow": -58,
+        "rArmPitch": -92,
+        "rArmSpread": 6,
+        "rElbow": -6,
+        "lLegSpread": 12,
+        "rLegSpread": 12
+      }
+    },
+    {
+      "id": "lib_lookup",
+      "name": "仰望星空",
+      "cat": "portrait",
+      "tag": "低机位 / 治愈",
+      "hipDrop": 0,
+      "j": {
+        "torsoPitch": -16,
+        "headPitch": -34,
+        "lArmPitch": -24,
+        "lArmSpread": 26,
+        "lElbow": -28,
+        "rArmPitch": -74,
+        "rArmSpread": 24,
+        "rElbow": -18
+      }
+    }
+  ]
+}

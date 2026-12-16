@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "modules": [
+    {
+      "id": "frustum3d",
+      "name": "Frustum 3D 视锥预演",
+      "description": "27 种透视投影、3D 构图、随机人偶姿态、MOSS 编译与无头渲染",
+      "kind": "frustum3d"
+    }
+  ]
+}

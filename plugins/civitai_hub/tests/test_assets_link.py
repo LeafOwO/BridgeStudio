@@ -25,7 +25,7 @@ class AssetLinkTests(unittest.TestCase):
         self.state, self.store = root / 'intake', root / 'hub'
         self.state.mkdir()
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(
-            ('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'COMFY'))}
+            ('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'PREVIZ_', 'COMFY'))}
         env.update(dict.fromkeys(('HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TMP', 'TEMP', 'TMPDIR'), str(root)))
         self.enterContext(patch.dict(os.environ, env, clear=True))
         self.enterContext(patch('socket.socket.connect', side_effect=AssertionError('unexpected network')))

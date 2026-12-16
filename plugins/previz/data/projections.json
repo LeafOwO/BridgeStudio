@@ -1,0 +1,223 @@
+{
+  "schema_version": 1,
+  "projections": [
+    {
+      "id": "rect_1pt",
+      "name": "一点透视 (1-Point)",
+      "cat": "直线与广角",
+      "defaultFov": 75,
+      "maxFov": 145,
+      "cue": "strict straight lines, single central vanishing point, classic 1-point depth"
+    },
+    {
+      "id": "rect_2pt",
+      "name": "两点透视 (2-Point)",
+      "cat": "直线与广角",
+      "defaultFov": 75,
+      "maxFov": 145,
+      "cue": "strict vertical lines, two-point horizon convergence, architectural clarity"
+    },
+    {
+      "id": "rect_3pt",
+      "name": "三点透视 (3-Point)",
+      "cat": "直线与广角",
+      "defaultFov": 80,
+      "maxFov": 145,
+      "cue": "dramatic 3-point rectilinear convergence, strong vertical tilt"
+    },
+    {
+      "id": "pannini",
+      "name": "帕尼尼广角 (Pannini)",
+      "cat": "直线与广角",
+      "defaultFov": 120,
+      "maxFov": 210,
+      "cue": "verticals stay straight, dramatic wide horizontal sweep without edge stretch"
+    },
+    {
+      "id": "pannini_arch",
+      "name": "建筑广角帕尼尼 (Arch)",
+      "cat": "直线与广角",
+      "defaultFov": 110,
+      "maxFov": 190,
+      "cue": "straight architectural verticals, gentle wide-angle horizontal expansion"
+    },
+    {
+      "id": "stereographic",
+      "name": "五点/球极平面 (Stereographic)",
+      "cat": "鱼眼与球面",
+      "defaultFov": 150,
+      "maxFov": 310,
+      "cue": "conformal 5-point fisheye curve, circles stay circular, bold foreground expansion"
+    },
+    {
+      "id": "equidistant",
+      "name": "等距鱼眼 (Equidistant)",
+      "cat": "鱼眼与球面",
+      "defaultFov": 180,
+      "maxFov": 360,
+      "cue": "strong circular barrel curve at frame edges, wide 180°+ fisheye sweep"
+    },
+    {
+      "id": "equisolid",
+      "name": "等立体角鱼眼 (Equisolid)",
+      "cat": "鱼眼与球面",
+      "defaultFov": 180,
+      "maxFov": 360,
+      "cue": "natural camera fisheye curvature, smooth equal-solid-angle edge compression"
+    },
+    {
+      "id": "ortho_sphere",
+      "name": "正交球面/水晶球 (Ortho)",
+      "cat": "鱼眼与球面",
+      "defaultFov": 180,
+      "maxFov": 180,
+      "cue": "crystal-ball hemisphere distortion, dramatic compression near circular rim"
+    },
+    {
+      "id": "thoby",
+      "name": "托比艺术鱼眼 (Thoby)",
+      "cat": "鱼眼与球面",
+      "defaultFov": 180,
+      "maxFov": 300,
+      "cue": "artistic 10.5mm fisheye curvature with lively mid-frame expansion"
+    },
+    {
+      "id": "six_point",
+      "name": "六点全向球面 (6-Point)",
+      "cat": "鱼眼与球面",
+      "defaultFov": 320,
+      "maxFov": 360,
+      "cue": "extreme 6-point spherical panorama wrapping all axes into dramatic curves"
+    },
+    {
+      "id": "tiny_planet",
+      "name": "小行星透视 (Tiny Planet)",
+      "cat": "鱼眼与球面",
+      "defaultFov": 260,
+      "maxFov": 340,
+      "cue": "inverted stereographic little-planet wrap radiating from center"
+    },
+    {
+      "id": "cyl_h",
+      "name": "四点水平柱面 (4-Pt Horiz)",
+      "cat": "柱面与全景",
+      "defaultFov": 150,
+      "maxFov": 360,
+      "cue": "vertical lines stay straight while horizontal lines bow smoothly across wide sweep"
+    },
+    {
+      "id": "cyl_v",
+      "name": "四点垂直柱面 (4-Pt Vert)",
+      "cat": "柱面与全景",
+      "defaultFov": 150,
+      "maxFov": 360,
+      "cue": "horizontal lines stay straight while vertical lines curve toward zenith and nadir"
+    },
+    {
+      "id": "equirect",
+      "name": "等距全景展开 (Equirect 360°)",
+      "cat": "柱面与全景",
+      "defaultFov": 240,
+      "maxFov": 360,
+      "cue": "360° equirectangular panorama wrap, sinusoidal horizon and vertical bowing"
+    },
+    {
+      "id": "mercator",
+      "name": "墨卡托柱面 (Mercator)",
+      "cat": "柱面与全景",
+      "defaultFov": 200,
+      "maxFov": 360,
+      "cue": "conformal cylindrical sweep with stretched poles and straight verticals"
+    },
+    {
+      "id": "lambert_cyl",
+      "name": "兰伯特等积柱面 (Lambert)",
+      "cat": "柱面与全景",
+      "defaultFov": 220,
+      "maxFov": 360,
+      "cue": "cylindrical panorama with compressed vertical extremes"
+    },
+    {
+      "id": "miller",
+      "name": "米勒柱面透视 (Miller)",
+      "cat": "柱面与全景",
+      "defaultFov": 220,
+      "maxFov": 360,
+      "cue": "balanced cylindrical wide-field curvature with moderate pole stretch"
+    },
+    {
+      "id": "aitoff",
+      "name": "艾托夫椭圆全景 (Aitoff)",
+      "cat": "伪柱面与艺术",
+      "defaultFov": 260,
+      "maxFov": 360,
+      "cue": "elliptical panoramic curve with organic bending on both horizontal and vertical axes"
+    },
+    {
+      "id": "hammer",
+      "name": "哈默等积椭圆 (Hammer)",
+      "cat": "伪柱面与艺术",
+      "defaultFov": 260,
+      "maxFov": 360,
+      "cue": "equal-area elliptical oval sweep with smooth radial falloff"
+    },
+    {
+      "id": "sinusoidal",
+      "name": "正弦曲面透视 (Sinusoidal)",
+      "cat": "伪柱面与艺术",
+      "defaultFov": 260,
+      "maxFov": 360,
+      "cue": "curved meridian convergence toward top and bottom poles"
+    },
+    {
+      "id": "mollweide",
+      "name": "摩尔魏特椭圆 (Mollweide)",
+      "cat": "伪柱面与艺术",
+      "defaultFov": 260,
+      "maxFov": 360,
+      "cue": "classic elliptical global perspective wrapping background smoothly"
+    },
+    {
+      "id": "dual_fisheye",
+      "name": "双半球鱼眼 (Dual 180°)",
+      "cat": "伪柱面与艺术",
+      "defaultFov": 260,
+      "maxFov": 360,
+      "cue": "split dual-hemisphere 180° front-and-back circular fisheye view"
+    },
+    {
+      "id": "axon_iso",
+      "name": "等轴测平行 (Isometric)",
+      "cat": "平行与畸变",
+      "defaultFov": 80,
+      "maxFov": 180,
+      "isParallel": true,
+      "cue": "parallel isometric projection, zero perspective foreshortening"
+    },
+    {
+      "id": "oblique",
+      "name": "斜二测/骑士透视 (Oblique)",
+      "cat": "平行与畸变",
+      "defaultFov": 80,
+      "maxFov": 180,
+      "isParallel": true,
+      "cue": "parallel oblique cabinet projection, flat front plane with 45° receding depth"
+    },
+    {
+      "id": "barrel",
+      "name": "桶形广角混合 (Barrel Lens)",
+      "cat": "平行与畸变",
+      "defaultFov": 115,
+      "maxFov": 220,
+      "cue": "subtle artistic barrel lens curvature, warm wide-angle feel"
+    },
+    {
+      "id": "pincushion",
+      "name": "枕形反曲透视 (Pincushion)",
+      "cat": "平行与畸变",
+      "defaultFov": 70,
+      "maxFov": 130,
+      "cue": "concave pincushion lens pull, inward-bending edges"
+    }
+  ]
+}

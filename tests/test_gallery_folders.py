@@ -24,7 +24,7 @@ TEMP = tempfile.TemporaryDirectory(prefix='gallery-folders-', dir=ROOT.parent)
 unittest.addModuleCleanup(TEMP.cleanup)
 BASE = Path(TEMP.name)
 for var in list(os.environ):
-    if var.startswith(('AGENT_BRIDGE_', 'TAG_LIBRARY_')):
+    if var.startswith(('AGENT_BRIDGE_', 'TAG_LIBRARY_', 'PREVIZ_')):
         del os.environ[var]
 os.environ.update(AGENT_BRIDGE_HOME=str(BASE), AGENT_BRIDGE_ROOT=str(ROOT),
                   TMPDIR=str(BASE), TEMP=str(BASE), TMP=str(BASE))

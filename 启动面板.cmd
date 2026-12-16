@@ -5,7 +5,7 @@ title agent-bridge panel
 cd /d "%~dp0"
 set "AGENT_BRIDGE_HOME=%~dp0."
 set "AGENT_BRIDGE_ROOT=%~dp0."
-for %%V in (INTAKE_STATE INTAKE_VAULT INTAKE_REGISTRY INTAKE_SETTINGS EXTRACTOR_HOME) do set "%%V="
+for %%V in (INTAKE_STATE INTAKE_VAULT INTAKE_REGISTRY INTAKE_SETTINGS EXTRACTOR_HOME PREVIZ_BROWSER) do set "%%V="
 if exist "%~dp0runtime\python.exe" (
   "%~dp0runtime\python.exe" -I -B -X utf8 "%~dp0py\main.py" web --open
   if errorlevel 1 pause

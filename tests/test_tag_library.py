@@ -27,7 +27,7 @@ TEMP = tempfile.TemporaryDirectory(dir=ROOT / "tests")
 unittest.addModuleCleanup(TEMP.cleanup)
 BASE = Path(TEMP.name)
 for _key in list(os.environ):
-    if _key.upper().startswith(("AGENT_BRIDGE_", "INTAKE_", "EXTRACTOR_", "TAG_LIBRARY_", "COMFY")):
+    if _key.upper().startswith(("AGENT_BRIDGE_", "INTAKE_", "EXTRACTOR_", "TAG_LIBRARY_", "PREVIZ_", "COMFY")):
         del os.environ[_key]
 USER_HOME = BASE / "userhome"
 STATE_HOME = BASE / "state"

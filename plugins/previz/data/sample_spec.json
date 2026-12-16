@@ -1,0 +1,54 @@
+{
+  "width": 1536,
+  "height": 1024,
+  "projA": "pannini",
+  "fov": 105,
+  "camMode": "free",
+  "freeCamPos": {
+    "x": -0.45,
+    "y": -0.55,
+    "z": 1.85
+  },
+  "roll": -4,
+  "light": {
+    "clockDeg": 300,
+    "elevDeg": 24,
+    "shape": "directional_sun",
+    "intensity": "medium_high",
+    "color_temp": "warm_late_afternoon"
+  },
+  "lookAt": "Hero:head",
+  "objects": [
+    {
+      "type": "box",
+      "name": "Foreground_Crate",
+      "x": -0.52,
+      "z": 0.42,
+      "sx": 0.48,
+      "sy": 0.42,
+      "sz": 0.36,
+      "rotY": 18,
+      "snapGround": true
+    },
+    {
+      "type": "human",
+      "name": "Hero",
+      "pose": "lib_lean",
+      "x": 0.12,
+      "z": 0.0,
+      "rotY": -22,
+      "scale": 0.96,
+      "snapGround": true
+    },
+    {
+      "type": "box",
+      "name": "Prop_On_Crate",
+      "x": -0.52,
+      "z": 0.42,
+      "sx": 0.18,
+      "sy": 0.22,
+      "sz": 0.18,
+      "stackOn": "Foreground_Crate"
+    }
+  ]
+}

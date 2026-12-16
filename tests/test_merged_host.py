@@ -27,7 +27,7 @@ class MergedHost(unittest.TestCase):
         home = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=ROOT / 'tests')))
         stack.enter_context(patch.dict(os.environ))
         for k in list(os.environ):
-            if k.startswith(('AGENT_BRIDGE_', 'COMFY', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_')) or k.endswith('_PROXY'):
+            if k.startswith(('AGENT_BRIDGE_', 'COMFY', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'PREVIZ_')) or k.endswith('_PROXY'):
                 del os.environ[k]
         os.environ.update(AGENT_BRIDGE_ROOT=str(ROOT), AGENT_BRIDGE_HOME=str(home),
                           INTAKE_STATE=str(home / 'intake'), INTAKE_VAULT=str(home / 'vault'),

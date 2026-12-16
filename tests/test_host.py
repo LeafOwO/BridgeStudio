@@ -28,7 +28,7 @@ class HostTests(unittest.TestCase):
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(data)
         for key in list(os.environ):
-            if key.startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_')):
+            if key.startswith(('AGENT_BRIDGE_', 'INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'PREVIZ_')):
                 del os.environ[key]
         os.environ.update(AGENT_BRIDGE_ROOT=str(app), AGENT_BRIDGE_HOME=str(app))
         sys.path[:0] = [str(app / 'py'), str(app / 'web')]

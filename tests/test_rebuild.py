@@ -38,7 +38,7 @@ class Rebuild(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
         for key in list(os.environ):
-            if key.startswith(('INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'AGENT_BRIDGE_')):
+            if key.startswith(('INTAKE_', 'EXTRACTOR_', 'TAG_LIBRARY_', 'PREVIZ_', 'AGENT_BRIDGE_')):
                 del os.environ[key]
         os.environ.update(AGENT_BRIDGE_ROOT=str(cls.app), AGENT_BRIDGE_HOME=str(cls.app))
         sys.path[:0] = [str(cls.app / 'py'), str(cls.app / 'web')]
