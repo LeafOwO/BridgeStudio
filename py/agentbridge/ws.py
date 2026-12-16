@@ -18,6 +18,7 @@ import time
 import urllib.parse
 
 _GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+MAX_FRAGMENTS = 64
 
 
 class WSError(Exception):
@@ -25,7 +26,7 @@ class WSError(Exception):
 
 
 class WSClient:
-    def __init__(self, url: str, timeout: float = 5.0):
+    def __init__(self, url: str, timeout: float = 5.0, max_frame_bytes: int = 8 * 1024 * 1024):
         parsed = urllib.parse.urlparse(url)
         if parsed.scheme not in ("ws", "wss"):
             raise WSError(f"只支持 ws:// 或 wss://，收到 {parsed.scheme}")
@@ -36,10 +37,12 @@ class WSClient:
         if parsed.query:
             self.path += "?" + parsed.query
         self.timeout = timeout
+        self.max_frame_bytes = max(1, int(max_frame_bytes))
         self.sock: socket.socket | None = None
         self._buf = bytearray()
         self._frag_opcode: int | None = None
         self._frag_chunks: list[bytes] = []
+        self._frag_len = 0
 
     # ---------- 握手 ----------
 
@@ -139,7 +142,7 @@ class WSClient:
                 return self._INCOMPLETE
             (length,) = struct.unpack("!Q", bytes(buf[2:10]))
             pos = 10
-        if length > 64 * 1024 * 1024:
+        if length > self.max_frame_bytes:
             raise WSError(f"帧过大：{length}")
         mask_len = 4 if masked else 0
         total = pos + mask_len + length
@@ -175,11 +178,15 @@ class WSClient:
                     if self._frag_opcode is None:
                         continue
                     self._frag_chunks.append(payload)
+                    self._frag_len += len(payload)
+                    if self._frag_len > self.max_frame_bytes or len(self._frag_chunks) > MAX_FRAGMENTS:
+                        self._frag_chunks, self._frag_opcode, self._frag_len = [], None, 0
+                        raise WSError("分片消息过大")
                     if not fin:
                         continue
                     data = b"".join(self._frag_chunks)
                     first = self._frag_opcode
-                    self._frag_chunks, self._frag_opcode = [], None
+                    self._frag_chunks, self._frag_opcode, self._frag_len = [], None, 0
                     if first == 0x1:
                         return data.decode("utf-8", errors="replace")
                     if first == 0x2:
@@ -188,6 +195,10 @@ class WSClient:
                 if not fin:
                     self._frag_opcode = opcode
                     self._frag_chunks = [payload]
+                    self._frag_len = len(payload)
+                    if self._frag_len > self.max_frame_bytes:
+                        self._frag_chunks, self._frag_opcode, self._frag_len = [], None, 0
+                        raise WSError("分片消息过大")
                     continue
                 if opcode == 0x1:
                     return payload.decode("utf-8", errors="replace")
@@ -227,9 +238,10 @@ class WSClient:
         self._buf.clear()
         self._frag_opcode = None
         self._frag_chunks = []
+        self._frag_len = 0
 
 
-def connect(url: str, timeout: float = 5.0) -> WSClient:
-    c = WSClient(url, timeout=timeout)
+def connect(url: str, timeout: float = 5.0, max_frame_bytes: int = 8 * 1024 * 1024) -> WSClient:
+    c = WSClient(url, timeout=timeout, max_frame_bytes=max_frame_bytes)
     c.connect()
     return c

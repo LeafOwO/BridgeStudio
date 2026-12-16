@@ -171,17 +171,50 @@ class HostTests(unittest.TestCase):
                     self.assertEqual(status, 503)
                     self.assertEqual(json.loads(data)['error']['code'], 'plugin_unavailable')
                     fake.web_handlers[name].assert_not_called()
-        self.assertEqual(count, 25)
+        self.assertEqual(count, 27)
 
     def test_dispatch_uses_real_old_envelopes(self):
         for name, payload in [('api_job', None), ('api_run', {}), ('api_upload', {}),
                               ('api_workflow_fields_post', {}), ('api_lora', None),
-                              ('api_setup_import', {})]:
+                              ('api_setup_import', {}), ('api_job_file', None),
+                              ('api_progress_preview', None)]:
             with self.subTest(name=name):
                 response = self.plugins.call_route(getattr(self.server, name), {}, payload)
                 self.assertEqual(response[0], 400)
                 self.assertFalse(json.loads(response[2])['ok'])
         self.assertEqual(json.loads(self.server.api_workflows({})[2])['data']['workflows'], [])
+
+    def test_preview_routes_require_session_and_accept_query_token(self):
+        token = self.server._new_session('viewer')
+        self.addCleanup(self.server._revoke_session, token)
+        self.assertEqual(self._local_request('/api/job/file?type=temp&filename=a.png')[0], 401)
+        self.assertEqual(self._local_request('/api/progress/preview?id=abc')[0], 401)
+        status, _, body = self._local_request('/api/job/file?type=temp&filename=a.png&t=' + token)
+        self.assertEqual(status, 404)
+        self.assertFalse(json.loads(body)['ok'])
+        status, _, body = self._local_request('/api/progress/preview?id=abc&t=' + token)
+        self.assertEqual(status, 404)
+        self.assertFalse(json.loads(body)['ok'])
+        out_dir = Path(self.server.config.ROOT) / 'host-output-test'
+        out_dir.mkdir(parents=True, exist_ok=True)
+        payload = b'\x89PNG\r\n\x1a\nHOSTDATA'
+        (out_dir / 'pic.png').write_bytes(payload)
+        grant = self.loaded['queue'].web_handlers['api_job_file'].__globals__['_grant_output']
+        grant('output', '', 'pic.png')
+        with patch.object(self.server.config, 'output_dir', return_value=out_dir):
+            status, headers, body = self._local_request('/api/job/file?type=output&filename=pic.png&t=' + token)
+            self.assertEqual(status, 200)
+            self.assertEqual(headers.get('Content-Type'), 'image/png')
+            self.assertEqual(body, payload)
+            status, _, _ = self._local_request(
+                '/api/job/file?type=output&filename=pic.png&foo=&t=' + token)
+            self.assertEqual(status, 400)
+            status, _, _ = self._local_request(
+                '/api/job/file?type=output&filename=pic.png&subfolder=&subfolder=&t=' + token)
+            self.assertEqual(status, 400)
+        self.assertEqual(self._local_request(
+            '/api/job/file?type=output&filename=pic.png',
+            {'Cookie': 'ab_token=' + token}, method='POST')[0], 403)
 
     def test_cli_bad_registration_is_atomic(self):
         def conflict(sub, root):

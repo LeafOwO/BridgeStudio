@@ -1,12 +1,16 @@
 function renderOutputs(items){
   const html = (items||[]).map(o=>{
+    if(!o) return '';
     if(o.kind==='text') return `<pre class="outtext">${esc((o.content||'').slice(0,4000))}</pre>`;
+    const kind=o.kind||'image';
+    if(!['image','video','audio'].includes(kind)) return '';
     const url = (typeof safeMediaURL==='function') ? safeMediaURL(o.url) : o.url;
     if(!url) return '';
-    if(o.kind==='video') return `<video src="${esc(url)}" controls playsinline style="width:100%;border-radius:10px;margin-top:8px"></video>`;
+    if(kind==='video') return `<video src="${esc(url)}" controls playsinline style="width:100%;border-radius:10px;margin-top:8px"></video>`;
+    if(kind==='audio') return `<audio src="${esc(url)}" controls preload="metadata" style="width:100%;margin-top:8px"></audio>`;
     return `<img src="${esc(url)}" style="width:100%;border-radius:10px;margin-top:8px;cursor:pointer" data-url="${esc(url)}" data-name="${esc(o.filename||o.name||'')}" class="resimg">`;
   }).join('');
-  return html || '<div class="hint">完成但没有输出（检查工作流有没有 SaveImage / SaveVideo / SaveText）</div>';
+  return html || '<div class="hint">完成但没有可显示的输出（支持 SaveImage / PreviewImage / SaveImageKJ / SaveVideo 等；若仍为空请检查工作流输出节点）</div>';
 }
 
 const sessionJobs = new Map();
@@ -63,6 +67,18 @@ function followJob(id){
   const job=sessionJobs.get(id), box=$('#result');
   $('#renderState').textContent='等待状态';box.textContent='正在获取任务…';$('#jobActions').replaceChildren();
   let missed=0;
+  let liveBox=null, liveLabel=null, liveBar=null, liveImg=null, liveRev=null, liveAttached=false;
+  function ensureLive(){
+    if(liveBox) return liveBox;
+    liveBox=document.createElement('div'); liveBox.className='tracking';
+    liveLabel=document.createElement('strong');
+    liveBar=document.createElement('progress'); liveBar.hidden=true;
+    liveImg=document.createElement('img'); liveImg.className='livepreview';
+    liveImg.alt='生成预览'; liveImg.hidden=true;
+    liveImg.onerror=()=>{ liveImg.hidden=true; };
+    liveBox.append(liveLabel, liveBar, liveImg);
+    return liveBox;
+  }
   async function tick(){
     if(version!==watchVersion)return;
     if(document.hidden){resumeJob=tick;return;}
@@ -92,10 +108,28 @@ function followJob(id){
       if(version!==watchVersion)return;
       missed=d.status==='unknown'?missed+1:0;
       const label=progress?.max ? `采样 ${progress.value} / ${progress.max}` : d.queue_pos!=null?`排队位置 ${d.queue_pos}`:jobLabels[d.status];
-      box.innerHTML=`<div class="tracking"><strong>${esc(label)}</strong><progress ${progress?.max?`max="${Number(progress.max)}" value="${Number(progress.value)}"`:''}></progress></div>`;
+      const wrap=ensureLive();
+      if(!liveAttached){box.replaceChildren(wrap);liveAttached=true;}
+      liveLabel.textContent=String(label);
+      if(progress?.max){
+        liveBar.hidden=false;
+        liveBar.setAttribute('max',String(Number(progress.max)));
+        liveBar.setAttribute('value',String(Number(progress.value)||0));
+      }else liveBar.hidden=true;
+      const pv=progress && progress.preview;
+      if(pv && pv.rev!=null){
+        if(liveRev!==pv.rev){
+          liveRev=pv.rev;
+          liveImg.src='/api/progress/preview?id='+encodeURIComponent(id)+'&rev='+encodeURIComponent(pv.rev);
+          liveImg.hidden=false;
+        }
+      }else{
+        liveRev=null;liveImg.hidden=true;
+      }
     }catch(e){
       if(version!==watchVersion)return;
       if(e && (e.status===401 || e.unauthorized)){box.textContent='登录已过期，请重新登录';return;}
+      liveAttached=false;
       box.textContent=e.message;missed++;
     }
     if(missed>=10){box.textContent='暂时找不到该任务，已暂停跟踪。';addAction('重新查询',()=>followJob(id));return;}

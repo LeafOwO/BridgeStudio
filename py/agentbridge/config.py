@@ -37,6 +37,8 @@ DEFAULTS: dict = {
     "client_id": "agent-bridge",
     "timeout_sec": 900,
     "poll_interval_sec": 2.0,
+    # 生成时实时预览方法（写入 ComfyUI extra_data.preview_method）
+    "preview_method": "latent2rgb",
     # Web UI
     # 默认只监听本机；手机访问要显式改成 0.0.0.0 或本机局域网 IP。
     "web_host": "127.0.0.1",

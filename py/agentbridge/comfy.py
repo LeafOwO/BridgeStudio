@@ -10,9 +10,12 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import quote
@@ -29,6 +32,7 @@ from .output import (
     E_INTERRUPTED,
     E_INTERNAL,
     E_NOT_FOUND,
+    E_TOO_LARGE,
     E_UPLOAD_FAILED,
 )
 
@@ -40,7 +44,465 @@ _MEDIA_KIND = {
     "audio": "audio",
     "3d": "3d",
     "text": "text",
+    "string": "text",
 }
+
+_PROCESS_CLIENT_ID = f"agent-bridge-{uuid.uuid4().hex[:8]}"
+_PREVIEW_METHODS = {"default", "none", "auto", "latent2rgb", "taesd"}
+_MEDIA_EXT_IMAGE = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+_MEDIA_EXT_VIDEO = {".mp4", ".webm", ".mkv", ".mov"}
+_DISCOVER_EXT = _MEDIA_EXT_IMAGE | _MEDIA_EXT_VIDEO
+_MIME_BY_EXT = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp",
+    ".mp4": "video/mp4", ".mov": "video/quicktime",
+    ".webm": "video/webm", ".mkv": "video/x-matroska",
+    ".mp3": "audio/mpeg", ".flac": "audio/flac", ".opus": "audio/ogg",
+    ".ogg": "audio/ogg", ".wav": "audio/wav",
+}
+_MAGIC_BY_EXT = {
+    ".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp",
+    ".gif": "gif", ".bmp": "bmp", ".mp4": "isobmff", ".mov": "isobmff",
+    ".webm": "ebml", ".mkv": "ebml", ".mp3": "mp3", ".flac": "flac",
+    ".opus": "ogg", ".ogg": "ogg", ".wav": "wav",
+}
+_SILENT_CACHE_LOCK = threading.Lock()
+_SILENT_CACHE: "OrderedDict[tuple[str, str], tuple[float, float, list[dict]]]" = OrderedDict()
+_SILENT_CACHE_LIMIT = 128
+_SILENT_TTL = 300.0
+_SILENT_EMPTY_TTL = 30.0
+_SILENT_DIR_ENTRIES = 2000
+_SILENT_FILES_TOTAL = 8000
+_SILENT_DIRS_TOTAL = 64
+_SILENT_MATCHES = 64
+
+
+def bridge_client_id() -> str:
+    """提交 /prompt 与进度 WS 共用的 client_id；默认/空值用进程唯一值。"""
+    raw = str(config.get("client_id") or "").strip()
+    if not raw or raw == "agent-bridge":
+        return _PROCESS_CLIENT_ID
+    return raw
+
+
+def preview_method_setting() -> str:
+    """读取生成时实时预览方法；缺省用 latent2rgb，空串等同 default（不写字段）。"""
+    raw_value = config.get("preview_method", None)
+    if raw_value is None:
+        return "latent2rgb"
+    raw = str(raw_value).strip().lower()
+    if raw == "":
+        return "default"
+    if raw in _PREVIEW_METHODS:
+        return raw
+    return "latent2rgb"
+
+
+def posix_sub(value: Any) -> str:
+    """把 subfolder 归一成相对 POSIX 片段；空/'.' 归空串。"""
+    text = str(value or "").replace("\\", "/").strip("/")
+    while "//" in text:
+        text = text.replace("//", "/")
+    if text in ("", "."):
+        return ""
+    return text
+
+
+def norm_sub(value: Any) -> str:
+    return posix_sub(value).casefold()
+
+
+def is_link_or_reparse(st: os.stat_result) -> bool:
+    """符号链接 / Windows 重解析点（junction 等）一律拒绝。"""
+    try:
+        if stat.S_ISLNK(st.st_mode):
+            return True
+        return bool(getattr(st, "st_file_attributes", 0)
+                    & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+    except Exception:
+        return True
+
+
+def check_components(root: Path | str, rel: str) -> tuple[bool, bool]:
+    """检查 root 下相对路径 rel 的组件；返回 (ok, exists)。
+
+    ok=False：已存在组件是符号链接/重解析点、中间段不是目录、段非法或无法核验；
+    组件缺失（FileNotFoundError）返回 (True, False)，由调用方决定代理或忽略。
+    """
+    text = str(rel or "").replace("\\", "/").strip("/")
+    if text in ("", "."):
+        try:
+            return True, Path(root).exists()
+        except OSError:
+            return False, False
+    parts = text.split("/")
+    if any(part in ("", ".", "..") or ":" in part for part in parts):
+        return False, False
+    current = Path(root)
+    for index, part in enumerate(parts):
+        current = current / part
+        try:
+            info = os.lstat(current)
+        except FileNotFoundError:
+            return True, False
+        except OSError:
+            return False, False
+        if is_link_or_reparse(info):
+            return False, False
+        if index < len(parts) - 1 and not stat.S_ISDIR(info.st_mode):
+            return False, False
+    return True, True
+
+
+def _safe_filename(value: Any) -> bool:
+    if not isinstance(value, str) or not value or len(value) > 255:
+        return False
+    if value != value.strip() or value in (".", "..") or ".." in value:
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch in '/\\:*?"<>|' for ch in value):
+        return False
+    return True
+
+
+def _safe_subfolder(value: Any) -> str | None:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        return None
+    text = value.replace("\\", "/").strip("/")
+    if text in ("", "."):
+        return ""
+    parts = text.split("/")
+    if len(parts) > 8:
+        return None
+    for part in parts:
+        if not part or part in (".", "..") or len(part) > 120:
+            return None
+        if ":" in part or any(ord(ch) < 32 or ord(ch) == 127 for ch in part):
+            return None
+    return "/".join(parts)
+
+
+def _rel_under(root: Path, raw: Any) -> str | None:
+    """把绝对/相对路径文本转成 root 下的相对 POSIX 路径（按字面路径判断，不解析链接）。"""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    root_abs = os.path.abspath(str(root))
+    if os.path.isabs(text):
+        target_abs = os.path.abspath(text)
+        try:
+            if os.path.commonpath([os.path.normcase(root_abs), os.path.normcase(target_abs)]) != os.path.normcase(root_abs):
+                return None
+        except ValueError:
+            return None
+        rel = os.path.relpath(target_abs, root_abs)
+        if rel in ("", "."):
+            return None
+        return rel.replace("\\", "/")
+    rel = text.replace("\\", "/").strip("/")
+    if not rel or rel == ".":
+        return None
+    return rel
+
+
+def _detect_magic_family(data: bytes) -> str | None:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    if len(data) >= 12 and data[:4] == b"RIFF":
+        if data[8:12] == b"WEBP":
+            return "webp"
+        if data[8:12] == b"WAVE":
+            return "wav"
+    if data.startswith(b"BM"):
+        return "bmp"
+    if len(data) >= 12 and data[4:8] == b"ftyp":
+        return "isobmff"
+    if data.startswith(b"\x1aE\xdf\xa3"):
+        return "ebml"
+    if data.startswith(b"fLaC"):
+        return "flac"
+    if data.startswith(b"OggS"):
+        return "ogg"
+    if data.startswith(b"ID3") or (len(data) >= 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0):
+        return "mp3"
+    return None
+
+
+def _media_mime_for(filename: str, data: bytes, content_type: Any) -> str:
+    suffix = Path(str(filename)).suffix.lower()
+    expected = _MAGIC_BY_EXT.get(suffix)
+    mime = _MIME_BY_EXT.get(suffix)
+    if not expected or not mime:
+        raise CliError(E_NOT_FOUND, "不是可预览的媒体文件")
+    family = _detect_magic_family(data)
+    if family != expected:
+        raise CliError(E_NOT_FOUND, "不是可预览的媒体文件")
+    if content_type:
+        ct = str(content_type).split(";")[0].strip().lower()
+        if ct and ct != "application/octet-stream":
+            if "/" not in ct or ct.split("/")[0] not in ("image", "video", "audio"):
+                raise CliError(E_NOT_FOUND, "不是可预览的媒体文件")
+            if ct.split("/")[0] != mime.split("/")[0]:
+                raise CliError(E_NOT_FOUND, "不是可预览的媒体文件")
+    return mime
+
+
+def _header_value(headers: Any, name: str) -> Any:
+    if not headers:
+        return None
+    try:
+        value = headers.get(name)
+        if value is not None:
+            return value
+        low = name.lower()
+        for key, item in headers.items():
+            if str(key).lower() == low:
+                return item
+    except Exception:
+        return None
+    return None
+
+
+def _history_graph(hist: dict) -> tuple[dict | None, str | None]:
+    prompt = hist.get("prompt")
+    if isinstance(prompt, (list, tuple)) and len(prompt) >= 3 and isinstance(prompt[2], dict):
+        pid = prompt[1] if isinstance(prompt[1], str) and prompt[1] else None
+        return (prompt[2] or None), pid
+    if isinstance(prompt, dict):
+        return (prompt or None), None
+    return None, None
+
+
+def _execution_window(status: Any) -> tuple[float, float] | None:
+    if not isinstance(status, dict):
+        return None
+    messages = status.get("messages")
+    if not isinstance(messages, list):
+        return None
+    start = end = None
+    for entry in messages:
+        if not isinstance(entry, (list, tuple)) or len(entry) < 2:
+            continue
+        event, data = entry[0], entry[1]
+        if not isinstance(data, dict):
+            continue
+        ts = data.get("timestamp")
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+            continue
+        if event == "execution_start" and start is None:
+            start = float(ts)
+        elif event == "execution_success" and end is None:
+            end = float(ts)
+    if start is None or end is None:
+        return None
+    lower, upper = start / 1000.0 - 1.0, end / 1000.0 + 1.0
+    if upper < lower:
+        return None
+    return lower, upper
+
+
+def _resolve_input_string(inputs: dict, key: str, graph: dict) -> str | None:
+    value = inputs.get(key)
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (list, tuple)) and len(value) == 2 and isinstance(value[0], (str, int)):
+        node = graph.get(str(value[0]))
+        if isinstance(node, dict) and isinstance(node.get("inputs"), dict):
+            candidates = [v for k, v in node["inputs"].items()
+                          if k in ("value", "text", "string") and isinstance(v, str)]
+            unique = list(dict.fromkeys(candidates))
+            if len(unique) == 1:
+                return unique[0]
+    return None
+
+
+def _dir_ok(root: Path, rel: str) -> Path | None:
+    ok, exists = check_components(root, rel)
+    if not (ok and exists):
+        return None
+    target = root / rel if rel else root
+    try:
+        info = os.lstat(target)
+    except OSError:
+        return None
+    if not stat.S_ISDIR(info.st_mode) or is_link_or_reparse(info):
+        return None
+    return target
+
+
+def _match_basename(name: str, base: str | None, wildcard: bool) -> bool:
+    if wildcard or not base:
+        return True
+    if not name.startswith(base):
+        return False
+    if len(name) > len(base) and name[len(base)] not in "_-.":
+        return False
+    return True
+
+
+def _abs_rel_or_root(root: Path, value: str) -> str | None:
+    try:
+        root_abs = os.path.normcase(os.path.abspath(str(root)))
+        val_abs = os.path.normcase(os.path.abspath(str(value)))
+        if val_abs == root_abs:
+            return ""
+    except (OSError, ValueError):
+        return None
+    return _rel_under(root, value)
+
+
+def _node_scan_plan(root: Path, inputs: dict, graph: dict) -> tuple[str, str, str | None, bool] | None:
+    """解析候选保存节点的扫描目录与前缀；返回 (mode, start_rel, base, wildcard) 或 None（跳过）。"""
+    base_rel = ""
+    base_mode = "dir"
+    if "output_folder" in inputs:
+        raw = inputs.get("output_folder")
+        if isinstance(raw, (list, tuple)) or not isinstance(raw, str):
+            return None
+        value = raw.strip()
+        if ".." in value.replace("\\", "/").split("/"):
+            return None
+        if value and value.lower() not in ("none", ".") and value != "output":
+            if os.path.isabs(value) or ":" in value:
+                rel = _abs_rel_or_root(root, value)
+                if rel is None:
+                    return None
+                base_rel = rel
+            else:
+                base_rel = ""
+        else:
+            base_rel = ""
+    if "output_path" in inputs:
+        raw = inputs.get("output_path")
+        if isinstance(raw, (list, tuple)) or not isinstance(raw, str):
+            return None
+        value = raw.strip()
+        if ".." in value.replace("\\", "/").split("/"):
+            return None
+        if value == "" or value.lower() in ("none", "."):
+            pass
+        elif any(tok in value for tok in "%[{"):
+            base_mode = "unknown"
+        elif os.path.isabs(value) or ":" in value:
+            rel = _abs_rel_or_root(root, value)
+            if rel is None:
+                return None
+            base_rel = rel
+        else:
+            rel = posix_sub(value)
+            if not rel or any(part in ("", ".", "..") for part in rel.split("/")):
+                return None
+            base_rel = rel
+    prefix_raw = _resolve_input_string(inputs, "filename_prefix", graph)
+    base: str | None = None
+    wildcard = True
+    prefix_dir = ""
+    dir_has_ph = False
+    if isinstance(prefix_raw, str) and prefix_raw:
+        p = prefix_raw.replace("\\", "/")
+        if os.path.isabs(p) or ":" in p:
+            return None
+        dir_part, base_part = (p.rsplit("/", 1) if "/" in p else ("", p))
+        dir_has_ph = any(tok in dir_part for tok in "%[{")
+        base_has_ph = any(tok in base_part for tok in "%[{")
+        if dir_part and not dir_has_ph:
+            if any(part in ("", ".", "..") for part in dir_part.split("/")):
+                return None
+            prefix_dir = posix_sub(dir_part)
+        if base_part and not base_has_ph:
+            base, wildcard = base_part, False
+        else:
+            base, wildcard = None, True
+    if "filename_number_start" in inputs:
+        val = inputs.get("filename_number_start")
+        if not (val is False or (isinstance(val, str) and val.strip().lower() == "false")):
+            base, wildcard = None, True
+    if base_mode == "unknown":
+        return "recursive", "", base, wildcard
+    combined = f"{base_rel}/{prefix_dir}" if base_rel and prefix_dir else (base_rel or prefix_dir)
+    if dir_has_ph:
+        return "recursive", base_rel, base, wildcard
+    return "dir", combined, base, wildcard
+
+
+def _scan_silent_files(root: Path, mode: str, start_rel: str, base: str | None, wildcard: bool,
+                       window: tuple[float, float], taken: set[tuple]) -> list[tuple]:
+    """按目录/前缀/时间窗有界扫描候选保存文件；命中即写入 taken 防重复归属。"""
+    matches: list[tuple] = []
+    if _dir_ok(root, start_rel) is None:
+        return matches
+    low, high = window
+    recursive = mode == "recursive"
+    stack = [start_rel]
+    dirs_visited = 0
+    files_checked = 0
+    while stack and dirs_visited < _SILENT_DIRS_TOTAL and files_checked < _SILENT_FILES_TOTAL:
+        rel_dir = stack.pop()
+        dirs_visited += 1
+        dir_path = root / rel_dir if rel_dir else root
+        entries = 0
+        try:
+            iterator = os.scandir(dir_path)
+        except OSError:
+            continue
+        with iterator:
+            for entry in iterator:
+                entries += 1
+                if entries > _SILENT_DIR_ENTRIES:
+                    break
+                try:
+                    name = entry.name
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                    is_file = entry.is_file(follow_symlinks=False)
+                except OSError:
+                    continue
+                if is_dir:
+                    if not recursive or name.startswith("."):
+                        continue
+                    child_rel = f"{rel_dir}/{name}" if rel_dir else name
+                    if _dir_ok(root, child_rel) is not None:
+                        stack.append(child_rel)
+                    continue
+                if not is_file:
+                    continue
+                files_checked += 1
+                if files_checked > _SILENT_FILES_TOTAL:
+                    break
+                suffix = Path(name).suffix.lower()
+                if suffix not in _DISCOVER_EXT:
+                    continue
+                if not _match_basename(name, base, wildcard):
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if is_link_or_reparse(info):
+                    continue
+                if not (low <= info.st_mtime <= high):
+                    continue
+                rel = f"{rel_dir}/{name}" if rel_dir else name
+                sub = posix_sub(Path(rel).parent.as_posix())
+                key = ("output", norm_sub(sub), name.casefold())
+                if key in taken:
+                    continue
+                target = pathsafe.resolve_within(root, rel)
+                if target is None:
+                    continue
+                taken.add(key)
+                matches.append((info.st_mtime, name, sub, key, str(target)))
+                if len(matches) >= _SILENT_MATCHES:
+                    return matches
+        if not recursive:
+            break
+    return matches
 
 # ---------- 进程内共享缓存（2026-11 性能修复）----------
 # `/object_info/<class>` 是面板枚举模型/采样器的唯一来源。真实环境里一次
@@ -100,7 +562,7 @@ class ComfyClient:
         cfg = config.load()
         self.base_url = (base_url or cfg["comfy_url"]).rstrip("/")
         self.timeout = timeout
-        self.client_id = cfg.get("client_id") or f"agent-bridge-{uuid.uuid4().hex[:8]}"
+        self.client_id = bridge_client_id()
         self._session = _rq().Session()
         # 本机回环上游不读取环境代理，避免工作流/提示词被系统代理转发。
         try:
@@ -267,9 +729,14 @@ class ComfyClient:
         return self.get("/history", max_items=limit) or {}
 
     def submit(self, prompt: dict, extra_data: dict | None = None) -> str:
+        extra = dict(extra_data) if isinstance(extra_data, dict) else {}
+        if "preview_method" not in extra:
+            method = preview_method_setting()
+            if method and method != "default":
+                extra["preview_method"] = method
         payload = {"prompt": prompt, "client_id": self.client_id}
-        if extra_data:
-            payload["extra_data"] = extra_data
+        if extra:
+            payload["extra_data"] = extra
         res = self.post("/prompt", payload) or {}
         pid = res.get("prompt_id")
         if not pid:
@@ -627,57 +1094,285 @@ class ComfyClient:
                 return
             time.sleep(interval)
 
-    def extract_outputs(self, hist: dict) -> list[dict]:
+    def extract_outputs(self, hist: dict, *, discover_files: bool = True,
+                        include_preview: bool = True) -> list[dict]:
         """把 `history.outputs` 摊平成统一列表，图 / 视频 / 音频 / 3D / 文本都认。
 
-        以前只读 `images` 键，视频工作流（VHS / AnimateDiff 的 `gifs`、SaveVideo 的
-        `video`）会被当成「执行完成但没有图片」。文件类输出只留 `type == "output"`：
-        temp 目录里的是预览帧，不该交给用户。
+        支持 output 与 temp（PreviewImage 类预览节点）文件项；文本只来自
+        text/string 键；files 路径列表解析到输出目录内时转为媒体项并去重；
+        无 UI 返回的保存节点（如 SaveImageKJ）由有界时间窗扫描兜底发现。
         """
         out: list[dict] = []
         root = config.output_dir()
+        seen: set[tuple] = set()
+        media_nodes: set[str] = set()
+
+        def add_media(row: dict) -> None:
+            key = (row.get("type") or "output", norm_sub(row.get("subfolder", "")),
+                   str(row.get("filename") or "").casefold())
+            if key in seen:
+                return
+            seen.add(key)
+            out.append(row)
+            media_nodes.add(str(row.get("node")))
+
         for node_id, node_out in (hist.get("outputs") or {}).items():
             if not isinstance(node_out, dict):
                 continue
+            node_key = str(node_id)
             for media_type, items in node_out.items():
-                if media_type == "animated" or not isinstance(items, list):
+                if media_type in ("files", "animated") or not isinstance(items, list):
                     continue
                 kind = _MEDIA_KIND.get(media_type, "file")
                 for item in items:
                     if isinstance(item, str):
-                        out.append(
-                            {
-                                "kind": "text",
-                                "media_type": media_type,
-                                "node": str(node_id),
-                                "content": item,
-                            }
-                        )
+                        if media_type in ("text", "string"):
+                            out.append({"kind": "text", "media_type": media_type,
+                                        "node": node_key, "content": item})
                         continue
                     if not isinstance(item, dict):
                         continue
                     fn = item.get("filename")
-                    if not fn or item.get("type") not in (None, "output"):
+                    if not isinstance(fn, str) or not fn:
                         continue
-                    sub = item.get("subfolder", "") or ""
-                    # 自定义节点可以让 filename 带 `..`；只认落在输出目录里的路径，
-                    # 否则既不返回也不探测（否则会变成「任意文件是否存在」的探针）
-                    rel = f"{sub}/{fn}".lstrip("/") if sub else fn
-                    target = pathsafe.resolve_within(root, rel)
-                    if target is None:
-                        continue
-                    out.append(
-                        {
+                    itype = item.get("type")
+                    if itype in (None, "output"):
+                        sub = posix_sub(item.get("subfolder", ""))
+                        rel = f"{sub}/{fn}" if sub else fn
+                        target = pathsafe.resolve_within(root, rel)
+                        if target is None:
+                            continue
+                        ok, exists = check_components(root, rel)
+                        if not ok:
+                            continue
+                        if exists:
+                            try:
+                                info = os.lstat(target)
+                            except OSError:
+                                continue
+                            if not stat.S_ISREG(info.st_mode) or is_link_or_reparse(info):
+                                continue
+                        add_media({
                             "kind": kind,
                             "media_type": media_type,
                             "filename": fn,
                             "subfolder": sub,
-                            "node": str(node_id),
+                            "node": node_key,
                             "path": str(target),
                             "url": self.view_url(fn, sub, "output"),
-                        }
-                    )
+                            "type": "output",
+                        })
+                    elif itype == "temp" and include_preview:
+                        if kind not in ("image", "video", "audio"):
+                            continue
+                        if not _safe_filename(fn):
+                            continue
+                        sub = _safe_subfolder(item.get("subfolder", ""))
+                        if sub is None:
+                            continue
+                        add_media({
+                            "kind": kind,
+                            "media_type": media_type,
+                            "filename": fn,
+                            "subfolder": sub,
+                            "node": node_key,
+                            "type": "temp",
+                            "preview": True,
+                            "url": self.view_url(fn, sub, "temp"),
+                        })
+            files = node_out.get("files")
+            if isinstance(files, list):
+                for item in files:
+                    if not isinstance(item, str):
+                        continue
+                    rel = _rel_under(root, item)
+                    if not rel:
+                        continue
+                    ok, exists = check_components(root, rel)
+                    if not (ok and exists):
+                        continue
+                    target = pathsafe.resolve_within(root, rel)
+                    if target is None or not target.is_file():
+                        continue
+                    try:
+                        info = os.lstat(target)
+                    except OSError:
+                        continue
+                    if not stat.S_ISREG(info.st_mode) or is_link_or_reparse(info):
+                        continue
+                    suffix = target.suffix.lower()
+                    if suffix not in _DISCOVER_EXT:
+                        continue
+                    sub = posix_sub(Path(rel).parent.as_posix())
+                    add_media({
+                        "kind": "video" if suffix in _MEDIA_EXT_VIDEO else "image",
+                        "media_type": "files",
+                        "filename": target.name,
+                        "subfolder": sub,
+                        "node": node_key,
+                        "path": str(target),
+                        "url": self.view_url(target.name, sub, "output"),
+                        "type": "output",
+                    })
+        if discover_files:
+            try:
+                found = self._discover_silent_outputs(hist, seen, media_nodes, root)
+            except Exception:
+                found = []
+            for row in found:
+                add_media(row)
         return out
+
+    def _discover_silent_outputs(self, hist: dict, existing: set[tuple], media_nodes: set[str],
+                                 root: Path) -> list[dict]:
+        """为没有 UI 返回的保存节点按时间窗+前缀兜底发现新落盘文件（有界、带缓存）。"""
+        graph, pid = _history_graph(hist)
+        if not graph:
+            return []
+        window = _execution_window(hist.get("status"))
+        if window is None:
+            return []
+        cache_key = None
+        if pid:
+            try:
+                cache_key = (str(root.resolve()), pid)
+            except OSError:
+                cache_key = (str(root), pid)
+            with _SILENT_CACHE_LOCK:
+                hit = _SILENT_CACHE.get(cache_key)
+                if hit and hit[0] > time.time():
+                    _SILENT_CACHE.move_to_end(cache_key)
+                    return [dict(row) for row in hit[2]]
+        taken = set(existing)
+        rows: list[dict] = []
+        for node_id, node in graph.items():
+            if not isinstance(node, dict) or str(node_id) in media_nodes:
+                continue
+            inputs = node.get("inputs")
+            if not isinstance(inputs, dict):
+                continue
+            if "filename_prefix" not in inputs or not any(k in inputs for k in ("image", "images", "frames")):
+                continue
+            plan = _node_scan_plan(root, inputs, graph)
+            if plan is None:
+                continue
+            mode, start_rel, base, wildcard = plan
+            try:
+                matches = _scan_silent_files(root, mode, start_rel, base, wildcard, window, taken)
+            except Exception:
+                matches = []
+            for _mtime, name, sub, _key, target in sorted(matches, key=lambda row: row[0]):
+                suffix = Path(name).suffix.lower()
+                if suffix not in _DISCOVER_EXT:
+                    continue
+                rows.append({
+                    "kind": "video" if suffix in _MEDIA_EXT_VIDEO else "image",
+                    "media_type": "file",
+                    "filename": name,
+                    "subfolder": sub,
+                    "node": str(node_id),
+                    "path": target,
+                    "url": self.view_url(name, sub, "output"),
+                    "type": "output",
+                    "discovered": True,
+                })
+                if len(rows) >= _SILENT_MATCHES:
+                    break
+            if len(rows) >= _SILENT_MATCHES:
+                break
+        if cache_key:
+            ttl = _SILENT_TTL if rows else _SILENT_EMPTY_TTL
+            with _SILENT_CACHE_LOCK:
+                _SILENT_CACHE[cache_key] = (time.time() + ttl, ttl, [dict(row) for row in rows])
+                _SILENT_CACHE.move_to_end(cache_key)
+                while len(_SILENT_CACHE) > _SILENT_CACHE_LIMIT:
+                    _SILENT_CACHE.popitem(last=False)
+        return rows
+
+    def view_bytes(self, filename: str, subfolder: str = "", type_: str = "output", *,
+                   max_bytes: int = 16 * 1024 * 1024,
+                   timeout: float | None = None) -> tuple[bytes, str]:
+        """从 ComfyUI `/view` 读取 temp/output 媒体字节并校验类型。"""
+        if type_ not in ("output", "temp"):
+            raise CliError(E_BAD_PARAM, "不支持的输出类型")
+        if not _safe_filename(filename):
+            raise CliError(E_BAD_PARAM, "文件名不合法")
+        sub = _safe_subfolder(subfolder)
+        if sub is None:
+            raise CliError(E_BAD_PARAM, "子目录不合法")
+        limit = max(1, int(max_bytes))
+        req_timeout = min(float(timeout if timeout is not None else (self.timeout or 10.0)), 10.0)
+        rq = _rq()
+
+        def map_request_error(exc: Exception) -> CliError | None:
+            if isinstance(exc, rq.Timeout):
+                return CliError(E_COMFY_TIMEOUT, "读取 ComfyUI 输出超时")
+            if isinstance(exc, rq.ConnectionError):
+                return CliError(E_COMFY_DOWN, "ComfyUI 不可用")
+            req_exc = getattr(rq, "RequestException", None)
+            if req_exc is None:
+                req_exc = getattr(getattr(rq, "exceptions", None), "RequestException", None)
+            if isinstance(req_exc, type) and isinstance(exc, req_exc):
+                return CliError(E_COMFY_DOWN, "ComfyUI 不可用")
+            return None
+
+        try:
+            response = self._session.get(
+                self._url("/view"),
+                params={"filename": filename, "subfolder": sub, "type": type_},
+                timeout=req_timeout, allow_redirects=False, stream=True,
+            )
+        except Exception as exc:
+            mapped = map_request_error(exc)
+            if mapped is not None:
+                raise mapped from None
+            raise
+        try:
+            status_code = int(getattr(response, "status_code", 0) or 0)
+            if status_code != 200:
+                raise CliError(E_COMFY_HTTP, f"ComfyUI /view 返回 {status_code}",
+                               data={"status": status_code})
+            headers = getattr(response, "headers", None)
+            length = _header_value(headers, "Content-Length")
+            if length is not None:
+                try:
+                    length_int = int(length)
+                except (TypeError, ValueError):
+                    length_int = None
+                if length_int is not None and length_int > limit:
+                    raise CliError(E_TOO_LARGE, "输出文件过大，无法通过预览接口读取")
+            buf = bytearray()
+            try:
+                try:
+                    chunks = response.iter_content(64 * 1024)
+                except AttributeError:
+                    raw = getattr(response, "content", b"") or b""
+                    if len(raw) > limit:
+                        raise CliError(E_TOO_LARGE, "输出文件过大，无法通过预览接口读取")
+                    chunks = [raw]
+                for chunk in chunks:
+                    if not chunk:
+                        continue
+                    if len(buf) + len(chunk) > limit:
+                        raise CliError(E_TOO_LARGE, "输出文件过大，无法通过预览接口读取")
+                    buf.extend(chunk)
+            except CliError:
+                raise
+            except Exception as exc:
+                mapped = map_request_error(exc)
+                if mapped is not None:
+                    raise mapped from None
+                raise
+            data = bytes(buf)
+            mime = _media_mime_for(filename, data, _header_value(headers, "Content-Type"))
+            return data, mime
+        finally:
+            close = getattr(response, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
 
     def extract_images(self, hist: dict) -> list[dict]:
         """只要图片（老调用方继续用这个）。"""

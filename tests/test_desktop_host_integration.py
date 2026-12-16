@@ -5,6 +5,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.parse
 from pathlib import Path
 from socketserver import BaseServer
 from unittest.mock import Mock, patch
@@ -167,17 +168,42 @@ class HostIntegration(unittest.TestCase):
             self.assertEqual(server.main(), 0)
             start.assert_not_called()
 
-    def test_progress_retires_and_restarts(self):
+    def _reset_progress(self):
         progress.stop()
+        with progress._lock:
+            progress._state.clear()
+            progress._previews.clear()
+            progress._active_pid = None
+            progress._client_id = None
+
+    def test_progress_retires_and_restarts(self):
+        self._reset_progress()
+        self.addCleanup(progress.stop)
         event = threading.Event()
+        sent = []
+        urls = []
+
         class Client:
-            sock = object()
-            def recv_json(self, timeout):
+            def __init__(self):
+                self.sock = object()
+
+            def send_text(self, text):
+                sent.append(text)
+
+            def recv(self, timeout):
                 event.set()
                 threading.Event().wait(0.01)
+                return None
+
             def close(self):
                 self.sock = None
-        with patch.object(progress, '_IDLE_SECONDS', 0.15), patch.object(progress, 'connect', side_effect=lambda *a, **k:Client()) as connect:
+
+        def fake_connect(url, *args, **kwargs):
+            urls.append((url, kwargs))
+            return Client()
+
+        with patch.object(progress, '_IDLE_SECONDS', 0.15), \
+                patch.object(progress, 'connect', side_effect=fake_connect) as connect:
             try:
                 self.assertTrue(progress.start())
                 self.assertTrue(event.wait(2))
@@ -188,6 +214,12 @@ class HostIntegration(unittest.TestCase):
                 first.join(3)
                 self.assertFalse(progress.status()['running'])
                 self.assertEqual(connect.call_count, 1)
+                self.assertEqual(len(sent), 1)
+                self.assertIn('"feature_flags"', sent[0])
+                self.assertIn('"supports_preview_metadata"', sent[0])
+                self.assertEqual(len(urls), 1)
+                client_id = progress.comfy.bridge_client_id()
+                self.assertIn('clientId=' + urllib.parse.quote(client_id, safe=''), urls[0][0])
                 event.clear()
                 progress.start()
                 self.assertTrue(event.wait(2))
@@ -198,6 +230,130 @@ class HostIntegration(unittest.TestCase):
                 self.assertFalse(second.is_alive())
             finally:
                 progress.stop()
+
+    def test_progress_client_id_change_restarts_watcher(self):
+        self._reset_progress()
+        self.addCleanup(progress.stop)
+
+        class Client:
+            def __init__(self):
+                self.sock = object()
+
+            def send_text(self, text):
+                pass
+
+            def recv(self, timeout):
+                threading.Event().wait(0.01)
+                return None
+
+            def close(self):
+                self.sock = None
+
+        urls = []
+        with patch.object(progress, '_IDLE_SECONDS', 2.0), \
+                patch.object(progress, 'connect', side_effect=lambda url, *a, **k: (urls.append(url), Client())[1]), \
+                patch.object(progress.comfy, 'bridge_client_id', side_effect=['cid-one', 'cid-one', 'cid-two']):
+            try:
+                self.assertTrue(progress.start())
+                first = progress._thread
+                progress._active_pid = 'active-1'
+                self.assertTrue(progress.start())
+                self.assertIs(first, progress._thread)
+                self.assertEqual(progress._active_pid, 'active-1')
+                self.assertTrue(progress.start())
+                second = progress._thread
+                self.assertIsNot(first, second)
+                self.assertIsNone(progress._active_pid)
+                second.join(3)
+            finally:
+                progress.stop()
+
+    def test_progress_loop_dispatches_json_and_binary_frames(self):
+        self._reset_progress()
+        self.addCleanup(progress.stop)
+        jpeg = b"\xff\xd8\xff\xe0" + b"\x00" * 12
+        meta = json.dumps({'prompt_id': 'pid-loop', 'node_id': 'n1'}).encode('utf-8')
+        binary = (4).to_bytes(4, 'big') + len(meta).to_bytes(4, 'big') + meta + jpeg
+        script = [
+            json.dumps({'type': 'execution_start', 'data': {'prompt_id': 'pid-loop'}}),
+            json.dumps({'type': 'progress', 'data': {'value': 3, 'max': 10, 'prompt_id': 'pid-loop', 'node': 'n1'}}),
+            binary,
+        ]
+        done = threading.Event()
+
+        class Client:
+            def __init__(self):
+                self.sock = object()
+
+            def send_text(self, text):
+                pass
+
+            def recv(self, timeout):
+                if script:
+                    return script.pop(0)
+                if not done.is_set():
+                    done.set()
+                    return None
+                threading.Event().wait(0.02)
+                return None
+
+            def close(self):
+                self.sock = None
+
+        with patch.object(progress, '_IDLE_SECONDS', 0.2), \
+                patch.object(progress, 'connect', side_effect=lambda *a, **k: Client()):
+            try:
+                progress.start()
+                self.assertTrue(done.wait(3))
+                deadline = threading.Event()
+                for _ in range(100):
+                    snap = progress.snapshot('pid-loop')
+                    if snap['preview'] and snap['max'] == 10:
+                        break
+                    deadline.wait(0.02)
+                snap = progress.snapshot('pid-loop')
+                self.assertEqual((snap['value'], snap['max']), (3, 10))
+                self.assertEqual(snap['preview']['node'], 'n1')
+                self.assertEqual(progress.preview('pid-loop'), (jpeg, 'image/jpeg'))
+            finally:
+                progress.stop()
+
+    def test_progress_handle_binary_events_and_limits(self):
+        self._reset_progress()
+        self.addCleanup(progress.stop)
+        jpeg = b"\xff\xd8\xff\xe0" + b"\x00" * 16
+        png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+        def frame1(type_num, data):
+            return (1).to_bytes(4, 'big') + type_num.to_bytes(4, 'big') + data
+
+        def frame4(meta, data):
+            raw = json.dumps(meta).encode('utf-8')
+            return (4).to_bytes(4, 'big') + len(raw).to_bytes(4, 'big') + raw + data
+
+        progress._handle({'type': 'progress', 'data': {'value': 1, 'max': 10, 'prompt_id': 'pid-a', 'node': 'n1'}})
+        progress._handle_binary(frame1(1, jpeg))
+        self.assertEqual(progress.preview('pid-a'), (jpeg, 'image/jpeg'))
+        progress._handle_binary(frame4({'prompt_id': 'pid-b', 'node_id': 'n2', 'image_type': 'image/png'}, png))
+        self.assertEqual(progress.preview('pid-b'), (png, 'image/png'))
+        for bad in (b'short', frame1(1, b'nope'), frame1(9, jpeg),
+                    frame1(1, jpeg + b'\x00' * progress.MAX_PREVIEW_BYTES),
+                    frame4({'prompt_id': 'pid-c'}, b'not-image'),
+                    (4).to_bytes(4, 'big') + (999).to_bytes(4, 'big') + png,
+                    (4).to_bytes(4, 'big') + (2).to_bytes(4, 'big') + b'{}' + png,
+                    (4).to_bytes(4, 'big') + (2).to_bytes(4, 'big') + b'[]' + png,
+                    b'\x00' * 8):
+            progress._handle_binary(bad)
+        self.assertIsNone(progress.preview('pid-c'))
+        progress._handle_binary(frame4({'prompt_id': 'pid-d'}, jpeg))
+        self.assertIsNotNone(progress.preview('pid-d'))
+        progress._handle({'type': 'progress', 'data': {'value': 1, 'max': 2, 'prompt_id': 'pid-e'}})
+        progress._handle_binary(frame4({'node_id': 'n3'}, png))
+        self.assertEqual(progress.preview('pid-e'), (png, 'image/png'))
+        progress._handle_binary(frame4({'prompt_id': 'pid-f', 'image_type': 'image/jpeg'}, png))
+        self.assertEqual(progress.preview('pid-f'), (png, 'image/png'))
+        progress._handle_binary(frame4({'prompt_id': 'pid-g', 'image_type': 'image/svg+xml'}, jpeg))
+        self.assertIsNone(progress.preview('pid-g'))
 
 
 if __name__ == '__main__':

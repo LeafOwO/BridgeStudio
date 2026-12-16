@@ -15,7 +15,7 @@ if str(ROOT / "py") not in sys.path:
     sys.path.insert(0, str(ROOT / "py"))
 
 from agentbridge import config, filelock, sqlite_util  # noqa: E402
-from agentbridge.ws import WSClient  # noqa: E402
+from agentbridge.ws import WSClient, WSError  # noqa: E402
 
 
 class CoreUtilTests(unittest.TestCase):
@@ -98,6 +98,79 @@ class CoreUtilTests(unittest.TestCase):
         self.assertEqual(bytes(client._buf), frame[:2])
         sock.chunks.append(frame[2:])
         self.assertEqual(client.recv(0.05), "hello")
+
+    @staticmethod
+    def _ws_frame(opcode, payload, fin=True):
+        first = (0x80 if fin else 0) | opcode
+        size = len(payload)
+        if size < 126:
+            header = bytes([first, size])
+        elif size < 65536:
+            import struct
+            header = bytes([first, 126]) + struct.pack("!H", size)
+        else:
+            import struct
+            header = bytes([first, 127]) + struct.pack("!Q", size)
+        return header + payload
+
+    def _ws_reader(self, max_frame_bytes=8):
+        import socket as socket_mod
+        client = WSClient("ws://127.0.0.1:1", timeout=1.0, max_frame_bytes=max_frame_bytes)
+
+        class FakeSock:
+            def __init__(self):
+                self.chunks = []
+                self.closed = False
+
+            def settimeout(self, _value):
+                pass
+
+            def recv(self, _n):
+                if self.chunks:
+                    return self.chunks.pop(0)
+                raise socket_mod.timeout("recv timeout")
+
+            def close(self):
+                self.closed = True
+
+        sock = FakeSock()
+        client.sock = sock
+        return client, sock
+
+    def test_ws_frame_and_fragment_limits(self):
+        client, sock = self._ws_reader(max_frame_bytes=4)
+        sock.chunks.append(self._ws_frame(0x1, b"hello"))
+        with self.assertRaises(WSError):
+            client.recv(0.05)
+
+        client, sock = self._ws_reader(max_frame_bytes=8)
+        sock.chunks.append(self._ws_frame(0x2, b"abcd", fin=False)
+                           + self._ws_frame(0x0, b"efgh", fin=False)
+                           + self._ws_frame(0x0, b"i", fin=True))
+        with self.assertRaises(WSError):
+            client.recv(0.05)
+        self.assertEqual((client._frag_chunks, client._frag_len, client._frag_opcode), ([], 0, None))
+
+        # 恰好 64 个分片允许，65 个拒绝
+        frames = self._ws_frame(0x2, b"a", fin=False)
+        frames += b"".join(self._ws_frame(0x0, b"a", fin=False) for _ in range(62))
+        frames += self._ws_frame(0x0, b"a", fin=True)
+        client, sock = self._ws_reader(max_frame_bytes=1024)
+        sock.chunks.append(frames)
+        self.assertEqual(client.recv(0.05), b"a" * 64)
+        too_many = self._ws_frame(0x2, b"a", fin=False)
+        too_many += b"".join(self._ws_frame(0x0, b"a", fin=False) for _ in range(63))
+        too_many += self._ws_frame(0x0, b"a", fin=True)
+        client, sock = self._ws_reader(max_frame_bytes=1024)
+        sock.chunks.append(too_many)
+        with self.assertRaises(WSError):
+            client.recv(0.05)
+        client, sock = self._ws_reader(max_frame_bytes=1024)
+        sock.chunks.append(self._ws_frame(0x2, b"abcd", fin=False))
+        self.assertIsNone(client.recv(0.05))
+        self.assertEqual(client._frag_len, 4)
+        client.close()
+        self.assertEqual((client._frag_chunks, client._frag_len, client._frag_opcode), ([], 0, None))
 
     def test_media_meta_shared_bounded_helpers(self):
         import struct

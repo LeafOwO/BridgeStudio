@@ -73,6 +73,8 @@ OFFLINE_PATHS = frozenset({
     "/api/run",
     "/api/job",
     "/api/progress",
+    "/api/progress/preview",
+    "/api/job/file",
     "/api/images",
     "/api/image",
     "/api/workflows",

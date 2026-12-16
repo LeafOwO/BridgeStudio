@@ -31,8 +31,8 @@ $py = Join-Path $pythonHome 'python.exe'
 $packages = Join-Path $pythonHome 'packages'
 $sdk = Read-Host '已核验的平铺 WebView2 SDK 目录'
 $out = Read-Host '源码外独立空目录'
-$sourceZip = Join-Path $out 'BridgeStudio-v0.19.0-source.zip'
-$portableZip = Join-Path $out 'BridgeStudio-v0.19.0-win64.zip'
+$sourceZip = Join-Path $out 'BridgeStudio-v0.20.0-source.zip'
+$portableZip = Join-Path $out 'BridgeStudio-v0.20.0-win64.zip'
 & $py -I -B -X utf8 tools/build_manual.py
 if ($LASTEXITCODE) { throw '请同步离线手册' }
 & $py -I -B -X utf8 tools/source_release.py --check

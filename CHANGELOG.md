@@ -1,5 +1,13 @@
 # 版本变更
 
+## 0.20.0
+
+- 预览面板兼容 `PreviewImage` 等 `type=temp` 预览节点输出（经 `/api/job/file` 票据代理读取，支持图片/视频/音频），并支持无 UI 返回的保存节点（如 `SaveImageKJ`、WAS `Image Save`）按执行时间窗与文件名前缀有界兜底发现；`ui.files` 路径去重转媒体项、不再误当文本；音频输出可播放；任务中心历史不触发兜底扫描。
+- 生成中实时预览：提交时写入 `extra_data.preview_method`（配置 `preview_method`，默认 `latent2rgb`，`none`/`default` 可关闭或跟随服务端），统一提交与进度 WS 的 `client_id`（默认进程唯一），WS 首消息协商 `supports_preview_metadata` 并解析 ComfyUI 二进制预览帧（event 1/4），新增 `GET /api/progress/preview`；前端运行中显示实时预览图，无帧时保持进度条。
+- 新增 `GET /api/job/file`（参数/链接/媒体白名单校验、16 MiB 上限、票据校验与 ComfyUI `/view` 代理回退），`web/server.py` 新增对应兼容路由，`intake` 生图页适配新输出 URL；WS 单帧/分片上限收紧至 8 MiB 并限制分片数量；新增 `too_large` 错误码与 413 映射。
+- `queue` 插件升级至 1.3.0（最低宿主 0.20.0）。
+- 回归：Python 601 / JS 151 / 语法 44，0 跳过（含新增 `tests/intake-gen.test.cjs`）；方案（v1–v4）与完成后均经子代只读审计/复验通过。
+
 ## 0.19.0
 
 - 新增独立插件 `tag_library`（画师与图鉴 1.0.0）：完整移植千绘「画师与图鉴」的浏览、五类取数策略、动态/长尾/总览/整卡、排名缓存、校对状态与 14 条路由规则、裁决详情、千绘 `tags.sqlite` / `danbooru-dictionary` / JSON / CSV / TSV / TXT 导入与合并/替换（替换前备份、单事务回滚）、后台任务与取消；提供 `/api/tag_library/v1/` 路由、只读能力 `tag_library.search/stats/structure`（不加入 Agent 网关）与 `comfyctl tag_library status/search/import` 命令；静态页面使用严格 CSP 与 textContent/DOM API。

@@ -87,6 +87,33 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(data['items'], [{'prompt_id': 'b', 'status': 'success',
                                               'outputs': [{'kind': 'image', 'file': 'album/test.png'}]}])
 
+    @patch('agentbridge.comfy._rq')
+    def test_history_skips_temp_discovery_and_bad_relative(self, _session_factory):
+        task = dict(prompt=['hidden'], outputs={
+            '1': dict(images=[dict(filename='prev.png', subfolder='', type='temp')]),
+            '2': dict(images=[dict(filename='test.png', subfolder='album', type='output')]),
+            '3': dict(images=[dict(filename='missing.png', subfolder='no', type='output')]),
+        })
+        calls = []
+        real_relative = Path.relative_to
+        real_extract = ComfyClient.extract_outputs
+
+        def record_extract(self, hist, **kwargs):
+            calls.append(kwargs)
+            return real_extract(self, hist, **kwargs)
+
+        def fail_missing(self_path, *args, **kwargs):
+            if self_path.name == 'missing.png':
+                raise ValueError('boom')
+            return real_relative(self_path, *args, **kwargs)
+
+        with patch.object(ComfyClient, 'get', return_value={'a': task}), \
+                patch.object(ComfyClient, 'extract_outputs', record_extract), \
+                patch.object(Path, 'relative_to', fail_missing):
+            data = studio.history({'limit': 1})
+        self.assertEqual(calls, [{'discover_files': False, 'include_preview': False}])
+        self.assertEqual(data['items'][0]['outputs'], [{'kind': 'image', 'file': 'album/test.png'}])
+
     def test_queue(self):
         data = queue._shape({'queue_pending': [[1, 'id', {'hidden': 1}], {}]})
         self.assertNotIn('hidden', str(data))

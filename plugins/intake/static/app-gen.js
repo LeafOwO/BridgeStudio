@@ -337,12 +337,18 @@ function jobErrorText(job) {
 
 function imageRelPath(item) {
   if (!item) return '';
+  if (item.type === 'temp' || item.preview === true) return '';
   var url = item.url ? String(item.url) : '';
   if (url) {
     try {
       var parsed = new URL(url, location.origin);
-      var value = parsed.searchParams.get('path');
-      if (value) return value;
+      if (parsed.origin === location.origin) {
+        if (parsed.pathname === '/api/image') {
+          var value = parsed.searchParams.get('path');
+          if (value) return value;
+        }
+        return '';
+      }
     } catch (error) {
       /* 继续用字段兜底 */
     }
@@ -397,7 +403,10 @@ function genImageCard(item) {
   var name = item && (item.name || item.filename)
     ? String(item.name || item.filename)
     : (rel ? baseName(rel) : '图片');
-  var url = rel ? '/api/image?path=' + encodeURIComponent(rel) : (item && item.url ? String(item.url) : '');
+  var rawUrl = item && item.url ? String(item.url) : '';
+  var url = rel ? '/api/image?path=' + encodeURIComponent(rel)
+    : (rawUrl && typeof safePreviewUrl === 'function' ? safePreviewUrl(rawUrl) : rawUrl);
+  var noLocalHint = '临时预览或远端输出没有本地路径，无法导入/下载';
 
   var card = el('article', 'gen-image');
   var thumb = el('div', 'gen-thumb');
@@ -424,11 +433,13 @@ function genImageCard(item) {
   var actions = el('div', 'style-actions');
   var styleBtn = el('button', 'btn primary', '导入画风库');
   styleBtn.type = 'button';
+  if (!rel) { styleBtn.disabled = true; styleBtn.title = noLocalHint; }
   styleBtn.addEventListener('click', function () { importPath(rel, ['style'], styleBtn); });
   actions.appendChild(styleBtn);
 
   var promptBtn = el('button', 'btn', '导入提示词库');
   promptBtn.type = 'button';
+  if (!rel) { promptBtn.disabled = true; promptBtn.title = noLocalHint; }
   promptBtn.addEventListener('click', function () { importPath(rel, ['prompt'], promptBtn); });
   actions.appendChild(promptBtn);
 
@@ -442,6 +453,7 @@ function genImageCard(item) {
 
   var downloadBtn = el('button', 'btn', '下载');
   downloadBtn.type = 'button';
+  if (!rel) { downloadBtn.disabled = true; downloadBtn.title = noLocalHint; }
   downloadBtn.addEventListener('click', function () {
     if (!rel) { toast('这张图没有可用路径', 'warn'); return; }
     downloadViaFetch('/api/intake/export?kind=image&path=' + encodeURIComponent(rel), name);

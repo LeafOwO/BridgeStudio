@@ -1,14 +1,14 @@
 <div align="center">
 
-<h1>🌉 Bridge Studio <sub>0.19.0</sub></h1>
+<h1>🌉 Bridge Studio <sub>0.20.0</sub></h1>
 
 <p><strong>本地优先的 ComfyUI 素材管理与创作工作台</strong><br>
 把图片参数、图库、提示词、画风、LoRA、工作流和队列收进一个可在本机运行的工作台。</p>
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
-[![Version 0.19.0](https://img.shields.io/badge/version-0.19.0-2ea44f?style=flat-square)](CHANGELOG.md)
+[![Version 0.20.0](https://img.shields.io/badge/version-0.20.0-2ea44f?style=flat-square)](CHANGELOG.md)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-[![tests: 584 Python · 146 JS](https://img.shields.io/badge/tests-584%20Python%20%C2%B7%20146%20JS-6f42c1?style=flat-square)](tests/run_release.py)
+[![tests: 601 Python · 151 JS](https://img.shields.io/badge/tests-601%20Python%20%C2%B7%20151%20JS-6f42c1?style=flat-square)](tests/run_release.py)
 [![27 plugins](https://img.shields.io/badge/plugins-27-8b5cf6?style=flat-square)](docs/features.md)
 [![Windows portable | Web UI](https://img.shields.io/badge/Windows-portable%20%7C%20Web%20UI-0078D6?style=flat-square&logo=windows&logoColor=white)](docs/quickstart.md)
 
@@ -41,6 +41,14 @@ Bridge Studio 是一个**本地优先（local-first）**的 ComfyUI 周边工作
 - 📚 **离线可用、可维护**：根目录内置中文离线手册与给 AI 的纯文本指南，文档、测试、发行白名单和卸载器均有独立校验流程。
 
 <a id="release"></a>
+## 🆕 0.20.0 新特性
+
+> 0.19.0 的画师与图鉴、抽取器联动、Anima 外部词库本地导入与设置页版本检查继续保留；0.20.0 聚焦预览面板与 ComfyUI 输出兼容，并加入生成中实时预览。
+
+- **预览与输出节点兼容**：预览面板支持 `PreviewImage` 等 `type=temp` 预览节点输出，支持无 UI 回传的保存节点（`SaveImageKJ`、WAS `Image Save` 等）按执行时间窗与文件名前缀有界发现；`ui.files` 路径去重后转为媒体项、不再误当文本；音频输出可播放，3D/未知输出不再显示破图。
+- **生成中实时预览**：提交时按配置写入 `extra_data.preview_method`（默认 `latent2rgb`，可在 `config.json` 的 `preview_method` 设为 `none`/`default`/`auto`/`taesd`）；统一提交与进度 WS 的 `client_id`，协商 `supports_preview_metadata` 并解析 ComfyUI 二进制预览帧（event 1/4），面板运行中通过 `GET /api/progress/preview` 实时显示预览图，无帧/关闭时保持进度条。
+- **安全边界与降级**：新增 `GET /api/job/file`（参数/链接/媒体白名单校验、16 MiB 上限、票据校验与 ComfyUI `/view` 代理回退）；WS 单帧/分片上限收紧至 8 MiB 并限制分片数量；新增 `too_large` 错误码与 413 映射；`queue` 插件 1.3.0（最低宿主 0.20.0）。
+
 ## 🆕 0.19.0 新特性
 
 > 0.18.0 的模块拆分、BridgeSDK、Subgraph/rgthree Context 与图库快照等能力继续保留；0.19.0 新增独立「画师与图鉴」插件、抽取器联动、Anima 外部词库本地导入，以及设置页版本与更新检查。
@@ -140,9 +148,9 @@ flowchart LR
 
 ### 方式一：Windows 便携版（推荐）
 
-1. 从可信发行渠道取得 `BridgeStudio-v0.19.0-win64.zip` 与独立 `SHA256SUMS`，在下载目录核对摘要：
+1. 从可信发行渠道取得 `BridgeStudio-v0.20.0-win64.zip` 与独立 `SHA256SUMS`，在下载目录核对摘要：
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.19.0-win64.zip
+   Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.20.0-win64.zip
    ```
 2. 将 ZIP 解压到**新的本地 NTFS 目录**；不要在压缩包内直接运行，不要覆盖正在使用的实例，也不要放在网络共享或链接目录。
 3. 双击 `Bridge Studio.exe`（需要 .NET Framework 4.8 与 Microsoft Edge WebView2 Evergreen Runtime）或运行 `启动面板.cmd`（使用系统浏览器）。二者选其一，不要重复启动。
@@ -150,7 +158,7 @@ flowchart LR
    ```powershell
    .\runtime\python.exe -I -B -X utf8 py/main.py --version
    ```
-   应输出 `agent-bridge 0.19.0`。
+   应输出 `agent-bridge 0.20.0`。
 
 ### 方式二：从源码运行
 
@@ -245,7 +253,7 @@ ComfyUI 工作流分两种格式：**UI JSON** 保存画布布局与节点位置
 | `lora` | 1.1.0 | LoRA 栈：查看、增删改当前工作流默认栈 |
 | `batch` | 1.1.0 | 批量出图：从池中抽 N 条不重复随机词并排队 |
 | `run` | 1.1.0 | 出图：提交/等待/一步到位，四种出图模式 |
-| `queue` | 1.2.0 | 队列：查看队列与单任务详情、移除等待、中断、清空等待 |
+| `queue` | 1.3.0 | 队列：查看队列与单任务详情、输出兼容与实时预览、移除等待、中断、清空等待 |
 | `models` | 1.1.0 | 模型枚举：底模、LoRA、采样器、调度器 |
 | `status` | 1.2.0 | 状态与电源：环境体检、启动 ComfyUI、释放显存 |
 
@@ -384,7 +392,7 @@ python -I -B -X utf8 tools/build_manual.py
 python -I -B -X utf8 tools/build_manual.py --out "$env:TEMP\bridge-manual-review"
 ```
 
-- 当前发布回归基线：**584 Python tests · 146 JS tests · 44 JS syntax checks**，无跳过；`tests/run_release.py` 会在 `tests/` 下的临时隔离目录复制公开源码，清空 `AGENT_BRIDGE_*` 等环境变量后逐套件执行。
+- 当前发布回归基线：**601 Python tests · 151 JS tests · 44 JS syntax checks**，无跳过；`tests/run_release.py` 会在 `tests/` 下的临时隔离目录复制公开源码，清空 `AGENT_BRIDGE_*` 等环境变量后逐套件执行。
 - 完整回归需要 Node.js、Python 依赖与 Windows x64 桌面构建环境（`windows-full` profile）；缺失桌面条件时使用 `standard` profile。便携运行时为固定 CPython 3.14.7 x64（详见 [docs/release.md](docs/release.md)）。
 - 单插件开发与约束见 [docs/plugin-dev.md](docs/plugin-dev.md)；新插件必须登记到 `tools/source_release.py` 的公开白名单，并补充正常、拒绝、恢复与回滚测试。
 - 修改行为或文档后，同步 `docs/` Markdown、根目录离线手册与发行白名单；不要在真实使用中的实例目录里运行构建或测试。
@@ -399,5 +407,5 @@ python -I -B -X utf8 tools/build_manual.py --out "$env:TEMP\bridge-manual-review
 ---
 
 <div align="center">
-<sub>Bridge Studio 0.19.0 · Studio 负责组织和提交，ComfyUI 负责生成。</sub>
+<sub>Bridge Studio 0.20.0 · Studio 负责组织和提交，ComfyUI 负责生成。</sub>
 </div>

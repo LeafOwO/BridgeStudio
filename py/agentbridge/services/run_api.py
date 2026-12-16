@@ -49,6 +49,7 @@ HTTP_BY_CODE = {
     "forbidden": 403,
     "read_only": 403,
     "too_many_requests": 429,
+    "too_large": 413,
     "plugin_error": 500,
     "capability_not_found": 404,
     "capability_ambiguous": 409,

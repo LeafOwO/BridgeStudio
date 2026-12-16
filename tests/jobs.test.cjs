@@ -34,12 +34,15 @@ function harness(){
   const document={hidden:false,createElement:tag=>new Element(tag),addEventListener:(key,fn)=>events[key]=fn};
   const h={live:pending(),history:[{prompt_id:'past',status:'success',outputs:[]}],confirm:true,
     detail:async pid=>details(pid),remove:async pid=>({prompt_id:pid,state:'removed',cancelled:true})};
-  const context=vm.createContext({$,state,document,AbortController,URL,
+  const esc=value=>String(value==null?'':value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  const safeMediaURL=url=>{const raw=String(url==null?'':url).trim();return raw.startsWith('/')&&!raw.startsWith('//')?raw:'';};
+  const context=vm.createContext({$,state,document,AbortController,URL,esc,safeMediaURL,
     navigator:{clipboard:{writeText:async text=>copied.push(text)}},toast:s=>toasts.push(s),
     confirm:q=>{questions.push(q);return h.confirm;},
     setTimeout:(fn,ms)=>{timers.set(++seq,{fn,ms});return seq;},clearTimeout:key=>timers.delete(key),
     studio:async op=>{calls.push(op);if(op==='queue')return h.live;if(op==='history')return {items:h.history};throw Error('unexpected '+op);},
     api:async(path,opts)=>{calls.push(path);const url=new URL(path,'https://offline.invalid');
+      if(h.apiImpl)return h.apiImpl(path,url,opts);
       if(url.searchParams.get('detail')==='1')return h.detail(url.searchParams.get('id'),opts);
       return {status:'cancelled'};},
     post:async(path,body)=>{writes.push([path,JSON.parse(JSON.stringify(body))]);return h.remove(body.prompt_id);},
@@ -142,4 +145,62 @@ test('inactive and hidden pages pause polling, visible resumes once, old list re
   old.resolve(pending());await pendingRefresh;assert.equal(h.row(id),undefined);assert.ok(h.row(other));
   assert.equal(h.timers.size,1);h.hide();assert.equal(h.timers.size,0);
   h.visibility(true);h.visibility(false);await flush();assert.equal(h.timers.size,0);
+});
+
+test('renderOutputs handles text/image/video/audio and skips unsupported kinds',()=>{
+  const h=harness();
+  const text=h.context.renderOutputs([{kind:'text',content:'<b>x</b>'}]);
+  assert.match(text,/<pre class="outtext">&lt;b&gt;x&lt;\/b&gt;<\/pre>/);
+  const img=h.context.renderOutputs([{kind:'image',url:'/api/image?path=a.png',filename:'a.png'}]);
+  assert.match(img,/<img /);assert.match(img,/class="resimg"/);
+  assert.match(h.context.renderOutputs([{kind:'video',url:'/api/job/file?x=1'}]),/<video /);
+  const audio=h.context.renderOutputs([{kind:'audio',url:'/api/job/file?x=1'}]);
+  assert.match(audio,/<audio /);assert.doesNotMatch(audio,/<img /);
+  assert.doesNotMatch(h.context.renderOutputs([{kind:'3d',url:'/api/x'}]),/<img |<audio /);
+  const hint='<div class="hint">完成但没有可显示的输出（支持 SaveImage / PreviewImage / SaveImageKJ / SaveVideo 等；若仍为空请检查工作流输出节点）</div>';
+  assert.equal(h.context.renderOutputs([{kind:'3d',url:'/api/x'},{kind:'file',url:'/api/x'}]),hint);
+  assert.equal(h.context.renderOutputs([{kind:'image',url:''}]),hint);
+  assert.equal(h.context.renderOutputs([]),hint);
+});
+
+test('running job shows live preview image and updates on new revision',async()=>{
+  const h=harness();
+  let step=0;
+  h.apiImpl=async(path,url)=>{
+    if(url.pathname==='/api/job')return {status:'running'};
+    if(url.pathname==='/api/progress'){
+      step+=1;
+      return step>=3?{value:step,max:10,preview:null}:{value:step,max:10,preview:{rev:step,node:'n1'}};
+    }
+    return {status:'cancelled'};
+  };
+  h.context.followJob(id);
+  await flush();await flush();
+  const box=h.$('#result');
+  const wrap=box.children[0];
+  assert.equal(wrap.className,'tracking');
+  const label=wrap.children.find(e=>e.tag==='strong');
+  const bar=wrap.children.find(e=>e.tag==='progress');
+  const img=wrap.children.find(e=>e.tag==='img');
+  assert.match(label.textContent,/采样 1 \/ 10/);
+  assert.equal(bar.hidden,false);assert.equal(bar.attrs.max,'10');assert.equal(bar.attrs.value,'1');
+  assert.equal(img.hidden,false);
+  assert.equal(img.src,'/api/progress/preview?id='+encodeURIComponent(id)+'&rev=1');
+  const runTick=async()=>{
+    const keys=[...h.timers.keys()];
+    assert.ok(keys.length);
+    const key=Math.max(...keys);
+    const timer=h.timers.get(key);h.timers.delete(key);
+    timer.fn();
+    await flush();await flush();
+  };
+  await runTick();
+  assert.equal(box.children[0],wrap);
+  assert.match(label.textContent,/采样 2 \/ 10/);
+  assert.equal(img.src,'/api/progress/preview?id='+encodeURIComponent(id)+'&rev=2');
+  img.onerror();
+  assert.equal(img.hidden,true);
+  await runTick();
+  assert.match(label.textContent,/采样 3 \/ 10/);
+  assert.equal(img.hidden,true);
 });

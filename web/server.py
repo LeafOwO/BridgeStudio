@@ -1001,6 +1001,8 @@ api_workflow_fields_post = _legacy_route('POST', '/api/workflow/fields', 'workfl
 api_run = _legacy_route('POST', '/api/run', 'run', 'api_run', 2)
 api_job = _legacy_route('GET', '/api/job', 'queue', 'api_job', 1)
 api_progress = _legacy_route('GET', '/api/progress', 'queue', 'api_progress', 1)
+api_progress_preview = _legacy_route('GET', '/api/progress/preview', 'queue', 'api_progress_preview', 1)
+api_job_file = _legacy_route('GET', '/api/job/file', 'queue', 'api_job_file', 1)
 api_interrupt = _legacy_route('POST', '/api/interrupt', 'queue', 'api_interrupt', 1)
 api_free = _legacy_route('POST', '/api/free', 'queue', 'api_free', 1)
 api_clear = _legacy_route('POST', '/api/clear', 'queue', 'api_clear', 1)
@@ -1530,7 +1532,7 @@ class Handler(BaseHTTPRequestHandler):
     def _dispatch(self, method: str, body: dict | None = None):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
-        qs = urllib.parse.parse_qs(parsed.query)
+        qs = urllib.parse.parse_qs(parsed.query, keep_blank_values=(path == '/api/job/file'))
         role = None
 
         # 配对码兑换是唯一的匿名 API 入口：自己校验一次性码，不经过 /api/* 会话守卫。

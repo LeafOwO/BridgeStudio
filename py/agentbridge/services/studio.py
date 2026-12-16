@@ -42,9 +42,12 @@ def history(payload):
     for pid, task in reversed(list(data.items())[-limit:]):
         status, _ = client.history_status(task)
         outputs = []
-        for o in client.extract_outputs(task):
+        for o in client.extract_outputs(task, discover_files=False, include_preview=False):
             if o.get('path') and o.get('kind') in ('image', 'video'):
-                relative = Path(o['path']).relative_to(config.output_dir()).as_posix()
+                try:
+                    relative = Path(o['path']).relative_to(config.output_dir()).as_posix()
+                except ValueError:
+                    continue
                 outputs.append({'kind': o['kind'], 'file': relative})
         items.append({'prompt_id': pid, 'status': status, 'outputs': outputs})
     return {'items': items}
