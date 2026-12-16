@@ -131,10 +131,7 @@ def set_default(wf_id: str | None) -> dict:
     wf_id = str(wf_id or "").strip()
     if wf_id:
         registry.get(wf_id)
-    cfg = config.load()
-    raw = {k: v for k, v in cfg.items() if not k.startswith("_")}
-    raw["default_workflow"] = wf_id
-    config.save(raw)
+    config.update(lambda cfg: cfg.__setitem__("default_workflow", wf_id))
     return {"default_workflow": wf_id}
 
 

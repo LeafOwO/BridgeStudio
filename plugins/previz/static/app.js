@@ -1669,10 +1669,13 @@
   async function init() {
     canvas = $('mainCanvas');
     canvasCtx = canvas.getContext('2d');
+    // 先绑定界面事件：角色/目录请求失败或延迟时，顶栏、侧栏与弹窗仍可关闭/操作。
+    bindEvents();
     try {
       const me = await api('/api/me');
       role.admin = me.role === 'admin'; role.localAdmin = me.local_admin === true; role.viewer = me.viewer === true;
     } catch (_) { /* 页面要求已登录；角色探测失败按只读处理 */ }
+    applyRole();
     try {
       catalog = await api('/api/previz/v1/catalog');
     } catch (e) {
@@ -1701,8 +1704,6 @@
         notice('会话已过期或登录失效：写操作已禁用，请重新登录。');
       });
     }
-    applyRole();
-    bindEvents();
     populateStaticSelects();
     renderModules();
     renderPosePreviewViews();

@@ -291,6 +291,23 @@ class MixTests(unittest.TestCase):
             self.send(batch)
         self.new_client.assert_not_called()
 
+    def test_settings_can_clear_text_and_reset_empty_page_size(self):
+        self.call('extractor/v1/settings', {'scan_dirs': 'one;two', 'default_workflow': 'demo',
+                                            'default_aspect': '1:1', 'page_size': 80})
+        row = self.call('extractor/v1/settings')
+        self.assertEqual(row['scan_dirs'], 'one\ntwo')
+        self.assertEqual(row['page_size'], 80)
+        saved = self.call('extractor/v1/settings', {
+            'scan_dirs': '', 'default_workflow': '', 'default_aspect': '', 'page_size': None,
+        })
+        self.assertEqual(saved['scan_dirs'], '')
+        self.assertEqual(saved['default_workflow'], '')
+        self.assertEqual(saved['default_aspect'], '')
+        self.assertEqual(saved['page_size'], 50)
+        row = self.call('extractor/v1/settings')
+        self.assertEqual(row['scan_dirs'], '')
+        self.assertEqual(row['page_size'], 50)
+
     def test_style_random_real_index_and_old_prompt_provider(self):
         self.source.stop()
         self.call('intake/settings', {'legacy_write': False})

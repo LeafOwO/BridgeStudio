@@ -3,7 +3,7 @@
   const state = {
     wf: "", analysis: null, caps: [], promptSinks: [], styleSinks: [],
     role: null, readOnly: false, backups: [], backupsFor: "",
-    impFilename: "", autoId: "",
+    impFilename: "", autoId: "", detailFor: "",
   };
 
   // 框架对 viewer 的所有非 GET 请求直接 403，写按钮必须在渲染前就禁用，
@@ -97,21 +97,21 @@
   }
 
   function applyReadOnly() {
-    if (!state.readOnly) return;
+    const readonly = !!state.readOnly;
     const why = blockedReason();
-    document.body.classList.add("readonly");
+    document.body.classList.toggle("readonly", readonly);
     WRITE_IDS.forEach((id) => {
       const n = $(id);
       if (!n) return;
-      n.disabled = true;
-      n.title = why;
+      n.disabled = readonly;
+      n.title = readonly ? why : "";
     });
     const banner = $("ro-banner");
     if (banner) {
       banner.textContent = state.role === "viewer"
         ? "只读会话（viewer）：写操作已禁用，仅可查看与浏览。"
         : "角色未知，写操作未解锁：已按只读处理，刷新可重试角色探测。";
-      banner.hidden = false;
+      banner.hidden = !readonly;
     }
   }
 
@@ -317,6 +317,7 @@
   async function loadBackups() {
     const id = state.wf || $("wf-select").value;
     if (!id) { setStatus("先选工作流", true); return; }
+    if (!workflowReady()) return;
     const version = ++backupVersion;
     state.wf = id;
     try {
@@ -350,6 +351,7 @@
     if (state.readOnly) { setStatus(blockedReason() + "，不能还原", true); return; }
     const id = state.wf;
     if (!id || !ts) { setStatus("缺少工作流 id 或备份 ts", true); return; }
+    if (!workflowReady()) return;
     const layer = ($("bk-layer") || {}).value || "auto";
     const msg = "确认从备份还原工作流 " + id + "？\n\n" +
       "备份 ts：" + ts + "\n原因：" + reason + "\n目标层：" + layer +
@@ -456,16 +458,19 @@
 
   async function loadDetail(id) {
     const version = ++detailVersion;
-    state.wf = id || $("wf-select").value;
-    if (!state.wf) return;
+    const target = id || $("wf-select").value;
+    if (!target) { state.wf = ""; state.detailFor = ""; return; }
+    state.wf = target;
+    state.detailFor = "";
     try {
-      const d = await api("/workflow?id=" + encodeURIComponent(state.wf));
-      if (version !== detailVersion) return;
+      const d = await api("/workflow?id=" + encodeURIComponent(target));
+      if (version !== detailVersion || state.wf !== target) return;
+      state.detailFor = target;
       showBox("wf-info", d);
       $("edit-fields").value = JSON.stringify(d.fields || [], null, 2);
       $("edit-defaults").value = JSON.stringify(d.defaults || {}, null, 2);
       $("prompt-slot").value = d.prompt_slot || "";
-      if (state.backupsFor !== state.wf) {
+      if (state.backupsFor !== target) {
         // 切了工作流：上一份备份列表不再属于当前对象，清掉避免还原错 id。
         state.backups = [];
         state.backupsFor = "";
@@ -473,14 +478,14 @@
         if (host) host.innerHTML = "";
         const hint = $("bk-hint");
         if (hint) {
-          hint.textContent = "点「备份」加载 " + state.wf + " 的备份列表" +
+          hint.textContent = "点「备份」加载 " + target + " 的备份列表" +
             (state.readOnly ? "（写权限未解锁）" : "") + "。";
         }
         const box = $("bk-result");
         if (box) { box.hidden = true; box.innerHTML = ""; }
       }
       try {
-        const a = await api("/analyze", { id: state.wf });
+        const a = await api("/analyze", { id: target });
         if (version !== detailVersion) return;
         renderAnalysis(a);
       } catch (e) {
@@ -490,9 +495,21 @@
       }
       const impBox = $("imp-result");
       if (impBox && !impBox.innerHTML) {
-        renderImportResult({ id: state.wf, source: d.source, source_format: d.source_format });
+        renderImportResult({ id: target, source: d.source, source_format: d.source_format });
       }
-    } catch (e) { setStatus(e.message, true); }
+    } catch (e) {
+      if (version !== detailVersion) return;
+      state.detailFor = "";
+      setStatus(e.message, true);
+    }
+  }
+
+  function workflowReady() {
+    if (!state.wf || !state.detailFor || state.detailFor !== state.wf) {
+      setStatus("工作流详情尚未加载完成，请先选择并等待载入完成", true);
+      return false;
+    }
+    return true;
   }
 
   function humanValue(v) {
@@ -785,6 +802,7 @@
 
   async function saveFields() {
     try {
+      if (!workflowReady()) return;
       const fields = JSON.parse($("edit-fields").value);
       const res = await api("/fields", { id: state.wf, fields, prompt_slot: $("prompt-slot").value || null });
       showBox("edit-result", res);
@@ -794,6 +812,7 @@
 
   async function saveDefaults() {
     try {
+      if (!workflowReady()) return;
       const defaults = JSON.parse($("edit-defaults").value);
       const res = await api("/defaults", { id: state.wf, defaults });
       showBox("edit-result", res);
@@ -803,6 +822,7 @@
 
   async function saveNode() {
     try {
+      if (!workflowReady()) return;
       const res = await api("/node", {
         id: state.wf, node: $("node-id").value.trim(), input: $("node-input").value.trim(),
         value: $("node-value").value, target: $("node-target").value,
@@ -814,6 +834,7 @@
 
   async function savePrompt() {
     try {
+      if (!workflowReady()) return;
       const body = { id: state.wf, text: $("prompt-text").value };
       if ($("prompt-node").value.trim()) body.node = $("prompt-node").value.trim();
       else body.slot = $("prompt-slot").value.trim() || undefined;
@@ -827,6 +848,7 @@
 
   async function doValidate() {
     try {
+      if (!workflowReady()) return;
       const params = JSON.parse($("run-params").value || "{}");
       const res = await api("/validate", { id: state.wf, params });
       showBox("run-result", res);
@@ -836,6 +858,7 @@
 
   async function doRun() {
     try {
+      if (!workflowReady()) return;
       const params = JSON.parse($("run-params").value || "{}");
       const res = await api("/run", { id: state.wf, params, validate: true });
       showBox("run-result", res);
@@ -891,7 +914,7 @@
 
   async function saveStyle() {
     try {
-      if (!state.wf) throw new Error("先选工作流");
+      if (!workflowReady()) return;
       const sink = $("style-source").value || (state.styleSinks[0] || {}).plugin;
       if (!sink) throw new Error("没有 style.save 提供者");
       const res = await api("/style/save", { id: state.wf, sink_plugin: sink, title: state.wf });
@@ -930,6 +953,7 @@
     $("wf-select").onchange = () => loadDetail($("wf-select").value);
     $("wf-detail").onclick = () => loadDetail($("wf-select").value);
     $("wf-default").onclick = async () => {
+      if (!workflowReady()) return;
       try { await api("/default", { id: state.wf }); setStatus("已设为默认"); } catch (e) { setStatus(e.message, true); }
     };
     $("wf-backups").onclick = loadBackups;
@@ -952,6 +976,10 @@
   }
 
   async function boot() {
+    // 先绑定界面再探测角色：角色请求失败/延迟时界面仍可操作，写按钮按只读禁用。
+    state.readOnly = true;
+    applyReadOnly();
+    bind();
     state.role = await detectRole();
     // fail-closed：只有明确的 admin 才解锁写操作；viewer 与「角色未知」都按只读处理。
     state.readOnly = state.role !== "admin";
@@ -963,7 +991,6 @@
       else badge.textContent = "角色未知";
       badge.hidden = false;
     }
-    bind();
     loadCaps().catch((e) => setStatus(e.message, true));
     loadWorkflows().catch((e) => setStatus(e.message, true));
   }

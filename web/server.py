@@ -49,6 +49,7 @@ MAX_SETUP_BODY = 2 * 1024 * 1024  # 设置向导（保存）请求体上限 2 MB
 MAX_WORKFLOW_TEXT_BODY = 28 * 1024 * 1024  # 工作流文本上传体上限（20MB 文本 + JSON 转义余量）
 MAX_SETUP_IMPORT_BODY = MAX_WORKFLOW_TEXT_BODY  # 设置向导导入工作流文本上限
 MAX_LOGIN_BODY = 64 * 1024       # 登录表单上限 64 KB
+MAX_PLUGIN_MANAGE_BODY = 64 * 1024  # 插件管理 POST 上限 64 KB
 MAX_CONCURRENCY = 80             # 冷启动 70 并发探针 + 登录/静态留余量；上游仍限 12 槽
 SOCKET_TIMEOUT = 30              # 单连接读写超时（秒）
 
@@ -105,7 +106,10 @@ SMALL_BODY_POST = {"/api/setup/import": MAX_SETUP_IMPORT_BODY, "/api/setup/save"
                    "/api/toolflow/v1/import": MAX_WORKFLOW_TEXT_BODY,
                    "/api/toolflow/v1/analyze": MAX_WORKFLOW_TEXT_BODY,
                    PAIR_EXCHANGE_PATH: MAX_LOGIN_BODY,
-                   GALLERY_TICKET: 256 * 1024}
+                   GALLERY_TICKET: 256 * 1024,
+                   "/api/plugins/disable": MAX_PLUGIN_MANAGE_BODY,
+                   "/api/plugins/enable": MAX_PLUGIN_MANAGE_BODY,
+                   "/api/plugins/uninstall": MAX_PLUGIN_MANAGE_BODY}
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -153,6 +157,7 @@ _req = threading.local()
 _pair_lock = threading.Lock()
 _pair_tokens: dict[str, tuple[float, str]] = {}
 _session_lock = threading.Lock()
+_auth_rotate_lock = threading.Lock()
 _sessions: dict[str, tuple[float, str]] = {}
 SESSION_LIMIT = 512              # 防止静态 token/无 cookie 请求无限累积会话
 
@@ -814,16 +819,7 @@ def _clear_cookie_header() -> str:
     return _cookie_header("", 0)
 
 
-def ensure_auth() -> dict[str, str]:
-    """返回 {token: role}。
-
-    配置里两种写法都认：
-      · 老的单个 `token`（视为 admin）；
-      · `users: [{"name","token","role"}]` —— role 只能是 admin / viewer。
-
-    一个都没有时生成一个 admin token 写回配置。
-    """
-    cfg = config.load()
+def _auth_tokens(cfg: dict) -> dict[str, str]:
     tokens: dict[str, str] = {}
     legacy = str(cfg.get("token") or "").strip()
     if legacy:
@@ -835,14 +831,23 @@ def ensure_auth() -> dict[str, str]:
         role = str(item.get("role") or "viewer").strip().lower()
         if tok and role in ROLES:
             tokens[tok] = role
-
-    if not tokens:
-        tok = secrets.token_urlsafe(12)
-        raw = {k: v for k, v in cfg.items() if not k.startswith("_")}
-        raw["token"] = tok
-        config.save(raw)
-        tokens[tok] = "admin"
     return tokens
+
+
+def ensure_auth() -> dict[str, str]:
+    """返回 {token: role}；缺凭据时原子生成 admin token，已有凭据不写盘。"""
+    cfg = config.load()
+    tokens = _auth_tokens(cfg)
+    if tokens:
+        return tokens
+
+    def mutate(latest: dict) -> None:
+        if _auth_tokens(latest):
+            return
+        latest["token"] = secrets.token_urlsafe(12)
+
+    config.update(mutate)
+    return _auth_tokens(config.load())
 
 
 # 兼容旧调用（外部脚本可能 import 过）
@@ -1026,25 +1031,73 @@ api_setup_import = _legacy_route('POST', '/api/setup/import', 'setup', 'api_setu
 
 @route("GET", "/api/plugins")
 def api_plugins(q):
-    errors = plugins.errors()
-    if getattr(_req, "role", None) != "admin":
-        # viewer 只看到「哪个插件没加载」，traceback 与异常详情留在管理员侧
+    snap = plugins.snapshot()
+    role = plugins.current_role()
+    local_admin = plugins.is_local_admin_context()
+    if role != "admin":
         errors = [
-            {"dir": e.get("dir"), "error": "插件加载失败（详情仅管理员可见）"}
-            for e in errors
+            {
+                "dir": plugins._clean_text(e.get("dir"), 64, "", scrub=True),
+                "error": ("插件加载失败（详情仅管理员可见）" if e.get("error") else ""),
+            }
+            for e in snap["errors"]
         ]
+        catalog = []
+        for item in snap["catalog"]:
+            row = dict(item)
+            if row.get("error"):
+                row["error"] = "插件加载失败（详情仅管理员可见）"
+            catalog.append(row)
+    else:
+        errors = [dict(e) for e in snap["errors"]]
+        catalog = [dict(item) for item in snap["catalog"]]
     return ok(
         {
-            "plugins": plugins.summary(),
-            "local_admin": (plugins.current_role() == "admin" and
-                            plugins.is_loopback(plugins.current_remote())),
-            "can_reset_workers": (plugins.current_role() == "admin" and
-                                  plugins.is_loopback(plugins.current_remote()) and
-                                  any(c.plugin_id == 'meta' for c in plugins.discover())),
-            "panels": plugins.panels(),
+            "plugins": snap["plugins"],
+            "local_admin": local_admin,
+            "can_reset_workers": local_admin and any(c.plugin_id == "meta" for c in plugins.discover()),
+            "panels": snap["panels"],
             "errors": errors,
+            "catalog": catalog,
         }
     )
+
+
+def _require_plugin_admin():
+    if not plugins.is_local_admin_context():
+        raise CliError("forbidden", "仅本机管理员可管理插件。")
+
+
+def _plugin_body(body, *, confirm=False):
+    if not isinstance(body, dict):
+        raise CliError("bad_param", "请求体必须是 JSON 对象")
+    allowed = {"id", "confirm"} if confirm else {"id"}
+    if set(body) - allowed:
+        raise CliError("bad_param", "请求包含未知字段")
+    pid = body.get("id")
+    if not isinstance(pid, str) or not pid:
+        raise CliError("bad_param", "缺少插件 id")
+    if confirm and body.get("confirm") is not True:
+        raise CliError("bad_param", "卸载需要 confirm: true")
+    return pid
+
+
+@route("POST", "/api/plugins/disable")
+def api_plugins_disable(q, body):
+    _require_plugin_admin()
+    return ok(plugins.set_enabled(_plugin_body(body), False))
+
+
+@route("POST", "/api/plugins/enable")
+def api_plugins_enable(q, body):
+    _require_plugin_admin()
+    return ok(plugins.set_enabled(_plugin_body(body), True))
+
+
+@route("POST", "/api/plugins/uninstall")
+def api_plugins_uninstall(q, body):
+    _require_plugin_admin()
+    return ok(plugins.uninstall(_plugin_body(body, confirm=True)))
 
 
 @route("GET", "/api/me")
@@ -1138,19 +1191,18 @@ def api_auth_rotate(q):
     """
     if getattr(_req, "role", None) != "admin":
         return err("forbidden", "只有管理员可以轮换 token", status=403)
-    cfg = config.load()
-    raw = {k: v for k, v in cfg.items() if not k.startswith("_")}
-    new_token = secrets.token_urlsafe(24)
-    raw["token"] = new_token
-    config.save(raw)
+    with _auth_rotate_lock:
+        new_token = secrets.token_urlsafe(24)
+        config.update(lambda cfg: cfg.__setitem__("token", new_token))
 
-    # 重新加载 token 映射，并吊销所有内存会话（旧 cookie 立即失效）
-    Handler.tokens = ensure_auth()
-    Handler.token = new_token
-    _clear_sessions()
-    session = _new_session("admin")
+        # 重新加载 token 映射，并吊销所有内存会话（旧 cookie 立即失效）
+        Handler.tokens = ensure_auth()
+        Handler.token = new_token
+        _clear_sessions()
+        session = _new_session("admin")
     payload = json.dumps(
-        {"ok": True, "data": {"token": new_token, "warning": "旧 token 与现有会话已失效"},
+        {"ok": True, "data": {"token": new_token,
+                              "warning": "旧 token 与现有会话已失效（users 列表凭据保持不变）"},
          "error": None},
         ensure_ascii=False,
     ).encode("utf-8")
@@ -1192,23 +1244,26 @@ def api_monitor(q):
 
 @route("POST", "/api/config")
 def api_config(q, body):
-    cfg = config.load()
-    raw = {k: v for k, v in cfg.items() if not k.startswith("_")}
     allowed = ("dev_mode", "lora_manager")
-    for k in allowed:
-        if k in body:
-            raw[k] = body[k]
-    # 默认工作流：允许从面板切换，校验必须已注册
-    if "default_workflow" in body:
-        wf = str(body["default_workflow"] or "").strip()
-        if wf and wf not in registry.load_all():
-            return err("workflow_not_found", f"没有注册名为 {wf} 的工作流",
-                       hint="先 `wf list` 看有哪些，或 `wf import` 导入。")
-        raw["default_workflow"] = wf
-    p = config.save(raw)
+    changes = {k: body[k] for k in allowed if k in body}
+    has_default = "default_workflow" in body
+    default_wf = str(body.get("default_workflow") or "").strip() if has_default else ""
+    # 先校验再进入 config.update，避免持有 config 锁时再取 registry 锁（防死锁）。
+    if has_default and default_wf and default_wf not in registry.load_all():
+        return err("workflow_not_found", f"没有注册名为 {default_wf} 的工作流",
+                   hint="先 `wf list` 看有哪些，或 `wf import` 导入。")
+
+    def mutate(cfg):
+        for key, value in changes.items():
+            cfg[key] = value
+        if has_default:
+            cfg["default_workflow"] = default_wf
+
+    p = config.update(mutate)
+    cfg = config.load()
     return ok({"saved": str(p),
-               "config": {**{k: raw.get(k) for k in allowed},
-                          "default_workflow": raw.get("default_workflow")}})
+               "config": {**{k: cfg.get(k) for k in allowed},
+                          "default_workflow": cfg.get("default_workflow")}})
 
 
 @route("GET", "/api/update/status")
@@ -1914,7 +1969,13 @@ class Handler(BaseHTTPRequestHandler):
         limit = SMALL_BODY_POST.get(parsed.path, MAX_BODY)
         if length > limit:
             self.close_connection = True
-            self._send(err("bad_param", f"请求体过大（上限 {limit // 1024 // 1024} MB）", status=413))
+            if limit >= 1024 * 1024:
+                shown = f"{limit // 1024 // 1024} MB"
+            elif limit >= 1024:
+                shown = f"{limit // 1024} KB"
+            else:
+                shown = f"{limit} B"
+            self._send(err("bad_param", f"请求体过大（上限 {shown}）", status=413))
             return
         raw = self.rfile.read(length) if length > 0 else b""
         if not raw:

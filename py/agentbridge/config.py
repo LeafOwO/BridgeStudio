@@ -62,6 +62,7 @@ DEFAULTS: dict = {
     "image_grace_sec": 10,
     # 运行时数据目录（留空 = 自动选）
     "data_dir": "",
+    "disabled_plugins": [],
 }
 
 _DERIVED = {

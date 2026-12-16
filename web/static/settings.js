@@ -1,15 +1,15 @@
 // ---------- 插件 / 网络 ----------
-// 28 个顶层插件分两组展示：13 个核心底座模块 + 15 个扩展工作台（标题按实际行数生成）。
-const CORE_PLUGIN_IDS = new Set(['studio','setup','workflow','toolflow','prompt','style','preset','lora','batch','run','queue','models','status']);
+// 分组由 manifest 的 group 字段驱动（core / 缺省 extension），未来新插件自动归组。
 async function loadExtras(){
   try{
     const p=await api('/api/plugins');
     const box=$('#pluginBox');
     box.replaceChildren();
     const plugins = Array.isArray(p.plugins) ? p.plugins : [];
+    const isCore = x => x.group === 'core';
     const groups = [
-      [`核心底座模块（${plugins.filter(x => CORE_PLUGIN_IDS.has(x.id)).length}）`, x => CORE_PLUGIN_IDS.has(x.id)],
-      [`扩展工作台（${plugins.filter(x => !CORE_PLUGIN_IDS.has(x.id)).length}）`, x => !CORE_PLUGIN_IDS.has(x.id)]
+      [`核心底座模块（${plugins.filter(isCore).length}）`, isCore],
+      [`扩展工作台（${plugins.filter(x => !isCore(x)).length}）`, x => !isCore(x)]
     ];
     for (const [label, match] of groups){
       const rows = plugins.filter(match);
@@ -168,7 +168,9 @@ if(updateProjectBtn) updateProjectBtn.onclick = openProjectPage;
 // 等宿主完成面板注册；只用本机权限信号，不查询插件的账号接口。
 function renderPanelSettings(panels, localAdmin){
   const card=$('#civitaiAccountCard'), open=$('#openCivitaiAccount');
-  card.hidden=!panels.some(p=>p.id==='civitai_hub');
+  if(!card || !open) return;
+  const list = Array.isArray(panels) ? panels : [];
+  card.hidden=!list.some(p=>p.id==='civitai_hub');
   const local=location.protocol==='http:' && ['localhost','127.0.0.1','[::1]'].includes(location.hostname);
   open.hidden=card.hidden || !local || !localAdmin;
   open.onclick=open.hidden ? null : ()=>sendToPanel('civitai_hub','openAccount',{type:'bridge.civitai.account'});
@@ -214,10 +216,12 @@ async function loadConfig(){
     const sel = $('#defWfSel');
     const cur = s.default_workflow || '';
     sel.innerHTML = '<option value="">（不设默认）</option>' + (r.workflows || [])
-      .filter(w => w.prompt_slot)
       .map(w => `<option value="${esc(w.id)}"${w.id === cur ? ' selected' : ''}>`
         + `${esc(w.name || w.id)}${w.source === 'builtin' ? ' · 内置' : ' · ' + esc(SRC_LABEL[w.source] || w.source || '')}`
-        + `</option>`).join('');
+        + `${w.prompt_slot ? '' : ' · 无提示词槽位'}`
+        + `</option>`).join('') +
+      (cur && !(r.workflows || []).some(w => w.id === cur)
+        ? `<option value="${esc(cur)}" selected>${esc(cur)} · 当前配置（未列出）</option>` : '');
     $('#defWfHint').innerHTML = cur
       ? `当前默认：<b>${esc(cur)}</b>。自定义工作流描述可放在 <code>workflows/custom/</code>，同名 id 会覆盖内置/用户层（优先级最高）。`
       : `打开面板时默认选它。当前公开包不内置工作流；请先导入或注册工作流，自定义可放在 <code>workflows/custom/</code>。`;
@@ -293,6 +297,23 @@ $('#lmToggle').onchange = async e => {
 const FE_TYPES = ['text','textarea','int','float','bool','select','seed','loras','image'];
 let feFields = [];
 let feSlot = null;
+let feLoadedWf = null;
+let feLoadSeq = 0;
+
+function feResetState(message){
+  feFields = [];
+  feSlot = null;
+  feLoadedWf = null;
+  const rows = $('#feRows'); if(rows) rows.innerHTML = '';
+  const save = $('#feSave'); if(save) save.disabled = true;
+  const msg = $('#feMsg'); if(msg && message !== undefined) msg.textContent = message;
+}
+
+function feWfChanged(){
+  const wf = $('#feWf').value;
+  feLoadSeq += 1;
+  feResetState(wf ? '工作流已切换，尚未载入：请点“载入”后再编辑/保存。' : '先选工作流并点“载入”。');
+}
 
 async function feLoadWfList(){
   try{
@@ -301,20 +322,36 @@ async function feLoadWfList(){
     const sel = $('#feWf');
     const cur = sel.value;
     sel.innerHTML = list.map(w=>`<option value="${esc(w.id)}">${esc(w.name||w.id)}</option>`).join('');
-    if(cur) sel.value = cur;
+    if(feLoadedWf){
+      if(list.some(w=>w.id===feLoadedWf) && sel.value !== feLoadedWf){
+        sel.value = feLoadedWf;
+      }else if(!list.some(w=>w.id===feLoadedWf)){
+        feResetState('已载入的工作流不在列表中，请重新选择并载入。');
+      }
+    }else if(cur){
+      sel.value = cur;
+    }
   }catch(e){ $('#feMsg').textContent = '工作流列表加载失败：' + (e && e.message ? e.message : e); }
 }
 
 async function feLoad(){
   const wf = $('#feWf').value;
   if(!wf) return;
+  const seq = ++feLoadSeq;
+  $('#feMsg').textContent = '载入中…';
   try{
     const d = await api('/api/workflow/fields?id='+encodeURIComponent(wf));
+    if(seq !== feLoadSeq || $('#feWf').value !== wf) return;
     feFields = (d.fields||[]).map(f=>({...f}));
     feSlot = d.prompt_slot || null;
+    feLoadedWf = wf;
     feRender();
+    $('#feSave').disabled = false;
     $('#feMsg').textContent = `${feFields.length} 个字段；prompt_slot = ${feSlot||'（未设置）'}`;
-  }catch(e){ $('#feMsg').textContent = '载入失败：'+e.message; }
+  }catch(e){
+    if(seq !== feLoadSeq) return;
+    feResetState('载入失败：'+e.message);
+  }
 }
 
 function feRender(){
@@ -350,6 +387,12 @@ function feRender(){
 async function feSave(){
   const wf = $('#feWf').value;
   if(!wf) return toast('先选工作流');
+  if(!feLoadedWf || wf !== feLoadedWf){
+    const msg = '当前工作流尚未载入，已取消保存：请先点“载入”，避免把其他工作流的字段写到这里。';
+    $('#feMsg').textContent = msg;
+    toast('先载入当前工作流的字段');
+    return;
+  }
   const fields = feFields.filter(f => (f.key||'').trim());
   try{
     await api('/api/workflow/fields', {method:'POST', body: JSON.stringify({
@@ -362,12 +405,23 @@ async function feSave(){
 }
 
 $('#feLoad').onclick = feLoad;
-$('#feAdd').onclick = () => { feFields.push({key:'', type:'text', node:'', input:''}); feRender(); };
+$('#feAdd').onclick = () => {
+  if(!feLoadedWf || $('#feWf').value !== feLoadedWf){ toast('先载入当前工作流的字段'); return; }
+  feFields.push({key:'', type:'text', node:'', input:''}); feRender();
+};
 $('#feSave').onclick = feSave;
+$('#feWf').onchange = feWfChanged;
+feResetState('先选择工作流并点“载入”，再编辑/保存字段。');
 $('#feOpenToolflow').onclick = () => {
-  if (window.agentBridgePanels && typeof window.agentBridgePanels.open === 'function') {
-    window.agentBridgePanels.open('toolflow');
-  } else if (window.BridgeSDK && window.BridgeSDK.safeOpen) {
+  const panels = window.agentBridgePanels;
+  const okApi = panels && typeof panels.list === 'function' && typeof panels.open === 'function';
+  if (okApi) {
+    if (typeof panels.ready === 'function' && !panels.ready()) return toast('插件列表尚未加载完成，请稍后重试');
+    if (!panels.list().some(p => p.id === 'toolflow')) return toast('该插件未加载，请查看状态页');
+    if (panels.open('toolflow') === false) return toast('该插件未加载，请查看状态页');
+    return;
+  }
+  if (window.BridgeSDK && typeof window.BridgeSDK.safeOpen === 'function') {
     window.BridgeSDK.safeOpen('/plugin/toolflow/');
   } else {
     window.open('/plugin/toolflow/', '_blank', 'noopener,noreferrer');

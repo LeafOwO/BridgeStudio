@@ -22,7 +22,9 @@ async function saveEntry() {
     } : null);
     if (!entry || !entry.id) throw new ApiError({ code: 'BAD_RESPONSE', message: '保存成功但没拿到条目 id', status: 0 });
     if (entry.chars == null && entry.length == null) entry.length = String(text).length;
-    entry.favorite = false;
+    var duplicate = !!(data && data.added === false);
+    // 重复保存只定位已有条目：不能拿新建状态的 favorite=false 覆盖原收藏/标注。
+    if (!duplicate) entry.favorite = false;
     S.textCache[entry.id] = text;
     S.entries = C.upsertEntry(S.entries, entry, 'top');
     if (!data || data.added !== false) {
@@ -30,15 +32,21 @@ async function saveEntry() {
     }
     $('#composeText').value = '';
     setText($('#composeCount'), '0 字');
-    setText($('#composeMsg'), (data && data.added === false ? '已存在，已定位到 ' : '已保存 ') + entry.id);
-    renderEntries();
-    selectEntry(entry.id);
+    setText($('#composeMsg'), (duplicate ? '已存在，已定位到 ' : '已保存 ') + entry.id);
+    if (S.scope === 'favorites') {
+      // 收藏视图以服务端过滤结果为准：未收藏的新条目不应残留，重复条目按原收藏状态显示。
+      await loadEntries(true, entriesQuery());
+      if (S.entries.some(function (e) { return String(e.id) === String(entry.id); })) await selectEntry(entry.id);
+    } else {
+      renderEntries();
+      selectEntry(entry.id);
+    }
     if (S.libraries.length) {
       var lib = S.libraries.filter(function (l) { return l.id === S.libId; })[0];
       if (lib && (!data || data.added !== false)) lib.count = (Number(lib.count) || 0) + 1;
       renderLibraries();
     }
-    toast('已保存 ' + entry.id);
+    toast((duplicate ? '已存在，已定位到 ' : '已保存 ') + entry.id);
   } catch (e) {
     setText($('#composeMsg'), '保存失败：' + e.message);
   } finally {
@@ -85,6 +93,7 @@ async function toggleFavorite(entryId) {
     entry.favorite = next;
     syncFavorites([entry]);
     renderEntries();
+    if (S.scope === 'favorites' && !entry.favorite) await loadEntries(true, entriesQuery());
     toast((next ? '已收藏 ' : '已取消收藏 ') + id);
   } catch (e) {
     toast('收藏失败：' + e.message);
@@ -354,21 +363,30 @@ async function saveDataRoot() {
 async function saveSettings() {
   if (!S.settingsWritable || !S.canWrite) { toast('当前不可写'); return; }
   var patch = {};
+  var invalid = '';
   document.querySelectorAll('#settingsRows [data-setting-key]').forEach(function (input) {
     var key = input.dataset.settingKey;
     if (input.type === 'checkbox') patch[key] = input.checked;
     else if (input.type === 'number') {
-      var n = Number(input.value);
-      if (isFinite(n)) patch[key] = n;
-    } else if (input.value !== '') patch[key] = input.value;
+      var raw = String(input.value == null ? '' : input.value).trim();
+      if (raw === '') { patch[key] = null; return; }
+      var n = Number(raw);
+      if (!isFinite(n)) { invalid = key; return; }
+      patch[key] = n;
+    } else {
+      // 空字符串也是有效值（用于清空 scan_dirs / default_workflow / default_aspect 等）。
+      patch[key] = String(input.value == null ? '' : input.value);
+    }
   });
+  if (invalid) { setText($('#settingsMsg'), '保存失败：' + invalid + ' 必须是数字'); toast('设置保存失败：数值不合法'); return; }
   if (!Object.keys(patch).length) { toast('没有改动'); return; }
   setText($('#settingsMsg'), '保存中…');
   try {
-    await request('settings', { method: 'POST', body: patch });
+    var saved = await request('settings', { method: 'POST', body: patch });
+    S.settings = (saved && typeof saved === 'object') ? saved : Object.assign({}, S.settings || {}, patch);
     setText($('#settingsMsg'), '已保存');
-    S.settings = Object.assign({}, S.settings || {}, patch);
     toast('设置已保存');
+    renderSettings();
   } catch (e) {
     setText($('#settingsMsg'), '保存失败：' + e.message);
   }

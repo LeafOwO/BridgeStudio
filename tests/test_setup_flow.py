@@ -262,6 +262,63 @@ class SetupFlowTests(unittest.TestCase):
                 setup.import_upload('{"nodes": []}', filename='broken.json')
         self.assertEqual(list(tmp_dir.glob('*.json')), [])
 
+    def test_api_setup_scan_uses_detected_dir_when_comfy_empty(self):
+        api = self.setup_web_api
+        detected = str(self.base / 'DetectedComfyUI')
+        explicit = str(self.base / 'ExplicitComfyUI')
+        scans = []
+
+        class ScanWeb(FakeWeb):
+            def __init__(self, comfy=''):
+                self.comfy = comfy
+
+            def first(self, q, key):
+                return self.comfy if key == 'comfy_dir' else ''
+
+            def upstream(self, fn):
+                return []
+
+        def report(d):
+            scans.append(('workflows', d))
+            return {'items': [{'path': 'x.json'}], 'truncated': False,
+                    'scanned': 1, 'limit': 2000, 'read_bytes': 10, 'cached': False}
+
+        def loras(d):
+            scans.append(('loras', d))
+            return {'exists': True, 'path': 'x', 'count': 1, 'dirs': []}
+
+        with patch.object(setup, 'detect_comfy', return_value=[{'path': detected, 'source': '磁盘扫描'}]), \
+                patch.object(setup, 'scan_workflows_report', side_effect=report), \
+                patch.object(setup, 'scan_loras', side_effect=loras), \
+                plugins.request_context('admin', '127.0.0.1'):
+            status, body = api.api_setup_scan(ScanWeb(), {})
+        self.assertEqual(status, 200)
+        self.assertEqual(scans, [('workflows', detected), ('loras', detected)])
+        self.assertEqual([d['path'] for d in body['data']['comfy_dirs']], [detected])
+        self.assertEqual(body['data']['workflows'], [{'path': 'x.json'}])
+        self.assertEqual(body['data']['loras']['count'], 1)
+
+        scans.clear()
+        with patch.object(setup, 'detect_comfy') as detect, \
+                patch.object(setup, 'scan_workflows_report', side_effect=report), \
+                patch.object(setup, 'scan_loras', side_effect=loras), \
+                plugins.request_context('admin', '127.0.0.1'):
+            status, body = api.api_setup_scan(ScanWeb(explicit), {})
+        self.assertEqual(status, 200)
+        detect.assert_not_called()
+        self.assertEqual(scans, [('workflows', explicit), ('loras', explicit)])
+        self.assertEqual(body['data']['comfy_dirs'][0]['source'], 'specified')
+
+        scans.clear()
+        with patch.object(setup, 'detect_comfy', return_value=[]), \
+                patch.object(setup, 'scan_workflows_report', side_effect=report), \
+                patch.object(setup, 'scan_loras', side_effect=loras), \
+                plugins.request_context('admin', '127.0.0.1'):
+            status, body = api.api_setup_scan(ScanWeb(), {})
+        self.assertEqual(status, 200)
+        self.assertEqual(scans, [('workflows', None), ('loras', None)])
+        self.assertEqual(body['data']['comfy_dirs'], [])
+
     def test_api_setup_import_text_rejects_non_loopback(self):
         api = self.setup_web_api
         web = FakeWeb()

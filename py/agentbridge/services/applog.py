@@ -30,10 +30,7 @@ def enabled() -> bool:
 
 
 def set_enabled(on: bool) -> dict:
-    cfg = config.load()
-    raw = {k: v for k, v in cfg.items() if not k.startswith("_")}
-    raw["dev_mode"] = bool(on)
-    saved = config.save(raw)
+    saved = config.update(lambda cfg: cfg.__setitem__("dev_mode", bool(on)))
     write("info", "dev", f"dev_mode set to {bool(on)}")
     return {"dev_mode": bool(on), "config": str(saved)}
 

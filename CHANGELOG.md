@@ -1,5 +1,13 @@
 # 版本变更
 
+## 0.21.1
+
+- 设置页新增「插件管理」：展示已加载/已关闭/加载失败插件、简短简介、版本与分组（manifest 可选 `description` / `homepage` / `group` / `author`）；支持本机管理员查看详情、关闭/启用/重试、卸载归档（可恢复）与跳转插件库；关闭后插件不加载、不注册能力/路由/面板/钩子/worker，不影响其他插件。
+- 后端：新增 `GET /api/plugins` 的 `catalog` 与三条管理 POST（本机管理员 + 严格请求体 + 64 KiB 上限）；定向单插件加载/退役；插件目录与 manifest 有界校验、卸载阶段化安全移动与回滚；配置写入改为 `config.update` 原子修改；`worker.py` 关闭并发/失败重试加固；13 个核心插件 manifest 标记 `group: core`。
+- 前端：新增 `web/static/plugin-manage.js`、设置页卡片与详情 dialog；`panel.js` 导出 `refresh()` / `ready()` 并稳健处理失败/空列表/旧入口；面板入口统一提示未加载；`settings.js` 按 manifest 分组。
+- 回归：新增 `tests/test_plugin_management.py`、`tests/plugin-manage-ui.test.cjs` 并登记发行白名单；文档新增 `docs/plugin-management.md`。
+- 修复实机 UI 回归 QA-001~QA-011 与相关静态问题：设置向导/配置优先级、默认工作流下拉、LoRA 预设校验与应用、抽取器重复收藏/设置、字段编辑器状态、面板入口与 previz/toolflow 边界等。
+
 ## 0.21.0
 
 - 新增**试验版**插件 `previz`（构图预演 1.0.0，最低宿主 0.21.0）：全量并入 Frustum 3D 视锥预演工具包——27 种投影与 A/B 矢量混合、21 个视角/快捷投影预设、3D 场景与 26 关节人偶、32 套姿势库＋9 个快捷姿势、自由摆姿、2D 排版框、参考底图、主光源（补齐形状/强度/硬度/色温控件）、MOSS Layout 编译（保留 UI `compileLayout` 与 CLI/API 诊断 `compile` 双入口）、PNG 四通道/SVG/AI 提示词导出、v4 工程库并兼容导入 v3、`previz-pack/1` 用户扩展库（自定义姿势/视角/场景与分类）与 241 个原 UI 控件/全部键盘鼠标交互。

@@ -100,6 +100,9 @@ class StoreSettingsMixin:
             current = dict(base)
             for key, value in patch.items():
                 if key == "page_size":
+                    if value is None or (isinstance(value, str) and not value.strip()):
+                        current[key] = DEFAULT_SETTINGS["page_size"]
+                        continue
                     try:
                         n = int(value)
                     except (TypeError, ValueError):

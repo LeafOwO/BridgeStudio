@@ -1,6 +1,13 @@
 // ---------- LoRA ----------
+function loraWeightValue(value, fallback=0){
+  if(value === '' || value === null || value === undefined) return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 async function loadStack(wf){
   state.loraWf = wf;
+  if(!Array.isArray(state.stack)) state.stack = [];
   $('#stack').replaceChildren();
   await writes;
   if(wf!==state.loraWf) return;
@@ -17,17 +24,23 @@ async function loadStack(wf){
     return;
   }
   if(wf!==state.loraWf) return;
-  state.stack = (d.items||[]).map(x => ({
-    name: x.name,
-    strength: parseFloat(x.strength) || 0,
-    active: x.active !== false
-  }));
+  state.stack = (d.items||[]).map(x => {
+    const strength = loraWeightValue(x.strength, 0);
+    const clipSource = x.clipStrength !== undefined && x.clipStrength !== null ? x.clipStrength : x.strength;
+    return {
+      name: x.name,
+      strength,
+      clipStrength: loraWeightValue(clipSource, strength),
+      active: x.active !== false
+    };
+  });
   renderStack();
   loadPresets('lora', wf);
 }
 
 function renderStack(){
   const host = $('#stack');
+  if(!Array.isArray(state.stack)) state.stack = [];
   $('#stackCount').textContent = state.stack.length + ' 个';
   if(!state.stack.length){ host.innerHTML = '<div class="hint">空栈</div>'; return; }
   host.innerHTML = state.stack.map((it,i) =>
@@ -35,7 +48,8 @@ function renderStack(){
        <span class="drag" style="cursor:grab;color:var(--dim);padding:0 2px">⠿</span>
        <input type="checkbox" data-role="active" ${it.active?'checked':''} style="width:auto">
        <span class="nm" title="${esc(it.name)}" style="${it.active?'':'opacity:.45'}">${esc(it.name)}</span>
-       <input type="number" data-role="strength" value="${it.strength}" step="0.05" style="width:68px">
+       <label class="st">Model<input type="number" data-role="strength" aria-label="Model 权重" value="${esc(it.strength ?? '')}" step="0.05" style="width:68px;display:block"></label>
+       <label class="st">CLIP<input type="number" data-role="clipStrength" aria-label="CLIP 权重" value="${esc(it.clipStrength ?? '')}" step="0.05" style="width:68px;display:block"></label>
        <button class="x" data-role="del">✕</button>
      </div>`).join('');
   host.querySelectorAll('.loraitem').forEach(el => {
@@ -43,9 +57,15 @@ function renderStack(){
     el.querySelector('[data-role=active]').onchange = e => {
       state.stack[i].active = e.target.checked; renderStack(); saveStack();
     };
-    el.querySelector('[data-role=strength]').onchange = e => {
-      state.stack[i].strength = parseFloat(e.target.value) || 0; saveStack();
-    };
+    for(const role of ['strength','clipStrength']){
+      el.querySelector(`[data-role=${role}]`).onchange = e => {
+        if(!setStackWeight(i, role, e.target.value)){
+          e.target.value = String(state.stack[i][role] ?? '');
+          return;
+        }
+        saveStack();
+      };
+    }
     el.querySelector('[data-role=del]').onclick = () => {
       state.stack.splice(i,1); renderStack(); saveStack();
     };
@@ -63,11 +83,43 @@ function renderStack(){
   });
 }
 
+function stackPayload(items){
+  if(!Array.isArray(items)) throw new Error('LoRA 栈格式不正确');
+  if(items.length > 128) throw new Error('LoRA 栈条数不合法（最多 128 条）');
+  return items.map(it => {
+    const strength = Number(it.strength);
+    const clip = Number(it.clipStrength);
+    if(!Number.isFinite(strength) || !Number.isFinite(clip)) throw new Error('LoRA 权重必须是有限数值');
+    return {name: it.name, strength, clipStrength: clip, active: it.active !== false};
+  });
+}
+
+function setStackWeight(i, role, raw){
+  const item = state.stack && state.stack[i];
+  if(!item) return false;
+  const text = String(raw ?? '').trim();
+  const n = text === '' ? NaN : Number(text);
+  if(!Number.isFinite(n)){
+    toast('LoRA 权重必须是有限数值');
+    return false;
+  }
+  item[role] = n;
+  return true;
+}
+
 let writes = Promise.resolve();
 function saveStack(){
   const workflow = state.loraWf;
-  if(!workflow) return;
-  const body = JSON.stringify({workflow, action:'stack', items:state.stack});
+  if(!workflow) return Promise.resolve();
+  let items;
+  try{
+    items = stackPayload(state.stack);
+  }catch(e){
+    $('#savedState').textContent = '未保存';
+    toast(e.message);
+    return Promise.resolve();
+  }
+  const body = JSON.stringify({workflow, action:'stack', items});
   $('#savedState').textContent = '保存中…';
   const pending = writes.then(()=>api('/api/lora', {method:'POST', body}));
   const settled = pending.then(()=>{
@@ -105,7 +157,8 @@ async function searchLora(){
   }).join('') || '<div class="hint">没找到</div>';
   $('#loraResults').querySelectorAll('button[data-name]').forEach(b => {
     b.onclick = async () => {
-      state.stack.push({name: b.dataset.name, strength: 0.7, active: true});
+      if(!Array.isArray(state.stack)) state.stack = [];
+      state.stack.push({name: b.dataset.name, strength: 0.7, clipStrength: 0.7, active: true});
       renderStack(); await saveStack(); await searchLora();
       toast('已添加 ' + b.dataset.name);
     };
@@ -161,17 +214,27 @@ async function loadPresets(kind, wf){
   const requestId = kind==='prompt' ? ++promptPresetRequest : ++loraPresetRequest;
   const current = () => kind==='prompt' ? requestId===promptPresetRequest : requestId===loraPresetRequest;
   const sel = kind === 'lora' ? '#loraPresetSel' : '#promptPresetSel';
+  const applySel = kind === 'lora' ? '#loraPresetApply' : '#promptPresetApply';
   try{
-    const d = await api('/api/presets?type=' + kind + (wf && kind==='lora' ? '&wf=' + encodeURIComponent(wf) : ''));
+    const d = await api('/api/presets?type=' + kind + (wf ? '&wf=' + encodeURIComponent(wf) : ''));
     if(!current()) return;
     const items = d.items || [];
     $(sel).innerHTML = items.length
       ? items.map(p => `<option value="${esc(p.name)}">${esc(p.name)}${p.workflow?' · '+esc(p.workflow):''}</option>`).join('')
       : '<option value="">（没有预设）</option>';
+    const applyBtn = $(applySel);
+    if(applyBtn){
+      const hasWf = wf === undefined || wf === null
+        ? (typeof state !== 'undefined' && !!currentWf(kind))
+        : !!wf;
+      applyBtn.disabled = !items.length || !hasWf;
+    }
     if(kind==='prompt') attachPromptTools(items);
   }catch(e){
     if(!current()) return;
     $(sel).innerHTML = '<option value="">（加载失败）</option>';
+    const applyBtn = $(applySel);
+    if(applyBtn) applyBtn.disabled = true;
     if(kind==='prompt' && $('#promptNotes')) $('#promptNotes').replaceChildren();
   }
 }
@@ -195,7 +258,7 @@ async function savePreset(kind){
   }
   await api('/api/presets', {method:'POST', body: JSON.stringify(body)});
   toast('已保存预设 ' + name);
-  loadPresets(kind, null);
+  await loadPresets(kind, currentWf(kind));
 }
 
 async function applyPreset(kind){
@@ -203,18 +266,29 @@ async function applyPreset(kind){
   const name = $(sel).value;
   if(!name) return toast('没有可用的预设');
   const wf = currentWf(kind);
+  if(!wf) return toast('先选工作流');
   const r = await api('/api/presets', {method:'POST', body: JSON.stringify({type:kind, action:'apply', name, workflow:wf})});
+  let warning = '';
   if(kind === 'lora'){
     await loadStack(wf);
-  }else if(r.preset){
+    if(state.wf === wf){
+      try{ await refreshWfDetail(); }catch(e){ /* 已应用；详情刷新失败不阻断 */ }
+    }
+  }else if(r.preset && state.wf === wf){
     $('#positive').value = r.preset.positive || '';
     $('#negative').value = r.preset.negative || '';
     Object.entries(r.preset.params || {}).forEach(([k,v]) => {
       const el = fieldFor(k);
       if(el) setField(el,v);
     });
+    try{
+      const d = await api('/api/workflows?id=' + encodeURIComponent(wf));
+      if(state.wf === wf && d && d.id === wf) state.detail = d;
+    }catch(e){
+      warning = e.message;
+    }
   }
-  toast('已应用 ' + name);
+  toast(warning ? `已应用 ${name}（刷新工作流详情失败：${warning}）` : `已应用 ${name}`);
 }
 
 async function deletePreset(kind){

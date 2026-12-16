@@ -1,7 +1,31 @@
 """HTTP adapters for lora; the host owns access checks and legacy URLs."""
 from __future__ import annotations
 
+import math
+
 from agentbridge import config, registry
+
+_MISSING = object()
+
+
+def _weight(web, raw, label):
+    """校验有限数值权重：异常值一律 400，不把 500 留给调用方。"""
+    if raw is None or isinstance(raw, bool):
+        return None, web.err("bad_param", f"{label}必须是有限数值")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None, web.err("bad_param", f"{label}必须是有限数值")
+    if not math.isfinite(value):
+        return None, web.err("bad_param", f"{label}必须是有限数值")
+    return value, None
+
+
+def _old_clip(web, old):
+    if old is None:
+        return None, None
+    raw = old.get("clipStrength", old.get("strength", 1.0))
+    return _weight(web, raw, "LoRA CLIP 权重")
 
 
 def api_lora(web, q):
@@ -19,7 +43,12 @@ def api_lora(web, q):
             "backend": spec.get("lora_backend") or "auto",
             "source": source,
             "items": [
-                {"name": e.get("name"), "strength": e.get("strength"), "active": e.get("active", True)}
+                {
+                    "name": e.get("name"),
+                    "strength": e.get("strength"),
+                    "clipStrength": e.get("clipStrength", e.get("strength")),
+                    "active": e.get("active", True),
+                }
                 for e in entries
             ],
         }
@@ -32,7 +61,6 @@ def api_lora_set(web, q, body):
     wf = body.get("workflow")
     action = body.get("action")
     name = body.get("name")
-    strength = body.get("strength", 1.0)
     if not wf or not action:
         return web.err("bad_param", "workflow 和 action 必填")
 
@@ -55,18 +83,82 @@ def api_lora_set(web, q, body):
     key = lambda e: str(e.get("name", "")).strip().lower()  # noqa: E731
 
     if action == "stack":
-        items = body.get("items") or []
-        entries = [
-            registry._lora_entry(e["name"], float(e.get("strength", 1.0)))
-            | {"active": bool(e.get("active", True))}
-            for e in items
-            if e.get("name")
-        ]
+        items = body.get("items")
+        if not isinstance(items, list):
+            return web.err("bad_param", "items 必须是数组")
+        old_by_key = {key(e): e for e in entries}
+        rebuilt = []
+        for item in items:
+            if not isinstance(item, dict):
+                return web.err("bad_param", "LoRA 条目必须是对象")
+            raw_name = item.get("name")
+            if not raw_name:
+                continue
+            item_name = str(raw_name)
+            old = old_by_key.get(item_name.strip().lower())
+            if "strength" in item:
+                strength, error = _weight(web, item.get("strength"), "LoRA 权重")
+                if error:
+                    return error
+            elif old is not None:
+                strength, error = _weight(web, old.get("strength", 1.0), "LoRA 权重")
+                if error:
+                    return error
+            else:
+                strength = 1.0
+            clip_raw = _MISSING
+            if "clipStrength" in item:
+                clip_raw = item.get("clipStrength")
+            elif "clip_strength" in item:
+                clip_raw = item.get("clip_strength")
+            if clip_raw is not _MISSING and clip_raw is not None:
+                clip, error = _weight(web, clip_raw, "LoRA CLIP 权重")
+                if error:
+                    return error
+            elif old is not None:
+                clip, error = _old_clip(web, old)
+                if error:
+                    return error
+            else:
+                clip = None
+            entry = registry._lora_entry(item_name, strength, clip)
+            entry["active"] = bool(item.get("active", True))
+            rebuilt.append(entry)
+        entries = rebuilt
     elif action == "add":
-        entries = [e for e in entries if key(e) != str(name).strip().lower()]
-        entries.append(registry._lora_entry(name, float(strength)))
+        target_key = str(name or "").strip().lower()
+        if not target_key:
+            return web.err("bad_param", "name 必填")
+        old = next((e for e in entries if key(e) == target_key), None)
+        if "strength" in body:
+            strength, error = _weight(web, body.get("strength"), "LoRA 权重")
+            if error:
+                return error
+        elif old is not None:
+            strength, error = _weight(web, old.get("strength", 1.0), "LoRA 权重")
+            if error:
+                return error
+        else:
+            strength = 1.0
+        clip_raw = _MISSING
+        if "clipStrength" in body:
+            clip_raw = body.get("clipStrength")
+        elif "clip_strength" in body:
+            clip_raw = body.get("clip_strength")
+        if clip_raw is not _MISSING and clip_raw is not None:
+            clip, error = _weight(web, clip_raw, "LoRA CLIP 权重")
+            if error:
+                return error
+        elif old is not None:
+            clip, error = _old_clip(web, old)
+            if error:
+                return error
+        else:
+            clip = None
+        entries = [e for e in entries if key(e) != target_key]
+        entries.append(registry._lora_entry(str(name), strength, clip))
     elif action == "remove":
-        entries = [e for e in entries if key(e) != str(name).strip().lower()]
+        entries = [e for e in entries if key(e) != str(name or "").strip().lower()]
     elif action == "clear":
         entries = []
     else:

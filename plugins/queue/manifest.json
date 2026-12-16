@@ -6,5 +6,6 @@
   "description": "查看队列与单任务详情、输出兼容与实时预览、移除指定等待任务、中断、清空等待",
   "author": "agent-bridge",
   "entry": "plugin.py",
-  "min_framework_version": "0.20.0"
+  "min_framework_version": "0.20.0",
+  "group": "core"
 }

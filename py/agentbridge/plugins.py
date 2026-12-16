@@ -56,11 +56,11 @@ import traceback
 from pathlib import Path
 from typing import Any, Callable
 
-from . import __version__, config
+from . import __version__, config, pathsafe
 
 API_VERSION = 2
 
-_PLUGIN_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
+_PLUGIN_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}\Z")
 _PLAIN = re.compile(r"[\x00-\x1f\x7f<>]")
 
 # 能力总线：名字 <domain>.<verb>，kind/scope 受控；handler 必须是同步函数。
@@ -190,6 +190,440 @@ def safe_public(value):
         return v
 
     return scrub(value)
+
+
+from .output import CliError
+import hashlib
+import shutil
+import stat
+import urllib.parse
+import uuid
+
+_MANIFEST_LIMIT = 64 * 1024
+_REPARSE_ATTR = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+_manage_lock = threading.RLock()
+_retiring_failed: set = set()
+
+
+def _clean_text(value, limit, fallback="", *, scrub=False):
+    if not isinstance(value, str):
+        return fallback
+    text = re.sub(r"\s+", " ", value)
+    text = re.sub(r"[\x00-\x1f\x7f]", "", text).strip()
+    if scrub:
+        text = _scrub_paths(text)
+    if limit and len(text) > limit:
+        text = text[:limit]
+    return text
+
+
+def _short_text(value, limit=80):
+    text = _clean_text(value, 0, "", scrub=True)
+    if limit and len(text) > limit:
+        text = text[:max(0, limit - 1)] + "\u2026"
+    return text
+
+
+_PROTECT_URL = re.compile(r"https?://[^\s\"']+")
+_PATH_PATTERNS = (
+    re.compile(r"(?i)(?<![A-Za-z0-9_])[a-z]:[\\/][^\s\"']*"),
+    re.compile(r"\\\\[^\s\"']+"),
+    re.compile(r"\\(?!\\)[^\s\"']+"),
+    re.compile(r"(?<![A-Za-z0-9_:/])/(?![/])[^\s\"']+"),
+)
+
+
+def _scrub_paths(text):
+    if not isinstance(text, str):
+        return ""
+    saved = []
+
+    def stash(match):
+        saved.append(match.group(0))
+        return "\x00URL%d\x00" % (len(saved) - 1)
+
+    out = _PROTECT_URL.sub(stash, text)
+    for pattern in _PATH_PATTERNS:
+        out = pattern.sub("<路径>", out)
+    for index, url in enumerate(saved):
+        out = out.replace("\x00URL%d\x00" % index, url)
+    return out
+
+
+def _safe_homepage(raw):
+    if not isinstance(raw, str):
+        return ""
+    text = raw.strip()
+    if not text or len(text) > 300:
+        return ""
+    if re.search(r"[\x00-\x20\x7f\\<>\"'`]", text):
+        return ""
+    try:
+        parsed = urllib.parse.urlsplit(text)
+        _ = parsed.hostname
+        _ = parsed.port
+    except (ValueError, TypeError, UnicodeError):
+        return ""
+    if parsed.scheme not in ("http", "https") or not parsed.netloc or not parsed.hostname:
+        return ""
+    if parsed.username is not None or parsed.password is not None:
+        return ""
+    return text
+
+
+def _public_error(text):
+    if not isinstance(text, str):
+        return "插件加载失败"
+    value = re.sub(r"\s+", " ", _scrub_paths(text)).strip()
+    return value[:200] if value else "插件加载失败"
+
+
+def _plugin_group(manifest):
+    return "core" if isinstance(manifest, dict) and manifest.get("group") == "core" else "extension"
+
+
+def _safe_int(value, default=1, lo=0, hi=9999):
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return value if lo <= value <= hi else default
+
+
+def _disabled_ids():
+    raw = config.load().get("disabled_plugins")
+    if not isinstance(raw, (list, tuple, set)):
+        return []
+    out = set()
+    for item in raw:
+        if isinstance(item, str) and _PLUGIN_ID.match(item):
+            out.add(item)
+    return sorted(out)
+
+
+def _write_disabled(ids):
+    clean = sorted({x for x in ids if isinstance(x, str) and _PLUGIN_ID.match(x)})
+    config.update(lambda cfg: cfg.__setitem__("disabled_plugins", clean))
+
+
+def _is_reparse(st):
+    return bool(getattr(st, "st_file_attributes", 0) & _REPARSE_ATTR)
+
+
+def _path_safe_dir(path):
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    if stat.S_ISLNK(st.st_mode) or _is_reparse(st) or not stat.S_ISDIR(st.st_mode):
+        return None
+    return st
+
+
+def _plugins_root_state(root=None):
+    base = Path(root) if root is not None else plugins_root()
+    try:
+        st = os.lstat(base)
+    except FileNotFoundError:
+        return "absent", base
+    except OSError:
+        return "unsafe", base
+    if stat.S_ISLNK(st.st_mode) or _is_reparse(st):
+        return "unsafe", base
+    if not stat.S_ISDIR(st.st_mode):
+        return "absent", base
+    return "ok", base
+
+
+def _dir_entry_safe(entry):
+    try:
+        if entry.is_symlink():
+            return False
+        st = entry.stat(follow_symlinks=False)
+    except OSError:
+        return False
+    return not _is_reparse(st) and stat.S_ISDIR(st.st_mode)
+
+
+def _plugin_dir_path(plugin_id):
+    if not isinstance(plugin_id, str) or not _PLUGIN_ID.match(plugin_id):
+        raise CliError("bad_param", "插件 ID 不合法")
+    state, root = _plugins_root_state()
+    if state == "absent":
+        raise CliError("not_found", "插件目录不存在")
+    if state == "unsafe":
+        raise CliError("plugin_error", "插件目录不可信")
+    try:
+        with os.scandir(root) as it:
+            entries = list(it)
+    except FileNotFoundError:
+        raise CliError("not_found", "插件目录不存在") from None
+    except OSError:
+        raise CliError("plugin_error", "无法读取插件目录") from None
+    entry = next((item for item in entries if item.name == plugin_id), None)
+    if entry is None:
+        raise CliError("not_found", "插件未找到：%s" % plugin_id)
+    if not _dir_entry_safe(entry):
+        raise CliError("bad_param", "插件目录不安全")
+    candidate = Path(entry.path)
+    root_real = Path(os.path.realpath(root))
+    real = Path(os.path.realpath(candidate))
+    if real.parent != root_real or real.name != plugin_id:
+        raise CliError("bad_param", "插件目录不在插件根内")
+    resolved = pathsafe.resolve_within(root, plugin_id)
+    if resolved is None or resolved != real:
+        raise CliError("bad_param", "插件目录越界")
+    return candidate
+
+
+def _manifest_info(directory):
+    directory = Path(directory)
+    if _path_safe_dir(directory) is None:
+        raise ValueError("manifest.json 无法读取")
+    manifest_path = directory / "manifest.json"
+    try:
+        mst = os.lstat(manifest_path)
+    except OSError:
+        raise ValueError("manifest.json 无法读取") from None
+    if stat.S_ISLNK(mst.st_mode) or _is_reparse(mst) or not stat.S_ISREG(mst.st_mode):
+        raise ValueError("manifest.json 无法读取")
+    if mst.st_size > _MANIFEST_LIMIT:
+        raise ValueError("manifest.json 无法读取")
+    try:
+        with open(manifest_path, "rb") as fh:
+            raw = fh.read(_MANIFEST_LIMIT + 1)
+        if len(raw) > _MANIFEST_LIMIT:
+            raise ValueError()
+        data = json.loads(raw.decode("utf-8-sig"))
+    except Exception:
+        raise ValueError("manifest.json 无法读取") from None
+    if not isinstance(data, dict):
+        raise ValueError("manifest.json 无法读取")
+    return data
+
+
+def _manifest_regular(directory):
+    manifest_path = Path(directory) / "manifest.json"
+    try:
+        mst = os.lstat(manifest_path)
+    except FileNotFoundError:
+        return "absent"
+    except OSError:
+        raise CliError("bad_param", "manifest.json 不可用") from None
+    if stat.S_ISLNK(mst.st_mode) or _is_reparse(mst) or not stat.S_ISREG(mst.st_mode):
+        raise CliError("bad_param", "manifest.json 不可用")
+    return "present"
+
+
+def _plugin_dir(plugin_id, *, require_manifest_id=True):
+    directory = _plugin_dir_path(plugin_id)
+    if require_manifest_id:
+        try:
+            manifest = _manifest_info(directory)
+        except ValueError:
+            raise CliError("bad_param", "manifest.json 无法读取") from None
+        mid = manifest.get("id")
+        if not isinstance(mid, str) or mid != plugin_id:
+            raise CliError("bad_param", "插件 id 与目录名不一致")
+        return directory, manifest
+    _manifest_regular(directory)
+    return directory, None
+
+
+def _unique_name(parent, base):
+    for index in range(1, 101):
+        name = base if index == 1 else "%s-%d" % (base, index)
+        if not os.path.lexists(Path(parent) / name):
+            return name
+    raise CliError("plugin_error", "无法生成唯一归档名")
+
+
+def _same_volume(src, dst):
+    try:
+        return os.stat(src).st_dev == os.stat(dst).st_dev
+    except OSError:
+        return False
+
+
+def _remove_tree(path):
+    path = Path(path)
+    try:
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.exists():
+            shutil.rmtree(path)
+        return True
+    except OSError as exc:
+        print(f"[plugins] 清理临时目录失败：{type(exc).__name__}", file=sys.stderr)
+        return False
+
+
+def _check_tree_no_links(directory):
+    directory = Path(directory)
+    for root, dirs, files in os.walk(directory, topdown=True, followlinks=False):
+        rootp = Path(root)
+        for name in list(dirs) + list(files):
+            child = rootp / name
+            try:
+                st = os.lstat(child)
+            except OSError:
+                raise CliError("bad_param", "插件目录无法读取") from None
+            if stat.S_ISLNK(st.st_mode) or _is_reparse(st):
+                raise CliError("bad_param", "插件目录包含链接或重解析点")
+
+
+def _tree_digest(root):
+    root = Path(root)
+    entries = []
+    for base, dirs, files in os.walk(root, topdown=True, followlinks=False):
+        dirs.sort()
+        files.sort()
+        basep = Path(base)
+        for name in dirs:
+            child = basep / name
+            st = os.lstat(child)
+            if stat.S_ISLNK(st.st_mode) or _is_reparse(st) or not stat.S_ISDIR(st.st_mode):
+                raise ValueError("link")
+            entries.append(("d", child.relative_to(root).as_posix(), 0, ""))
+        for name in files:
+            child = basep / name
+            st = os.lstat(child)
+            if stat.S_ISLNK(st.st_mode) or _is_reparse(st) or not stat.S_ISREG(st.st_mode):
+                raise ValueError("link")
+            digest = hashlib.sha256()
+            with open(child, "rb") as fh:
+                while True:
+                    chunk = fh.read(1 << 20)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+            entries.append(("f", child.relative_to(root).as_posix(), st.st_size, digest.hexdigest()))
+    return tuple(sorted(entries))
+
+
+class _MoveFailure(Exception):
+    def __init__(self, message, *, archive="", keep_disabled=False):
+        super().__init__(message)
+        self.archive = archive
+        self.keep_disabled = keep_disabled
+
+
+def _validate_moved(src, dest, had_manifest, *, src_may_exist=False):
+    src = Path(src)
+    dest = Path(dest)
+    if not src_may_exist and os.path.lexists(src):
+        return False
+    if _path_safe_dir(dest) is None:
+        return False
+    if had_manifest:
+        manifest_path = dest / "manifest.json"
+        try:
+            mst = os.lstat(manifest_path)
+        except OSError:
+            return False
+        if stat.S_ISLNK(mst.st_mode) or _is_reparse(mst) or not stat.S_ISREG(mst.st_mode):
+            return False
+    return True
+
+
+def _move_plugin_directory(src, archive_root, base_name, had_manifest):
+    src = Path(src)
+    archive_root = Path(archive_root)
+    archive_root.mkdir(parents=True, exist_ok=True)
+    name = _unique_name(archive_root, base_name)
+    dest = archive_root / name
+    if _same_volume(src, archive_root):
+        try:
+            os.replace(src, dest)
+        except OSError as exc:
+            raise _MoveFailure("同卷移动失败") from exc
+        if not _validate_moved(src, dest, had_manifest):
+            restored = False
+            if os.path.lexists(dest) and not os.path.lexists(src):
+                try:
+                    os.replace(dest, src)
+                    restored = True
+                except OSError:
+                    restored = False
+            if restored:
+                raise _MoveFailure("移动校验失败", archive=name)
+            raise _MoveFailure("移动校验失败且无法还原", archive=name, keep_disabled=True)
+        return name, []
+    partial = archive_root / (".%s.partial-%s" % (name, uuid.uuid4().hex[:8]))
+    dest_ready = False
+    try:
+        try:
+            shutil.copytree(src, partial, symlinks=True)
+        except Exception as exc:
+            _remove_tree(partial)
+            raise _MoveFailure("复制插件目录失败") from exc
+        try:
+            if _tree_digest(src) != _tree_digest(partial):
+                raise ValueError("digest")
+        except Exception:
+            _remove_tree(partial)
+            raise _MoveFailure("插件目录复制校验失败")
+        try:
+            os.replace(partial, dest)
+        except OSError as exc:
+            _remove_tree(partial)
+            raise _MoveFailure("归档改名失败") from exc
+        dest_ready = True
+        if not _validate_moved(src, dest, had_manifest, src_may_exist=True):
+            _remove_tree(dest)
+            raise _MoveFailure("归档校验失败")
+        staging_name = _unique_name(src.parent, ".%s.removed-%s" % (src.name, time.strftime("%Y%m%d-%H%M%S", time.gmtime())))
+        staging = src.parent / staging_name
+        try:
+            os.replace(src, staging)
+        except OSError as exc:
+            _remove_tree(dest)
+            raise _MoveFailure("源目录移入暂存失败") from exc
+        if not _validate_moved(src, dest, had_manifest, src_may_exist=True):
+            restored = False
+            try:
+                os.replace(staging, src)
+                restored = True
+            except OSError:
+                restored = False
+            if restored:
+                _remove_tree(dest)
+                raise _MoveFailure("移动后校验失败", archive=name)
+            raise _MoveFailure("移动后校验失败且暂存还原失败", archive=name, keep_disabled=True)
+        try:
+            shutil.rmtree(staging)
+        except Exception:
+            return name, ["leftover_staging"]
+        return name, []
+    except _MoveFailure:
+        if not dest_ready:
+            _remove_tree(partial)
+        raise
+
+
+def _entry_error(plugin_id, text, kind, trace=""):
+    return {"dir": plugin_id, "error": _public_error(text), "trace": _scrub_paths(trace)[:800], "kind": kind}
+
+
+def _set_close_failed(plugin_id, trace, old_entry=None):
+    old_trace = old_entry.get("trace") if isinstance(old_entry, dict) else ""
+    old_s = _scrub_paths(old_trace if isinstance(old_trace, str) else "")[-295:]
+    new_s = _scrub_paths(trace if isinstance(trace, str) else "")[-500:]
+    combined = (old_s + "\n---\n" + new_s) if old_s else new_s
+    if len(combined) > 800:
+        combined = combined[-800:]
+    return {"dir": plugin_id, "error": "停止插件失败，请重试关闭或重启服务", "trace": combined, "kind": "close_failed"}
+
+
+def _error_for(plugin_id):
+    for item in reversed(_errors):
+        if item.get("dir") == plugin_id:
+            return item
+    return None
+
+
+def _replace_error(entry):
+    out = [item for item in _errors if item.get("dir") != entry.get("dir")]
+    out.append(entry)
+    return out
 
 
 class PluginStore:
@@ -456,12 +890,14 @@ def plugins_root() -> Path:
 
 
 def _prepare(directory: Path) -> tuple[PluginContext, Path]:
-    manifest_path = directory / "manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    manifest = _manifest_info(directory)
     if not isinstance(manifest, dict):
         raise ValueError("manifest.json 必须是对象")
 
-    pid = str(manifest.get("id") or directory.name).strip()
+    raw_pid = manifest.get("id")
+    if not isinstance(raw_pid, str) or not raw_pid.strip():
+        raise ValueError("manifest.json 缺少合法 id")
+    pid = raw_pid.strip()
     if not _PLUGIN_ID.match(pid):
         raise ValueError(f"插件 id 只能用安全字符（a-z0-9_-）：{pid!r}")
     if pid != directory.name:
@@ -556,27 +992,30 @@ def _publish_package(ctx: PluginContext) -> None:
 
 
 def _retire(ctx: PluginContext, *, replaced: bool = False) -> None:
-    if ctx._worker is not None:
-        ctx._worker.close()
+    worker_obj = getattr(ctx, "_worker", None)
+    if worker_obj is not None:
+        worker_obj.close()
         return
-    callbacks, ctx._retire_callbacks = ctx._retire_callbacks, []
+    callbacks, ctx._retire_callbacks = getattr(ctx, "_retire_callbacks", []), []
     for fn in reversed(callbacks):
         try:
             fn()
         except Exception:
             print(f"[plugin:{ctx.plugin_id}] 退役回调失败", file=sys.stderr)
     public = f"agentbridge_plugin_{ctx.plugin_id}"
-    if not replaced and sys.modules.get(public) is sys.modules.get(ctx._package):
+    package = getattr(ctx, "_package", None)
+    if package is None:
+        return
+    if not replaced and sys.modules.get(public) is sys.modules.get(package):
         _drop_package(public)
-    if ctx._package != public:
-        _drop_package(ctx._package)
+    if package != public:
+        _drop_package(package)
 
 
 def discover(refresh: bool = False) -> list[PluginContext]:
     global _loaded, _errors, _loading
     if _in_worker:
         raise RuntimeError("进程插件不支持重新发现或跨插件调用")
-    # 刷新期间已有请求继续用上一版注册表，不等待新插件的 setup。
     if _loaded is not None and not refresh:
         return _loaded
     with _discover_lock:
@@ -589,47 +1028,88 @@ def discover(refresh: bool = False) -> list[PluginContext]:
         _loading = True
         loaded: list[PluginContext] = []
         errors: list[dict] = []
+        preserved: dict = {}
         try:
-            base = plugins_root()
-            if base.exists():
-                for d in sorted(base.iterdir()):
-                    if not d.is_dir() or d.name.startswith(("_", ".")):
-                        continue
-                    if not (d / "manifest.json").exists():
-                        continue
-                    fallback = None
-                    try:
-                        ctx, entry = _prepare(d)
-                        if ctx.manifest.get("execution") == "process":
-                            from .worker import attach
-                            attach(ctx, entry)
-                        else:
-                            old = previous.get(d.name)
-                            if old and old.root == d and old._worker is None:
-                                fallback = old
-                            _setup_local(ctx, entry)
-                        loaded.append(ctx)
-                    except (Exception, SystemExit) as exc:
-                        # 仅同目录普通插件的导入/setup 失败保留上版。删除、切换执行方式、
-                        # 清单校验失败都不能让旧代码继续提供服务。
-                        if fallback is not None:
-                            loaded.append(fallback)
-                        errors.append(
-                            {
-                                "dir": d.name,
-                                "error": f"{type(exc).__name__}: {exc}",
-                                "trace": traceback.format_exc()[-800:],
-                            }
-                        )
-                        action = "刷新失败，保留旧版" if fallback else "跳过"
-                        print(f"[plugins] {action} {d.name}: {exc}", file=sys.stderr)
+            state, base = _plugins_root_state()
+            if state == "unsafe":
+                print("[plugins] 插件目录不可信，跳过扫描", file=sys.stderr)
+            disabled = set(_disabled_ids())
+            close_failed_dirs = {
+                e.get("dir") for e in _errors
+                if isinstance(e, dict) and e.get("kind") == "close_failed"
+            }
+            if state == "ok":
+                for pid, old in previous.items():
+                    if pid in close_failed_dirs:
+                        preserved[pid] = old
+            entries = []
+            if state == "ok":
+                try:
+                    with os.scandir(base) as it:
+                        entries = sorted(list(it), key=lambda e: e.name)
+                except OSError:
+                    entries = []
+            for entry in entries:
+                ctx = None
+                if entry.name.startswith(("_", ".")):
+                    continue
+                if not _dir_entry_safe(entry):
+                    continue
+                if entry.name in disabled or entry.name in preserved:
+                    continue
+                d = Path(entry.path)
+                if not (d / "manifest.json").exists():
+                    continue
+                fallback = None
+                try:
+                    ctx, plugin_entry = _prepare(d)
+                    if ctx.manifest.get("execution") == "process":
+                        from .worker import attach
+                        attach(ctx, plugin_entry)
+                    else:
+                        old = previous.get(entry.name)
+                        if old and old.root == d and old._worker is None:
+                            fallback = old
+                        _setup_local(ctx, plugin_entry)
+                    loaded.append(ctx)
+                except (Exception, SystemExit) as exc:
+                    if fallback is not None:
+                        loaded.append(fallback)
+                    if ctx is not None and getattr(ctx, "_worker", None) is not None:
+                        with _discover_lock:
+                            if getattr(ctx._worker, "_children", None):
+                                _retiring_failed.add(ctx)
+                    errors.append(
+                        {
+                            "dir": entry.name,
+                            "error": f"{type(exc).__name__}: {exc}",
+                            "trace": traceback.format_exc()[-800:],
+                            "kind": "reload_fallback" if fallback is not None else "activate",
+                        }
+                    )
+                    action = "刷新失败，保留旧版" if fallback else "跳过"
+                    print(f"[plugins] {action} {entry.name}: {exc}", file=sys.stderr)
+            for pid, old in preserved.items():
+                loaded.append(old)
+                old_err = next(
+                    (e for e in _errors if isinstance(e, dict) and e.get("dir") == pid
+                     and e.get("kind") == "close_failed"),
+                    None,
+                )
+                errors.append(dict(old_err) if old_err else _set_close_failed(pid, ""))
         except BaseException:
             for ctx in loaded:
                 if previous.get(ctx.plugin_id) is not ctx:
-                    _retire(ctx)
+                    try:
+                        _retire(ctx)
+                    except Exception as exc:
+                        print(f"[plugins] 清理失败 {ctx.plugin_id}: {type(exc).__name__}", file=sys.stderr)
+                        with _discover_lock:
+                            _retiring_failed.add(ctx)
             raise
         finally:
             _loading = False
+        loaded.sort(key=lambda ctx: ctx.plugin_id)
         current = {ctx.plugin_id: ctx for ctx in loaded}
         for ctx in loaded:
             if ctx._worker is None and previous.get(ctx.plugin_id) is not ctx:
@@ -638,9 +1118,441 @@ def discover(refresh: bool = False) -> list[PluginContext]:
         _loaded = loaded
         for pid, old in previous.items():
             new = current.get(pid)
-            if old is not new:
-                _retire(old, replaced=new is not None and new._worker is None)
+            if old is new:
+                continue
+            replaced = new is not None and new._worker is None
+            try:
+                _retire(old, replaced=replaced)
+            except Exception as exc:
+                print(f"[plugins] 退役失败 {pid}: {type(exc).__name__}", file=sys.stderr)
+                with _discover_lock:
+                    _retiring_failed.add(old)
+        if refresh:
+            _retry_retiring_failed()
         return _loaded
+
+
+def _activate_context(directory: Path, *, publish: bool = True):
+    global _loading
+    previous_loading = _loading
+    _loading = True
+    ctx = None
+    try:
+        try:
+            ctx, entry = _prepare(Path(directory))
+            if ctx.manifest.get("execution") == "process":
+                from .worker import attach
+                attach(ctx, entry)
+            else:
+                _setup_local(ctx, entry)
+                if publish:
+                    _publish_package(ctx)
+            return ctx, None
+        except (Exception, SystemExit) as exc:
+            if ctx is not None and getattr(ctx, "_worker", None) is not None:
+                with _discover_lock:
+                    if getattr(ctx._worker, "_children", None):
+                        _retiring_failed.add(ctx)
+            return None, {
+                "dir": Path(directory).name,
+                "error": f"{type(exc).__name__}: {exc}",
+                "trace": traceback.format_exc()[-1500:],
+                "kind": "activate",
+            }
+    finally:
+        _loading = previous_loading
+
+
+def _retire_context(ctx, *, replaced: bool = False):
+    global _loading
+    previous_loading = _loading
+    _loading = True
+    try:
+        _retire(ctx, replaced=replaced)
+        with _discover_lock:
+            _retiring_failed.discard(ctx)
+        return True, "", ""
+    except Exception as exc:
+        trace = traceback.format_exc()[-1500:]
+        with _discover_lock:
+            _retiring_failed.add(ctx)
+        return False, f"{type(exc).__name__}: {exc}", trace
+    finally:
+        _loading = previous_loading
+
+
+def _retry_retiring_failed():
+    try:
+        from . import worker as _worker
+        _worker.retry_pending()
+    except Exception:
+        pass
+    with _discover_lock:
+        loaded = list(_loaded or [])
+        candidates = list(_retiring_failed)
+        for ctx in candidates:
+            if any(item is ctx for item in loaded):
+                continue
+            _retire_context(ctx, replaced=False)
+
+
+def _restore_after_uninstall(plugin_id, old_disabled, old_errors, was_loaded, directory, old_ctx):
+    global _loaded, _errors
+    try:
+        _write_disabled(old_disabled)
+    except Exception:
+        pass
+    _errors = list(old_errors)
+    if not was_loaded:
+        return False
+    err = None
+    restored_ctx = None
+    if directory is not None and _path_safe_dir(Path(directory)) is not None:
+        restored_ctx, err = _activate_context(Path(directory))
+    if restored_ctx is not None:
+        with _discover_lock:
+            cur = [c for c in list(_loaded or []) if c.plugin_id != plugin_id]
+            cur.append(restored_ctx)
+            _loaded = sorted(cur, key=lambda c: c.plugin_id)
+        _errors = [e for e in _errors if e.get("dir") != plugin_id]
+        return True
+    with _discover_lock:
+        _loaded = [c for c in list(_loaded or []) if c.plugin_id != plugin_id]
+    entry = dict(err) if isinstance(err, dict) else _entry_error(plugin_id, "重新加载失败", "activate")
+    entry["dir"] = plugin_id
+    entry.setdefault("error", "重新加载失败")
+    entry.setdefault("trace", "")
+    entry["kind"] = "activate"
+    _errors = _replace_error(entry)
+    return False
+
+
+def set_enabled(plugin_id: str, enabled: bool) -> dict:
+    global _loaded, _errors
+    if not isinstance(plugin_id, str) or not _PLUGIN_ID.match(plugin_id):
+        raise CliError("bad_param", "插件 ID 不合法")
+    with _manage_lock, _discover_lock:
+        _retry_retiring_failed()
+        if _loaded is None:
+            discover()
+        loaded = list(_loaded or [])
+        if enabled:
+            directory, _manifest = _plugin_dir(plugin_id, require_manifest_id=True)
+            old_disabled = _disabled_ids()
+            if plugin_id in old_disabled:
+                _write_disabled([x for x in old_disabled if x != plugin_id])
+            old_ctx = next((c for c in loaded if c.plugin_id == plugin_id), None)
+            old_err = _error_for(plugin_id)
+            if old_ctx is not None:
+                kind = old_err.get("kind") if isinstance(old_err, dict) else ""
+                if kind == "close_failed":
+                    raise CliError("plugin_error", "停止插件失败，请重试关闭或重启服务")
+                if kind != "reload_fallback":
+                    return {"id": plugin_id, "enabled": True, "loaded": True, "fallback": False}
+                candidate, err = _activate_context(directory, publish=False)
+                if candidate is None:
+                    new_err = dict(old_err or {})
+                    new_err.update({
+                        "dir": plugin_id,
+                        "error": _public_error((err or {}).get("error") or (old_err or {}).get("error", "")),
+                        "trace": _scrub_paths((err or {}).get("trace") or (old_err or {}).get("trace", ""))[:800],
+                        "kind": "reload_fallback",
+                    })
+                    _errors = _replace_error(new_err)
+                    return {"id": plugin_id, "enabled": True, "loaded": True, "fallback": True}
+                candidate_process = getattr(candidate, "_worker", None) is not None
+                replaced = not candidate_process
+                ok, msg, trace = _retire_context(old_ctx, replaced=replaced)
+                if not ok:
+                    _retire_context(candidate, replaced=False)
+                    _errors = _replace_error(_set_close_failed(plugin_id, trace, old_err))
+                    raise CliError("plugin_error", "停止插件失败，请重试关闭或重启服务")
+                if not candidate_process:
+                    _publish_package(candidate)
+                new_loaded = [c for c in loaded if c.plugin_id != plugin_id]
+                new_loaded.append(candidate)
+                _loaded = sorted(new_loaded, key=lambda c: c.plugin_id)
+                _errors = [e for e in _errors if e.get("dir") != plugin_id]
+                return {"id": plugin_id, "enabled": True, "loaded": True, "fallback": False}
+            candidate, err = _activate_context(directory)
+            if candidate is None:
+                _errors = _replace_error(dict(err or _entry_error(plugin_id, "插件加载失败", "activate")))
+                return {"id": plugin_id, "enabled": True, "loaded": False, "fallback": False}
+            new_loaded = [c for c in loaded if c.plugin_id != plugin_id]
+            new_loaded.append(candidate)
+            _loaded = sorted(new_loaded, key=lambda c: c.plugin_id)
+            _errors = [e for e in _errors if e.get("dir") != plugin_id]
+            return {"id": plugin_id, "enabled": True, "loaded": True, "fallback": False}
+        old_disabled = _disabled_ids()
+        old_errors = list(_errors)
+        target = next((c for c in loaded if c.plugin_id == plugin_id), None)
+        directory = None
+        if target is not None:
+            directory = target.root
+            ok, msg, trace = _retire_context(target, replaced=False)
+            if not ok:
+                _errors = _replace_error(_set_close_failed(plugin_id, trace, _error_for(plugin_id)))
+                raise CliError("plugin_error", "停止插件失败，请重试关闭或重启服务")
+        else:
+            directory, _ = _plugin_dir(plugin_id, require_manifest_id=False)
+        try:
+            _write_disabled(sorted(set(old_disabled) | {plugin_id}))
+        except Exception:
+            _errors = list(old_errors)
+            if target is not None:
+                newctx = None
+                err = None
+                if directory is not None and _path_safe_dir(Path(directory)) is not None:
+                    newctx, err = _activate_context(Path(directory))
+                if newctx is not None:
+                    cur = [c for c in loaded if c.plugin_id != plugin_id]
+                    cur.append(newctx)
+                    _loaded = sorted(cur, key=lambda c: c.plugin_id)
+                    _errors = [e for e in _errors if e.get("dir") != plugin_id]
+                else:
+                    _loaded = [c for c in loaded if c.plugin_id != plugin_id]
+                    entry = dict(err) if isinstance(err, dict) else _entry_error(plugin_id, "插件加载失败", "activate")
+                    entry["dir"] = plugin_id
+                    entry.setdefault("error", "插件加载失败")
+                    entry.setdefault("trace", "")
+                    entry["kind"] = "activate"
+                    _errors = _replace_error(entry)
+            raise CliError("plugin_error", "保存插件状态失败") from None
+        if target is not None:
+            _loaded = [c for c in loaded if c is not target]
+        else:
+            _loaded = loaded
+        _errors = [e for e in _errors if e.get("dir") != plugin_id]
+        return {"id": plugin_id, "enabled": False, "loaded": False}
+
+
+def uninstall(plugin_id: str) -> dict:
+    global _loaded, _errors
+    if not isinstance(plugin_id, str) or not _PLUGIN_ID.match(plugin_id):
+        raise CliError("bad_param", "插件 ID 不合法")
+    with _manage_lock, _discover_lock:
+        _retry_retiring_failed()
+        if _loaded is None:
+            discover()
+        loaded = list(_loaded or [])
+        directory, _ = _plugin_dir(plugin_id, require_manifest_id=False)
+        _check_tree_no_links(directory)
+        target = next((c for c in loaded if c.plugin_id == plugin_id), None)
+        old_disabled = _disabled_ids()
+        old_errors = list(_errors)
+        old_error = _error_for(plugin_id)
+        had_manifest = _manifest_regular(directory) == "present"
+        if target is not None:
+            ok, msg, trace = _retire_context(target, replaced=False)
+            if not ok:
+                _errors = _replace_error(_set_close_failed(plugin_id, trace, _error_for(plugin_id)))
+                raise CliError("plugin_error", "停止插件失败，请重试关闭或重启服务")
+        try:
+            _write_disabled(sorted(set(old_disabled) | {plugin_id}))
+        except Exception:
+            _restore_after_uninstall(plugin_id, old_disabled, old_errors, target is not None, directory, target)
+            raise CliError("plugin_error", "保存插件状态失败") from None
+        if target is not None:
+            _loaded = [c for c in loaded if c is not target]
+        else:
+            _loaded = loaded
+        _errors = [e for e in _errors if e.get("dir") != plugin_id]
+        try:
+            directory2, _ = _plugin_dir(plugin_id, require_manifest_id=False)
+            _check_tree_no_links(directory2)
+            if directory2 != directory:
+                raise CliError("bad_param", "插件目录已变化")
+        except Exception:
+            _errors = _replace_error(_entry_error(plugin_id, "插件目录已变化或不安全，插件保持关闭", "close_failed"))
+            raise CliError("plugin_error", "插件目录已变化或不安全，插件保持关闭") from None
+        try:
+            archive_name, warnings = _move_plugin_directory(
+                directory,
+                config.state_dir("plugins-removed"),
+                "%s-%s" % (plugin_id, time.strftime("%Y%m%d-%H%M%S", time.gmtime())),
+                had_manifest,
+            )
+        except _MoveFailure as exc:
+            if exc.keep_disabled:
+                _errors = _replace_error(_entry_error(plugin_id, "移动校验失败且无法还原，插件已保留关闭状态", "close_failed"))
+                raise CliError("plugin_error", "无法移出插件目录，插件已保留关闭状态", hint="归档：%s" % (exc.archive or "plugins-removed")) from None
+            _restore_after_uninstall(plugin_id, old_disabled, old_errors, target is not None, directory, target)
+            raise CliError("plugin_error", "无法移出插件目录，插件可能仍被占用", hint="可先关闭插件或重启服务后重试。") from None
+        except Exception:
+            _restore_after_uninstall(plugin_id, old_disabled, old_errors, target is not None, directory, target)
+            raise CliError("plugin_error", "无法移出插件目录，插件可能仍被占用", hint="可先关闭插件或重启服务后重试。") from None
+        return {"id": plugin_id, "removed": True, "archive": archive_name, "warnings": warnings}
+
+
+def _summary_item(ctx):
+    manifest = ctx.manifest if isinstance(ctx.manifest, dict) else {}
+    name = manifest.get("name")
+    if not isinstance(name, str) or not name.strip():
+        name = ctx.plugin_id
+    item = {
+        "id": ctx.plugin_id,
+        "name": _short_text(name, 80),
+        "version": _clean_text(manifest.get("version"), 32, "", scrub=True),
+        "api": _safe_int(manifest.get("api"), 1, 0, 9999),
+        "description": _clean_text(manifest.get("description"), 300, "", scrub=True),
+        "group": _plugin_group(manifest),
+        "commands": len(ctx._commands),
+        "routes": len(ctx._routes),
+        "panels": [dict(p) for p in ctx._panels],
+        "hooks": {k: len(v) for k, v in ctx._hooks.items()},
+    }
+    if ctx._worker is not None:
+        item.update({"execution": "process", "worker": ctx._worker.status()})
+    return item
+
+
+def _build_summary(loaded):
+    return [_summary_item(ctx) for ctx in loaded]
+
+
+def _build_panels(loaded):
+    out = []
+    for ctx in loaded:
+        for panel in ctx._panels:
+            out.append({"plugin_id": ctx.plugin_id, **panel})
+    out.sort(key=lambda p: (int(p.get("order", 100)), p.get("plugin_id", ""), p.get("id", "")))
+    return out
+
+
+def _build_catalog(base, loaded, errors, disabled):
+    loaded_map = {ctx.plugin_id: ctx for ctx in loaded}
+    errs = {}
+    for item in errors:
+        if isinstance(item, dict) and isinstance(item.get("dir"), str):
+            errs[item["dir"]] = item
+    out = []
+    try:
+        with os.scandir(base) as it:
+            entries = sorted(list(it), key=lambda e: e.name)
+    except OSError:
+        entries = []
+    for entry in entries:
+        pid = entry.name
+        if not _PLUGIN_ID.match(pid) or not _dir_entry_safe(entry):
+            continue
+        directory = Path(entry.path)
+        manifest = None
+        manifest_err = ""
+        if pid in disabled:
+            try:
+                manifest = _manifest_info(directory)
+            except ValueError:
+                manifest = None
+        else:
+            try:
+                manifest = _manifest_info(directory)
+            except ValueError:
+                manifest_err = "manifest.json 无法读取"
+            if manifest is not None:
+                mid = manifest.get("id")
+                if not isinstance(mid, str) or mid != pid:
+                    manifest_err = "插件 id 与目录名不一致"
+        ctx = loaded_map.get(pid)
+        err_entry = errs.get(pid)
+        kind = err_entry.get("kind") if isinstance(err_entry, dict) else ""
+        if pid in disabled and ctx is None:
+            status = "disabled"
+            fallback = False
+            close_failed = False
+            error_text = ""
+        elif ctx is not None:
+            status = "loaded"
+            fallback = kind == "reload_fallback"
+            close_failed = kind == "close_failed"
+            error_text = _public_error(err_entry.get("error")) if fallback or close_failed else ""
+        else:
+            status = "error"
+            fallback = False
+            close_failed = False
+            if manifest_err:
+                error_text = manifest_err
+            elif isinstance(err_entry, dict):
+                error_text = _public_error(err_entry.get("error"))
+            else:
+                error_text = "插件尚未加载，请刷新"
+        meta = ctx.manifest if ctx is not None and isinstance(ctx.manifest, dict) else (manifest if isinstance(manifest, dict) else {})
+        name = meta.get("name")
+        if not isinstance(name, str) or not name.strip():
+            name = pid
+        description = _clean_text(meta.get("description"), 300, "", scrub=True)
+        summary = _short_text(meta.get("description") if isinstance(meta.get("description"), str) else "", 80)
+        panels = []
+        if ctx is not None:
+            for p in ctx._panels:
+                panels.append({"id": _clean_text(p.get("id"), 64, "", scrub=True),
+                               "title": _clean_text(p.get("title"), 40, "", scrub=True)})
+        item = {
+            "id": pid,
+            "name": _short_text(name, 80),
+            "version": _clean_text(meta.get("version"), 32, "", scrub=True),
+            "summary": summary,
+            "description": description,
+            "author": _short_text(meta.get("author"), 80),
+            "homepage": _safe_homepage(meta.get("homepage")),
+            "group": _plugin_group(meta),
+            "api": _safe_int(meta.get("api"), 1, 0, 9999),
+            "min_framework_version": _clean_text(meta.get("min_framework_version"), 24, "", scrub=True),
+            "execution": "process" if meta.get("execution") == "process" else "inprocess",
+            "status": status,
+            "enabled": status != "disabled",
+            "loaded": ctx is not None,
+            "fallback": fallback,
+            "close_failed": close_failed,
+            "error": error_text,
+            "commands": len(ctx._commands) if ctx is not None else 0,
+            "routes": len(ctx._routes) if ctx is not None else 0,
+            "capabilities": len(ctx._capabilities) if ctx is not None else 0,
+            "hooks": sum(len(v) for v in ctx._hooks.values()) if ctx is not None else 0,
+            "panels": panels,
+            "worker": ctx._worker.status() if ctx is not None and ctx._worker is not None else None,
+        }
+        out.append(item)
+    out.sort(key=lambda x: x["id"])
+    return out
+
+
+def snapshot() -> dict:
+    discover()
+    with _discover_lock:
+        state, base = _plugins_root_state()
+        if state != "ok":
+            if state == "unsafe":
+                print("[plugins] 插件目录不可信，快照为空", file=sys.stderr)
+            return {"plugins": [], "panels": [], "errors": [], "catalog": []}
+        loaded = list(_loaded or [])
+        errors = list(_errors)
+        disabled = set(_disabled_ids())
+        errors_out = []
+        for item in errors:
+            if not isinstance(item, dict):
+                continue
+            errors_out.append({
+                "dir": _clean_text(item.get("dir"), 64, "", scrub=True),
+                "error": _public_error(item.get("error")),
+                "trace": _clean_text(item.get("trace"), 800, "", scrub=True),
+                "kind": _clean_text(item.get("kind"), 32, "", scrub=True),
+            })
+        catalog = _build_catalog(base, loaded, errors, disabled)
+        return {
+            "plugins": _build_summary(loaded),
+            "panels": _build_panels(loaded),
+            "errors": errors_out,
+            "catalog": catalog,
+        }
+
+
+def catalog() -> list[dict]:
+    return snapshot()["catalog"]
+
+
+def is_local_admin_context() -> bool:
+    remote = current_remote()
+    return current_role() == "admin" and isinstance(remote, str) and bool(remote) and is_loopback(remote)
 
 
 def restart_worker(plugin_id: str) -> None:
@@ -799,20 +1711,4 @@ def run_hooks(name: str, payload: Any) -> Any:
 
 
 def summary() -> list[dict]:
-    out = []
-    for ctx in discover():
-        out.append(
-            {
-                "id": ctx.plugin_id,
-                "name": ctx.manifest.get("name", ctx.plugin_id),
-                "version": ctx.manifest.get("version", ""),
-                "api": int(ctx.manifest.get("api") or 1),
-                "description": ctx.manifest.get("description", ""),
-                **({"execution": "process", "worker": ctx._worker.status()} if ctx._worker else {}),
-                "commands": len(ctx._commands),
-                "routes": len(ctx._routes),
-                "panels": [dict(p) for p in ctx._panels],
-                "hooks": {k: len(v) for k, v in ctx._hooks.items()},
-            }
-        )
-    return out
+    return _build_summary(discover())

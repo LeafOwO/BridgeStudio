@@ -303,6 +303,19 @@ try{
         </div>
       </div>
 
+      <div class="card" id="pluginManageCard">
+        <div class="row">
+          <h2>插件管理</h2>
+          <button id="pluginManageRefresh" type="button" aria-label="刷新插件列表">刷新</button>
+        </div>
+        <div class="row">
+          <label for="pluginManageFilter">筛选插件</label>
+          <input id="pluginManageFilter" type="search" aria-label="筛选插件（名称、ID、简介）" placeholder="名称 / ID / 简介">
+        </div>
+        <div class="hint" id="pluginManageHint" role="status" aria-live="polite"></div>
+        <div id="pluginManageBox"></div>
+      </div>
+
       <div class="card" id="civitaiAccountCard" hidden>
         <div class="row">
           <h2>Civitai 官方账号</h2>
@@ -597,6 +610,14 @@ try{
 </div>
 <div class="toast" id="toast" role="status"></div>
 
+<dialog id="pluginDetailDialog" class="plugin-detail-dialog" aria-labelledby="pluginDetailTitle">
+  <div class="plugin-detail-head">
+    <h2 id="pluginDetailTitle">插件详情</h2>
+    <button id="pluginDetailClose" type="button" aria-label="关闭插件详情">关闭</button>
+  </div>
+  <div id="pluginDetailBody"></div>
+</dialog>
+
 <script src="/static/bridge-sdk.js" defer></script>
 <script src="/static/core.js" defer></script>
 <script src="/plugin/annotations/annotations.js" defer></script>
@@ -611,6 +632,7 @@ try{
 <script src="/static/presets-lora.js" defer></script>
 <script src="/static/setup.js" defer></script>
 <script src="/static/settings.js" defer></script>
+<script src="/static/plugin-manage.js" defer></script>
 <script src="/static/desk.js" defer></script>
 <script src="/static/app.js" defer></script>
 <script src="/static/panel.js" defer></script>

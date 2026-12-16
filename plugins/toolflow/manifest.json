@@ -6,5 +6,6 @@
   "min_framework_version": "0.5.0",
   "entry": "plugin.py",
   "description": "工作流导入/分析/字段编辑/运行/插件能力联动",
-  "author": "agent-bridge"
+  "author": "agent-bridge",
+  "group": "core"
 }

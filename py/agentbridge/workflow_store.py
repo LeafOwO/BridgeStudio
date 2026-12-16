@@ -966,11 +966,10 @@ def delete(wf_id: str, *, scope: str = "effective", force_refs: bool = False) ->
                     if src.is_file():
                         _atomic_replace(src, dst)
                         moved.append((src, dst))
-            cfg = config.load()
-            if str(cfg.get("default_workflow") or "") == wf_id:
-                raw = {k: v for k, v in cfg.items() if not k.startswith("_")}
-                raw["default_workflow"] = ""
-                config.save(raw)
+            def _clear_default(cfg):
+                if str(cfg.get("default_workflow") or "") == wf_id:
+                    cfg["default_workflow"] = ""
+            config.update(_clear_default)
         except Exception:
             for src, dst in reversed(moved):
                 with contextlib.suppress(OSError):
@@ -1053,11 +1052,10 @@ def rename(wf_id: str, new_id: str, *, scope: str = "effective", force_refs: boo
                 data["id"] = new_id
                 data["api_file"] = os.path.relpath(new_graph, spec.parent).replace("\\", "/")
                 _write_json(new_spec, data)
-            cfg = config.load()
-            if str(cfg.get("default_workflow") or "") == wf_id:
-                raw = {k: v for k, v in cfg.items() if not k.startswith("_")}
-                raw["default_workflow"] = new_id
-                config.save(raw)
+            def _rename_default(cfg):
+                if str(cfg.get("default_workflow") or "") == wf_id:
+                    cfg["default_workflow"] = new_id
+            config.update(_rename_default)
         except Exception:
             for moved_to, moved_from in reversed(moved):
                 with contextlib.suppress(OSError):

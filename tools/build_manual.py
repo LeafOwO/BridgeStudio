@@ -33,6 +33,7 @@ PAGES = [
     ('扩展', 'bot', 'AstrBot 适配器', 'companions/astrbot_plugin_studio_inbox/README.md'),
     ('开发', 'desktop', '桌面端与维护工具', 'companions/desktop/README.md'),
     ('开发', 'plugins', '插件开发', 'docs/plugin-dev.md'),
+    ('开发', 'plugin-manage', '插件管理', 'docs/plugin-management.md'),
     ('开发', 'workers', '独立进程', 'docs/workers.md'),
     ('开发', 'ai-upgrade', '给 AI 的版本升级', 'docs/ai-upgrade.md'),
     ('开发', 'build', '构建与回归', 'docs/release.md'),

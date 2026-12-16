@@ -10,11 +10,47 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 
 from . import config, plugins
 from .output import CliError
 
 MAX_FRAME = 1024 * 1024
+
+_pending_workers_lock = threading.Lock()
+_pending_workers: list["Worker"] = []
+
+
+def track_pending(worker: "Worker") -> None:
+    """记住关闭失败的 Worker，供后续管理操作重试回收子进程。"""
+    with _pending_workers_lock:
+        if worker not in _pending_workers:
+            _pending_workers.append(worker)
+
+
+def _untrack_pending(worker: "Worker") -> None:
+    with _pending_workers_lock:
+        if worker in _pending_workers:
+            _pending_workers.remove(worker)
+
+
+def retry_pending() -> int:
+    """重试关闭 pending Worker；返回仍残留的 Worker 数。"""
+    with _pending_workers_lock:
+        candidates = list(_pending_workers)
+    remaining = 0
+    for worker in candidates:
+        try:
+            worker.close()
+        except BaseException as exc:
+            print(f"[worker] 重试关闭失败：{type(exc).__name__}", file=sys.stderr)
+        with worker.lock:
+            still = bool(worker._children)
+        if still:
+            remaining += 1
+        else:
+            _untrack_pending(worker)
+    return remaining
 
 
 def encode(value) -> bytes:
@@ -79,10 +115,40 @@ class _Child:
         return reply
 
     def close(self):
-        self.requests.put(None)
-        self.proc.kill()
-        self.proc.wait(timeout=2)
-        self.thread.join(timeout=1)
+        """幂等关闭；失败后再次调用会继续 kill/wait/join。"""
+        try:
+            self.requests.put(None)
+        except Exception:
+            pass
+        proc = self.proc
+        last_error: Exception | None = None
+        for attempt in range(3):
+            if proc.poll() is not None:
+                break
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=2)
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+                time.sleep(0.05 * (attempt + 1))
+        if proc.poll() is None:
+            try:
+                proc.kill()
+                proc.wait(timeout=1)
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+        if proc.poll() is None:
+            raise last_error or RuntimeError('插件进程未能退出')
+        try:
+            self.thread.join(timeout=1)
+        except Exception:
+            pass
+        if self.thread.is_alive():
+            raise RuntimeError('插件进程读线程未退出')
 
 
 class Worker:
@@ -107,41 +173,145 @@ class Worker:
         self.lock = threading.Lock()
         self.idle = []
         self._children = set()  # 包含正在握手、处理请求和空闲的所有进程
+        self._closing = {}  # child -> (threading.Event, {"error": BaseException|None})
+        self._starting = 0
         self.active = self.failures = 0
         self.closed = False
         self.schema = None
-        child = self._start()
-        self.idle.append(child)
         atexit.register(self.close)
+        try:
+            child = self._start()
+        except BaseException:
+            with self.lock:
+                children = list(self._children)
+            if children:
+                try:
+                    self._dispose(children)
+                except BaseException:
+                    pass
+            with self.lock:
+                still = bool(self._children)
+                if not still:
+                    self.idle.clear()
+            if still:
+                track_pending(self)
+            else:
+                try:
+                    atexit.unregister(self.close)
+                except Exception:
+                    pass
+            raise
+        with self.lock:
+            closed = self.closed
+            if not closed:
+                self.idle.append(child)
+        if closed:
+            self._dispose([child])
+
+    def _maybe_unregister_atexit(self):
+        unregister = False
+        with self.lock:
+            if self.closed and not self._children and self.active == 0 and self._starting == 0:
+                self.idle.clear()
+                unregister = True
+        if unregister:
+            _untrack_pending(self)
+            try:
+                atexit.unregister(self.close)
+            except Exception:
+                pass
 
     def _start(self):
-        try:
-            child = _Child()
-        except (OSError, RuntimeError) as exc:
-            raise CliError('worker_start', '插件进程启动失败') from exc
         with self.lock:
-            self._children.add(child)
-            closed = self.closed
+            if self.closed or self.failures >= self.threshold:
+                reason = '插件已卸载' if self.closed else '插件进程已停用，请重启插件'
+                raise CliError('worker_disabled', reason)
+            self._starting += 1
         try:
-            if closed:
-                raise CliError('worker_disabled', '插件已卸载')
-            schema = child.exchange(self.init, self.startup, starting=True)['result']
-            if self.schema is not None and self.schema != schema:
-                raise CliError('worker_changed', '插件注册信息已变化，请重新发现插件')
-            self.schema = schema
-            return child
-        except BaseException:
-            self._dispose([child])
-            raise
+            try:
+                child = _Child()
+            except (OSError, RuntimeError) as exc:
+                raise CliError('worker_start', '插件进程启动失败') from exc
+            try:
+                with self.lock:
+                    self._children.add(child)
+                    closed = self.closed
+                try:
+                    if closed:
+                        raise CliError('worker_disabled', '插件已卸载')
+                    schema = child.exchange(self.init, self.startup, starting=True)['result']
+                    if self.schema is not None and self.schema != schema:
+                        raise CliError('worker_changed', '插件注册信息已变化，请重新发现插件')
+                    self.schema = schema
+                    return child
+                except BaseException:
+                    self._dispose([child])
+                    with self.lock:
+                        if self._children:
+                            track = True
+                        else:
+                            track = False
+                    if track:
+                        track_pending(self)
+                    raise
+            except BaseException:
+                raise
+        finally:
+            with self.lock:
+                self._starting -= 1
+            self._maybe_unregister_atexit()
 
     def _dispose(self, children):
-        # 刷新/退出和请求线程可能同时回收同一子进程，只由先取到的一方负责。
-        for child in children:
+        """并发安全的子进程回收；成功才移出 _children，失败保留可重试。"""
+        first_error: Exception | None = None
+        first_base: BaseException | None = None
+        for child in list(children):
+            owner = False
             with self.lock:
                 if child not in self._children:
                     continue
-                self._children.remove(child)
-            child.close()
+                entry = self._closing.get(child)
+                if entry is None:
+                    event = threading.Event()
+                    box: dict = {'error': None}
+                    self._closing[child] = (event, box)
+                    owner = True
+                else:
+                    event, box = entry
+            if not owner:
+                if not event.wait(timeout=15):
+                    err: BaseException | None = RuntimeError('worker close 等待超时')
+                else:
+                    err = box.get('error')
+                if isinstance(err, BaseException) and not isinstance(err, Exception):
+                    err = RuntimeError(f'worker close interrupted: {type(err).__name__}')
+                if isinstance(err, Exception) and first_error is None:
+                    first_error = err
+                continue
+            err = None
+            base_exc = None
+            try:
+                child.close()
+            except BaseException as exc:  # noqa: BLE001
+                err = exc
+                if not isinstance(exc, Exception):
+                    base_exc = exc
+            finally:
+                with self.lock:
+                    self._closing.pop(child, None)
+                    if err is None:
+                        self._children.discard(child)
+                        self.idle = [c for c in self.idle if c is not child]
+                    box['error'] = err
+                event.set()
+                self._maybe_unregister_atexit()
+            if isinstance(err, Exception) and first_error is None:
+                first_error = err
+            if base_exc is not None and first_base is None:
+                first_base = base_exc
+        if first_base is not None:
+            raise first_base
+        return first_error
 
     def status(self):
         with self.lock:
@@ -183,33 +353,51 @@ class Worker:
                 if self.closed or self.failures >= self.threshold:
                     dispose.extend(self.idle)
                     self.idle.clear()
-            self._dispose(dispose)
+            close_error = self._dispose(dispose)
+            if close_error is not None:
+                print(f'[worker] 回收子进程失败：{type(close_error).__name__}', file=sys.stderr)
+            self._maybe_unregister_atexit()
 
     def restart(self):
         with self.lock:
             if self.active or self.closed:
                 raise CliError('worker_busy', '插件正忙或已卸载')
+            old_failures = self.failures
             old, self.idle = self.idle, []
+        err = self._dispose(old)
+        if err is not None:
+            with self.lock:
+                self.failures = old_failures
+            raise CliError('worker_close_failed', '插件进程关闭失败')
+        with self.lock:
             self.failures = 0
-        self._dispose(old)
+        self._maybe_unregister_atexit()
 
     def close(self):
-        atexit.unregister(self.close)
         with self.lock:
             self.closed = True
-            self.idle.clear()
             old = list(self._children)
-        self._dispose(old)
+        err = self._dispose(old)
+        self._maybe_unregister_atexit()
+        if err is not None:
+            raise err
 
 
 def attach(ctx, entry):
     worker = Worker(ctx, entry)
+    ctx._worker = worker
     try:
         for cap in worker.schema['capabilities']:
             ctx.register_capability(handler=partial(worker.call, cap['name']), **cap)
         for method, path in worker.schema['routes']:
             ctx.register_route(method, path, partial(worker.call, [method, path]))
-        ctx._worker = worker
     except BaseException:
-        worker.close()
+        try:
+            worker.close()
+        except BaseException as exc:  # noqa: BLE001
+            print(f'[plugin:{ctx.plugin_id}] 关闭失败进程出错：{type(exc).__name__}', file=sys.stderr)
+        with worker.lock:
+            still = bool(worker._children)
+        if still:
+            track_pending(worker)
         raise

@@ -1,7 +1,7 @@
 // ---------- 首次设置 ----------
 const setupState = {dirs:[], loras:null, wfs:[], loaders:[], picked:null, selected:new Set(),
                     defaultPath:'', defaultId:'', scanTruncated:false, scanScanned:null,
-                    scanLimit:null, importingFiles:false, wfResults:[]};
+                    scanLimit:null, importingFiles:false, wfResults:[], pathImports:[]};
 
 function setupScanNotice(){
   if(!setupState.scanTruncated) return '';
@@ -26,6 +26,15 @@ async function checkSetup(){
 }
 
 async function openSetup(){
+  try{
+    if(typeof history !== 'undefined' && history && typeof history.replaceState === 'function' && typeof location !== 'undefined'){
+      const url = new URL(location.href);
+      if(url.searchParams.has('setup')){
+        url.searchParams.delete('setup');
+        history.replaceState(history.state || null, '', url.pathname + url.search + url.hash);
+      }
+    }
+  }catch(e){ /* 地址栏清理失败不影响向导打开 */ }
   $('#setup').classList.add('on');
   await scanSetup('');
 }
@@ -152,9 +161,13 @@ function renderWfList(){
       if(setupState.selected.has(pth)) setupState.selected.delete(pth);
       else setupState.selected.add(pth);
       el.classList.toggle('on');
-      if(!setupState.selected.size){ setupState.defaultPath=''; setupState.defaultId=''; renderDefaultWf(); }
+      if(!setupState.selected.has(pth) && setupState.defaultPath === pth){
+        setupState.defaultPath = ''; setupState.defaultId = '';
+      }
+      if(!setupState.selected.size){ setupState.defaultPath=''; setupState.defaultId=''; }
       $('#wfCount').textContent = setupState.selected.size;
       $('#wfMeta').textContent = wfMetaText(list.length);
+      renderDefaultWf();
     };
   });
   $('#wfCount').textContent = setupState.selected.size;
@@ -345,12 +358,33 @@ async function importWfPath(){
     const r = await api('/api/setup/import', {method:'POST', timeout:130000, body: JSON.stringify({
       path: p, overwrite: $('#wfOverwrite').checked, lora_loader: $('#loraLoader').value || undefined
     })});
+    const label = r.name || r.id || p;
     setupState.defaultId = r.id || '';
     setupState.defaultPath = '';
-    setupState.selected.add(p);
-    $('#setupMsg').textContent = `已导入 ${r.name || r.id}（${r.nodes || '?'} 节点）`;
+    if(r.id){
+      setupState.pathImports = (setupState.pathImports || []).filter(x => x.id !== r.id);
+      setupState.pathImports.push({id: r.id, name: label, path: p});
+    }
+    const notes = Array.isArray(r.notes) ? r.notes.filter(Boolean) : (r.notes ? [String(r.notes)] : []);
+    setupState.wfResults = Array.isArray(setupState.wfResults) ? setupState.wfResults : [];
+    setupState.wfResults.push({
+      filename: label,
+      ok: true,
+      pending: false,
+      lines: [
+        `id：${r.id || '?'}`,
+        `节点数：${r.nodes != null ? r.nodes : '?'}`,
+        ...(r.prompt_slot ? [`提示词槽位：${r.prompt_slot}`] : ['无提示词槽位']),
+        ...(notes.length ? ['注意：' + notes.join('；')] : []),
+      ],
+    });
+    renderWfImportResults();
     await scanSetup(setupState.picked || '');
     await renderDefaultWf();
+    // scanSetup 会重写 #setupMsg；导入结果需要保留在最终提示里。
+    const scanMsg = ($('#setupMsg').textContent || '').trim();
+    const importMsg = `已导入 ${label}（${r.nodes != null ? r.nodes : '?'} 节点${r.id ? `，id：${r.id}` : ''}）`;
+    $('#setupMsg').textContent = scanMsg ? `${importMsg}；${scanMsg}` : importMsg;
   }catch(e){
     $('#setupMsg').textContent = '导入失败：' + e.message;
   }finally{
@@ -427,7 +461,7 @@ async function saveSetup(){
   try{
     const choice = $('#defaultWf').value || '';
     const overwrite = $('#wfOverwrite').checked;
-    const rows = [...setupState.selected].map(path => {
+    const allRows = [...setupState.selected].map(path => {
       const w = (setupState.wfs || []).find(x => x.path === path) || {};
       return {
         path,
@@ -436,7 +470,9 @@ async function saveSetup(){
         skip: !!w.registered && !overwrite,
         overwrite: !!w.registered && overwrite
       };
-    }).filter(x => !x.skip);
+    });
+    const rows = allRows.filter(x => !x.skip);
+    const skipped = allRows.length - rows.length;
     // default_workflow 先留空：导入成功后再用 /api/config 设置，
     // 这样旧版后端（先校验后导入）也能一次完成。
     const payload = {
@@ -473,7 +509,20 @@ async function saveSetup(){
     }else if(!choice){
       setupState.defaultId = '';
     }
-    $('#setupMsg').textContent = `已保存。成功导入 ${imported.length - failed.length} 个` +
+    const prior = Array.isArray(setupState.pathImports) ? setupState.pathImports : [];
+    let importedText;
+    if(!rows.length){
+      importedText = '没有需要新导入的工作流';
+      if(skipped) importedText += `（所选 ${skipped} 个均已注册，无需重复导入）`;
+      if(prior.length){
+        importedText += `；此前已通过路径导入 ${prior.length} 个：` +
+          prior.map(x => x.id || x.name).filter(Boolean).join('、').slice(0, 120);
+      }
+    }else{
+      importedText = `成功导入 ${imported.length - failed.length} 个`;
+      if(prior.length) importedText += `；此前已通过路径导入 ${prior.length} 个`;
+    }
+    $('#setupMsg').textContent = `已保存。${importedText}` +
       (failed.length ? `，${failed.length} 个失败：${failed.map(f=>f.error).join('；').slice(0,200)}` : '') +
       (defaultError ? `；${defaultError}` : '');
     if(!failed.length && !defaultError){

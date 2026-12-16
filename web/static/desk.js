@@ -45,8 +45,11 @@ $('#dimensions').onclick=e=>{
 };
 function switchPage(tab){ document.querySelector(`nav button[data-tab="${tab}"]`).click(); }
 function openPanelById(id){
-  if(!window.agentBridgePanels?.list().some(p=>p.id===id)) return toast('该插件未加载，请查看状态页');
-  window.agentBridgePanels.open(id);
+  const panels=window.agentBridgePanels;
+  if(!(panels && typeof panels.list==='function' && typeof panels.open==='function')) return toast('面板服务尚未就绪，请稍后重试');
+  if(typeof panels.ready==='function' && !panels.ready()) return toast('插件列表尚未加载完成，请稍后重试');
+  if(!panels.list().some(p=>p.id===id)) return toast('该插件未加载，请查看状态页');
+  if(panels.open(id)===false) return toast('该插件未加载，请查看状态页');
 }
 $('#openQueue').onclick=()=>switchPage('queue');
 $('#showOutputs').onclick=()=>switchPage('gal');

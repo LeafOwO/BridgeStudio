@@ -182,7 +182,7 @@ function extractorPage() {
     .map(name=>read('extractor/static/'+name)).join('\n;\n');
   vm.runInNewContext(app+`
     renderEntries=()=>{};
-    globalThis.page={S,loadEntries,extractorNote,renderPreviewHeader};
+    globalThis.page={S,loadEntries,extractorNote,renderPreviewHeader,saveEntry,saveSettings,toggleFavorite};
   `,context);
   const {S}=context.page;
   Object.assign(S,{mode:'plugin',base:'/api/extractor/v1/',canWrite:true,libId:'A',libIds:['A']});
@@ -190,8 +190,67 @@ function extractorPage() {
     replies.push({items,total:items.length,next_cursor:1});
     await context.page.loadEntries(reset);
   };
-  return {A,el,calls,replies,load,...context.page};
+  return {A,el,calls,replies,load,context,...context.page};
 }
+
+test('extractor duplicate save keeps existing favorite flag and refetches filtered view when needed',async()=>{
+  const p=extractorPage();
+  p.context.toast=()=>{};
+  await p.load([{id:'e1',library_id:'A',length:4,favorite:true}]);
+  p.S.selected=p.S.entries[0];
+  p.S.textCache={};
+  p.el('#composeText').value='same';
+  const selected=[];
+  p.context.selectEntry=async id=>{ selected.push(id); };
+  p.replies.push({id:'e1',library_id:'A',added:false,duplicate:true,count:1});
+  await p.saveEntry();
+  const row=p.S.entries.find(e=>e.id==='e1');
+  assert.equal(row.favorite,true);
+  assert.ok(p.S.favSet.has(core.entryKey('A','e1')));
+  assert.deepEqual(selected,['e1']);
+  assert.equal(p.el('#composeMsg').textContent,'已存在，已定位到 e1');
+  assert.equal(p.calls.filter(c=>c.url==='/api/extractor/v1/save').length,1);
+
+  const q=extractorPage();
+  q.context.toast=()=>{};
+  await q.load([{id:'e2',library_id:'A',length:4,favorite:true}]);
+  q.S.scope='favorites';
+  q.replies.push({favorite:false});
+  q.replies.push({items:[],total:0,next_cursor:null});
+  await q.toggleFavorite('e2');
+  assert.equal(q.S.entries.length,0);
+  const last=q.calls.at(-1);
+  assert.match(last.url,/^\/api\/extractor\/v1\/entries\?/);
+  assert.match(last.url,/favorite=1/);
+});
+
+test('extractor settings save sends empty text values and resets cleared numeric field',async()=>{
+  const p=extractorPage();
+  p.context.toast=()=>{};
+  p.S.settingsWritable=true;p.S.canWrite=true;
+  p.S.settings={scan_dirs:'old/path',page_size:50,default_workflow:'demo',default_aspect:'1:1',slot_profile:'default'};
+  p.S.settingsKeys=[];
+  const inputs=[
+    {dataset:{settingKey:'scan_dirs'},type:'textarea',value:''},
+    {dataset:{settingKey:'default_workflow'},type:'text',value:''},
+    {dataset:{settingKey:'default_aspect'},type:'text',value:''},
+    {dataset:{settingKey:'page_size'},type:'number',value:''},
+  ];
+  p.context.document.querySelectorAll=sel=>sel==='#settingsRows [data-setting-key]'?inputs:[];
+  p.replies.push({scan_dirs:'',default_workflow:'',default_aspect:'',page_size:50,slot_profile:'default'});
+  await p.saveSettings();
+  const call=p.calls.find(c=>c.url==='/api/extractor/v1/settings');
+  assert.deepEqual(call.body,{scan_dirs:'',default_workflow:'',default_aspect:'',page_size:null});
+  assert.equal(p.S.settings.page_size,50);
+  assert.equal(p.S.settings.scan_dirs,'');
+  assert.equal(p.el('#settingsMsg').textContent,'已保存');
+
+  const before=p.calls.length;
+  inputs[3].value='abc';
+  await p.saveSettings();
+  assert.equal(p.calls.length,before);
+  assert.match(p.el('#settingsMsg').textContent,/必须是数字/);
+});
 
 test('extractor refresh reconciles another page’s cancellation with list, preview and original favorite API',async()=>{
   const p=extractorPage(), row={id:'x',library_id:'A'}, other=core.entryKey('B','x');

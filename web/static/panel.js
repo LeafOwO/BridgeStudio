@@ -13,7 +13,8 @@
 
   var PANEL_PREFIX = '/plugin/';
   var generation = 0; // 关闭再打开同一个 iframe 时，Window 和 URL 都可能不变。
-  var state = { panels: [], id: '', lastTab: 'gen', ready: false, host: null, frame: null, nav: null, main: null, genbar: null };
+  var state = { panels: [], id: '', lastTab: 'gen', ready: false, localAdmin: false, host: null, frame: null, nav: null, main: null, genbar: null };
+  var panelsSeq = 0;
 
   function byId(id) { return document.getElementById(id); }
 
@@ -88,18 +89,24 @@
     return out;
   }
 
-  function fetchPanels() {
+  function loadPanelsState() {
     return fetch('/api/plugins', { credentials: 'same-origin', cache: 'no-store' })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (j) {
-        if (!j) return [];
-        if (j.ok === false) return [];
-        var data = j && j.ok === true && j.data ? j.data : j;
-        // 账号入口与 meta 插件是否安装无关。
-        state.localAdmin = data.local_admin === true;
-        return readPanels(data);
-      })
-      .catch(function () { return []; });
+      .then(function (r) {
+        if (!r || r.ok !== true) return { ok: false };
+        return r.json().then(function (j) {
+          if (!j || typeof j !== 'object' || Array.isArray(j) || j.ok === false) return { ok: false };
+          var data = (j.ok === true && j.data && typeof j.data === 'object') ? j.data : j;
+          var raw = null;
+          if (Array.isArray(data.panels)) raw = data.panels;
+          else if (Array.isArray(data.plugins)) {
+            raw = [];
+            data.plugins.forEach(function (p) {
+              if (p && Array.isArray(p.panels)) raw = raw.concat(p.panels);
+            });
+          } else return { ok: false };
+          return { ok: true, panels: readPanels({ panels: raw }), localAdmin: data.local_admin === true };
+        }, function () { return { ok: false }; });
+      }, function () { return { ok: false }; });
   }
 
   function currentTab() {
@@ -275,11 +282,14 @@
 
   function renderStatusCard() {
     var box = byId('pluginBox');
-    if (!box || !state.panels.length) return;
-    var card = box.closest('.card');
-    if (!card) return;
     var old = byId('panelEntryBox');
-    if (old) old.remove();
+    if (old) {
+      if (typeof old.remove === 'function') old.remove();
+      else if (old.parentNode && typeof old.parentNode.removeChild === 'function') old.parentNode.removeChild(old);
+    }
+    if (!box || !state.panels.length) return;
+    var card = typeof box.closest === 'function' ? box.closest('.card') : null;
+    if (!card) return;
     var wrap = document.createElement('div');
     wrap.id = 'panelEntryBox';
     var title = document.createElement('h2');
@@ -295,6 +305,7 @@
       btn.type = 'button';
       btn.className = 'hbtn';
       btn.setAttribute('data-panel-open', p.id);
+      btn.setAttribute('aria-label', '打开 ' + p.title);
       btn.textContent = '打开';
       row.appendChild(btn);
       wrap.appendChild(row);
@@ -307,7 +318,43 @@
   }
 
   function handleOpenById(id) {
-    openPanel(id, { history: 'push' });
+    return openPanel(id, { history: 'push' });
+  }
+
+  function applyPanels(result, seq) {
+    if (seq !== panelsSeq || !result || !result.ok) return false;
+    var wasReady = state.ready;
+    var prevId = state.id;
+    state.panels = result.panels || [];
+    state.localAdmin = result.localAdmin === true;
+    state.ready = true;
+    renderNav();
+    renderStatusCard();
+    if (typeof renderPanelSettings === 'function') {
+      renderPanelSettings(state.panels, state.localAdmin === true);
+    }
+    if (prevId && !state.panels.some(function (p) { return p.id === prevId; })) {
+      if (!openTab(state.lastTab, { history: 'replace' })) {
+        if (!openTab('gen', { history: 'replace' })) {
+          var host = ensureHost();
+          if (host) host.hidden = true;
+          state.id = '';
+        }
+      }
+    } else if (prevId) {
+      markPanelButton(prevId);
+    }
+    if (!wasReady) syncFromHash();
+    return true;
+  }
+
+  function refresh() {
+    var seq = ++panelsSeq;
+    return loadPanelsState().then(function (result) {
+      if (seq !== panelsSeq) return false;
+      if (!result || !result.ok) return false;
+      return applyPanels(result, seq);
+    });
   }
 
   function bind() {
@@ -349,13 +396,11 @@
     ensureHost();
     bind();
     openTab(new URLSearchParams(location.search).get('tab') || 'gen', {history:'none'});
-    fetchPanels().then(function (panels) {
-      state.panels = panels;
-      state.ready = true;
-      renderNav();
-      renderStatusCard();
-      syncFromHash();
-      renderPanelSettings(state.panels, state.localAdmin === true);
+    var seq = ++panelsSeq;
+    loadPanelsState().then(function (result) {
+      if (seq !== panelsSeq) return;
+      if (!result || !result.ok) { state.ready = false; return; }
+      applyPanels(result, seq);
     });
   }
 
@@ -369,6 +414,8 @@
     openTab: openTab,
     close: function () { closePanel({ history: 'replace' }); },
     generation: function () { return generation; },
-    current: function () { return state.id; }
+    current: function () { return state.id; },
+    refresh: refresh,
+    ready: function () { return state.ready; }
   };
 })();

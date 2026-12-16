@@ -69,10 +69,7 @@ def api_presets_post(web, q, body):
         def _mut(data):
             defaults = data.setdefault("defaults", {})
             if kind == "lora":
-                defaults["lora_stack"] = [
-                    {"name": e.get("name"), "strength": e.get("strength", 1.0), "active": e.get("active", True)}
-                    for e in (item.get("items") or [])
-                ]
+                defaults["lora_stack"] = registry.dump_lora_specs(item.get("items") or [])
             else:
                 spec = registry.get(target)
                 slot = spec.get("prompt_slot")

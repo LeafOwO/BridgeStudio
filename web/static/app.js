@@ -5,7 +5,7 @@ function activateStudioTab(tab) {
   if (tab === 'lora' && state.wf && !state.loraWf) loadStack(state.wf);
   if (tab === 'gal') loadGallery(true);
   if (tab === 'stat') loadExtras();
-  if (tab === 'set') { loadConfig(); loadDev(); loadLm(); feLoadWfList(); loadUpdate(); }
+  if (tab === 'set') { loadConfig(); loadDev(); loadLm(); feLoadWfList(); loadUpdate(); window.agentBridgePluginManage?.load(); }
 }
 
 $('#go').onclick=generate;
@@ -49,5 +49,5 @@ refreshStatus();
 loadPresets('prompt',null);
 // 空安装可以直接管理资源；配置工作流时再打开目录选择器。
 loadWorkflows().catch(e=>toast(e.message)).finally(() => {
-  if (new URLSearchParams(location.search).get('setup') === '1') checkSetup();
+  checkSetup();
 });

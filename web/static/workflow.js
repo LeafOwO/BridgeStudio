@@ -47,6 +47,7 @@ async function selectWf(id){
     keepDraft();
     state.wf = id;
     state.detail = d;
+    if(typeof loadPresets === 'function') loadPresets('prompt', id);
     document.querySelectorAll('#wfChips .chip').forEach(c=>{
       c.classList.toggle('active', c.dataset.id===id);
       c.setAttribute('aria-pressed', String(c.dataset.id===id));
