@@ -80,8 +80,16 @@ VIDEO_OUTPUT_FIELDS = (
 # 大目录（用户把整个模型盘当 workflows）以前能一次扫几万个文件把面板拖死。
 SCAN_MAX_FILES = 2000
 SCAN_MAX_BYTES = 32 * 1024 * 1024   # 单次扫描最多读 32 MB 工作流 JSON
+SCAN_MAX_DIRS = 4000                 # 单次扫描最多进入 4000 个目录（防深层噪声目录）
+SCAN_MAX_DEPTH = 32                  # 支持嵌套文件夹，同时限制最大深度
+SCAN_TIME_BUDGET = 4.0               # 目录遍历时间预算（秒），到达预算标 truncated
 SCAN_CACHE_TTL = 45.0                # 结果缓存 45s；目录 mtime 变了立即失效
 SCAN_CONCURRENCY = 3                 # 同时最多 3 个扫描
+FRAMEWORK_WORKFLOW_LABEL = "框架基础工作流"
+_WORKFLOW_SKIP_DIRS = {
+    ".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv",
+    "site-packages", ".pytest_cache", ".cache",
+}
 MAX_IMPORT_ITEMS = 200               # 一次保存/导入最多 200 个工作流
 IMPORT_CONCURRENCY = 2               # 同时最多 2 个 UI→API 子进程
 LOADER_CACHE_TTL = 60.0              # detect_lora_loaders 正常缓存 60s
@@ -92,6 +100,8 @@ _import_slots = threading.BoundedSemaphore(IMPORT_CONCURRENCY)
 _setup_save_lock = threading.RLock()
 _scan_cache_lock = threading.Lock()
 _scan_cache: dict[tuple, tuple[float, dict]] = {}
+_default_bases_cache: tuple[str, float, list[str]] | None = None
+_default_bases_lock = threading.Lock()
 _loader_cache_lock = threading.Lock()
 _loader_cache: tuple[float, list[dict]] | None = None
 
@@ -314,6 +324,141 @@ def _workflow_roots(base: Path) -> list[tuple[str, Path]]:
     return roots
 
 
+def _framework_workflow_root() -> Path:
+    """框架随包的基础工作流目录（spec + api.json）。"""
+    return Path(config.ROOT) / "workflows" / "_builtin"
+
+
+def _is_link_or_reparse_path(path: Path) -> bool:
+    """根目录本身是符号链接 / junction / 重解析点时拒绝进入。"""
+    try:
+        st = os.lstat(str(path))
+    except OSError:
+        return True
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    attrs = getattr(st, "st_file_attributes", 0)
+    return bool(attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+
+
+def _is_framework_workflow_file(raw: str | Path | None) -> bool:
+    if not raw:
+        return False
+    try:
+        return pathsafe.resolve_within(_framework_workflow_root(), Path(str(raw)).expanduser()) is not None
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def _default_comfy_paths() -> list[Path]:
+    """未配置 comfy_dir 时，扫描常见/默认 ComfyUI 安装位置（带 45s 缓存，单飞探测）。"""
+    global _default_bases_cache
+    key = "|".join((
+        os.environ.get("COMFYUI_DIR", ""), os.environ.get("COMFY_DIR", ""),
+        str(Path.home()), str(config.ROOT), str(id(detect_comfy)),
+    ))
+    now = time.time()
+    with _default_bases_lock:
+        hit = _default_bases_cache
+        if hit and hit[0] == key and now - hit[1] < SCAN_CACHE_TTL:
+            return [Path(p) for p in hit[2]]
+        try:
+            found = detect_comfy()
+        except Exception:
+            found = []
+        paths: list[str] = []
+        seen: set[str] = set()
+        for row in found or []:
+            raw = row.get("path") if isinstance(row, dict) else row
+            if not raw:
+                continue
+            norm = _norm_path_key(raw)
+            if norm in seen:
+                continue
+            seen.add(norm)
+            paths.append(str(raw))
+        _default_bases_cache = (key, time.time(), paths)
+        return [Path(p) for p in paths]
+
+
+def _workflow_scan_targets(comfy_dir: str | None = None,
+                           bases: list[str | Path] | None = None) -> list[tuple[str, str, Path]]:
+    """默认扫描地址：框架基础工作流目录 + ComfyUI 默认/配置/检测到的活动工作流目录。"""
+    targets: list[tuple[str, str, Path]] = []
+    seen: set[str] = set()
+
+    def add(kind: str, label: str, root: Path) -> None:
+        try:
+            if not root.is_dir() or _is_link_or_reparse_path(root):
+                return
+            key = os.path.normcase(str(root.resolve()))
+        except (OSError, RuntimeError, ValueError):
+            return
+        if key in seen:
+            return
+        seen.add(key)
+        targets.append((kind, label, root))
+
+    add("framework", FRAMEWORK_WORKFLOW_LABEL, _framework_workflow_root())
+    raw = str(comfy_dir).strip() if comfy_dir else ""
+    configured = config.path("comfy_dir")
+    if bases is not None:
+        base_list = [Path(str(b)) for b in bases if b]
+    elif raw:
+        base_list = [Path(raw)]
+    elif configured:
+        base_list = [configured]
+    else:
+        base_list = _default_comfy_paths()
+    multi = len(base_list) > 1
+    for base in base_list:
+        for label, root in _workflow_roots(base):
+            add("comfyui", f"{base.name}/{label}" if multi else label, root)
+    return targets
+
+
+def _iter_json_files(root: Path, budget: dict):
+    """有界递归遍历 .json：跳过链接/重解析点与噪声目录，受深度/目录数/时间预算限制。"""
+    if not root.is_dir() or _is_link_or_reparse_path(root):
+        return
+    stack: list[tuple[Path, int]] = [(root, 0)]
+    while stack:
+        if budget["dirs"] >= SCAN_MAX_DIRS or time.time() >= budget["deadline"]:
+            budget["truncated"] = True
+            return
+        current, depth = stack.pop()
+        budget["dirs"] += 1
+        files: list[Path] = []
+        dirs: list[Path] = []
+        try:
+            with os.scandir(current) as it:
+                for idx, entry in enumerate(it):
+                    if (idx & 63) == 0 and time.time() >= budget["deadline"]:
+                        budget["truncated"] = True
+                        return
+                    try:
+                        if _entry_is_link_or_reparse(entry):
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            if entry.name.lower() in _WORKFLOW_SKIP_DIRS:
+                                continue
+                            if depth < SCAN_MAX_DEPTH:
+                                dirs.append(Path(entry.path))
+                            else:
+                                budget["truncated"] = True
+                        elif entry.is_file(follow_symlinks=False) and entry.name.lower().endswith(".json"):
+                            files.append(Path(entry.path))
+                    except (OSError, ValueError):
+                        continue
+        except (OSError, ValueError):
+            continue
+        files.sort(key=lambda p: p.name.lower())
+        for path in files:
+            yield path
+        for child in reversed(sorted(dirs, key=lambda p: p.name.lower())):
+            stack.append((child, depth + 1))
+
+
 def validate_workflow_source(raw: str | Path, comfy_dir: str | Path | None = None) -> Path:
     """校验一个「要导入的工作流文件」：
 
@@ -355,23 +500,105 @@ def _norm_path_key(raw: str | Path) -> str:
             return ""
 
 
-def _scan_cache_key(base: Path, max_files: int, max_bytes: int) -> tuple:
-    """基目录 + 各工作流根目录 mtime + 注册表来源：变化立即失效。"""
-    sig = []
-    for label, root in _workflow_roots(base):
-        try:
-            mtime = root.stat().st_mtime_ns
-        except OSError:
-            mtime = 0
-        sig.append((label, str(root), mtime))
+def _tree_signature(targets: list[tuple[str, str, Path]]) -> tuple:
+    """目录与 .json 文件 mtime/size 摘要：嵌套目录或文件变更也能立即失效缓存。"""
+    entries: list[tuple] = []
+    deadline = time.time() + min(2.0, SCAN_TIME_BUDGET)
+    visited = 0
+    for kind, label, root in targets:
+        if not root.is_dir() or _is_link_or_reparse_path(root):
+            entries.append((kind, label, str(root), "missing"))
+            continue
+        stack = [root]
+        while stack and visited < SCAN_MAX_DIRS and time.time() < deadline:
+            current = stack.pop()
+            try:
+                st = os.stat(str(current), follow_symlinks=False)
+                entries.append((kind, label, str(current), "d", st.st_mtime_ns, st.st_size))
+                visited += 1
+            except OSError:
+                continue
+            try:
+                with os.scandir(current) as it:
+                    for idx, entry in enumerate(it):
+                        if (idx & 63) == 0 and time.time() >= deadline:
+                            break
+                        try:
+                            if _entry_is_link_or_reparse(entry):
+                                continue
+                            if entry.is_dir(follow_symlinks=False):
+                                if entry.name.lower() in _WORKFLOW_SKIP_DIRS:
+                                    continue
+                                stack.append(Path(entry.path))
+                            elif entry.is_file(follow_symlinks=False) and entry.name.lower().endswith(".json"):
+                                est = entry.stat(follow_symlinks=False)
+                                entries.append((kind, label, entry.path, "f", est.st_mtime_ns, est.st_size))
+                        except (OSError, ValueError):
+                            continue
+            except (OSError, ValueError):
+                continue
+    entries.sort(key=lambda x: tuple(str(v) for v in x))
+    return tuple(entries)
+
+
+def _scan_cache_key(targets: list[tuple[str, str, Path]], max_files: int, max_bytes: int) -> tuple:
+    """扫描目标 + 递归目录/文件摘要 + 注册表来源：变化立即失效。"""
+    sig = _tree_signature(targets)
     try:
         reg_sig = tuple(sorted(
-            (str(s.get("id") or ""), str(s.get("source_path") or ""))
+            (str(s.get("id") or ""), str(s.get("source_path") or ""),
+             str(s.get("_file") or ""), str(s.get("name") or ""))
             for s in registry.load_all().values()
         ))
     except Exception:
         reg_sig = ()
-    return (str(base), int(max_files), int(max_bytes), tuple(sig), reg_sig)
+    return (sig, int(max_files), int(max_bytes), int(SCAN_MAX_DIRS), int(SCAN_MAX_DEPTH), reg_sig)
+
+
+def _framework_workflow_item(path: Path, root: Path, label: str, data: dict, st,
+                             registered_by_path: dict[str, str], budget: dict) -> dict | None:
+    """只在 registry 真正加载了该框架 spec 时返回条目，节点数从对应 api 图读取。"""
+    spec_id = registered_by_path.get(_norm_path_key(path))
+    if not spec_id or path.stem != spec_id or str(data.get("id") or "").strip() != spec_id:
+        return None
+    if "api_file" not in data or "fields" not in data:
+        return None
+    name = str(data.get("name") or "").strip()
+    nodes = 0
+    graph_raw = str(data.get("api_file") or "").strip()
+    if graph_raw:
+        try:
+            hit = pathsafe.resolve_within(root, path.parent / graph_raw)
+        except (OSError, RuntimeError, ValueError):
+            hit = None
+        if hit is not None and hit.is_file():
+            try:
+                gst = hit.stat()
+            except OSError:
+                gst = None
+            if gst is not None and gst.st_size <= 20 * 1024 * 1024:
+                if budget["read_bytes"] + gst.st_size > budget["max_bytes"]:
+                    budget["truncated"] = True
+                elif time.time() >= budget["deadline"]:
+                    budget["truncated"] = True
+                else:
+                    budget["read_bytes"] += gst.st_size
+                    try:
+                        graph = json.loads(hit.read_text(encoding="utf-8-sig"))
+                        if isinstance(graph, dict):
+                            nodes = len(graph)
+                    except (OSError, ValueError):
+                        nodes = 0
+    try:
+        rel = str(path.parent.relative_to(root)).replace("\\", "/")
+    except ValueError:
+        rel = ""
+    folder = label if rel in ("", ".") else f"{label}/{rel}"
+    return {
+        "path": str(path), "name": name or spec_id, "id": spec_id,
+        "folder": folder, "nodes": nodes, "mtime": int(st.st_mtime),
+        "registered": True, "registered_id": spec_id, "source": "framework",
+    }
 
 
 def scan_workflows_report(
@@ -379,25 +606,27 @@ def scan_workflows_report(
     *,
     max_files: int = SCAN_MAX_FILES,
     max_bytes: int = SCAN_MAX_BYTES,
+    bases: list[str | Path] | None = None,
 ) -> dict:
-    """扫描工作流，带文件数/字节预算、45s 缓存和 3 路并发上限。
+    """扫描工作流，带文件数/字节/目录数/时间预算、45s 缓存和 3 路并发上限。
 
-    返回 `truncated=True` 表示这次只看了前 N 个文件 / 前 32MB；调用方要把这个
-    字段透出去，别让用户以为「目录里就这么多」。
+    默认地址：框架 `workflows/_builtin` 基础工作流目录 + ComfyUI 的
+    `user/default/workflows`（及其它 profile / 旧版 workflows）；未配置
+    comfy_dir 时会扫描常见与默认 ComfyUI 安装位置。`bases` 可由调用方传入
+    已探测到的多个 ComfyUI 目录，避免重复探测。支持嵌套子文件夹。
+    返回 `truncated=True` 表示命中任一预算，列表可能不完整。
     """
-    base = config.path("comfy_dir")
-    if comfy_dir:
-        base = Path(comfy_dir)
-    if not base:
+    targets = _workflow_scan_targets(comfy_dir, bases=bases)
+    if not targets:
         return {
             "items": [], "truncated": False, "scanned": 0, "read_bytes": 0,
             "limit": max_files, "cached": False,
         }
 
     try:
-        key = _scan_cache_key(base, max_files, max_bytes)
+        key = _scan_cache_key(targets, max_files, max_bytes)
     except OSError:
-        key = (str(base), int(max_files), int(max_bytes), ())
+        key = (tuple((k, l, str(r), 0) for k, l, r in targets), int(max_files), int(max_bytes), (), ())
     now = time.time()
     with _scan_cache_lock:
         hit = _scan_cache.get(key)
@@ -419,30 +648,32 @@ def scan_workflows_report(
             if not spec_id:
                 continue
             registered_ids.add(spec_id)
-            src_key = _norm_path_key(spec.get("source_path") or "")
-            if src_key:
-                registered_by_path.setdefault(src_key, spec_id)
+            for raw in (spec.get("source_path"), spec.get("_file")):
+                src_key = _norm_path_key(raw or "")
+                if src_key:
+                    registered_by_path.setdefault(src_key, spec_id)
         out: list[dict] = []
         seen: set[str] = set()
         scanned = 0
-        read_bytes = 0
         truncated = False
-        for label, root in _workflow_roots(base):
-            try:
-                files = root.rglob("*.json")
-            except OSError:
-                continue
-            while True:
-                try:
-                    p = next(files)
-                except StopIteration:
-                    break
-                except OSError:
+        budget = {
+            "dirs": 0, "deadline": time.time() + SCAN_TIME_BUDGET, "truncated": False,
+            "read_bytes": 0, "max_bytes": max_bytes,
+        }
+        for kind, label, root in targets:
+            if truncated:
+                break
+            for p in _iter_json_files(root, budget):
+                if budget["truncated"]:
+                    truncated = True
                     break
                 if scanned >= max_files:
                     truncated = True
                     break
-                if p.name.endswith(".api.json"):
+                low_name = p.name.lower()
+                if kind == "framework" and (p.name.startswith("_") or ".api." in low_name or ".raw." in low_name):
+                    continue
+                if kind == "comfyui" and low_name.endswith(".api.json"):
                     continue
                 try:
                     st = p.stat()
@@ -457,15 +688,25 @@ def scan_workflows_report(
                 scanned += 1
                 if st.st_size > 20 * 1024 * 1024:
                     continue
-                if read_bytes + st.st_size > max_bytes:
+                if budget["read_bytes"] + st.st_size > max_bytes:
                     truncated = True
                     break
-                read_bytes += st.st_size
+                budget["read_bytes"] += st.st_size
+                if time.time() >= budget["deadline"]:
+                    truncated = True
+                    break
                 try:
                     data = json.loads(p.read_text(encoding="utf-8-sig"))
                 except Exception:
                     continue
-                if not isinstance(data, dict) or "nodes" not in data:
+                if not isinstance(data, dict):
+                    continue
+                if kind == "framework":
+                    item = _framework_workflow_item(p, root, label, data, st, registered_by_path, budget)
+                    if item is not None:
+                        out.append(item)
+                    continue
+                if "nodes" not in data:
                     continue
                 try:
                     rel = str(p.parent.relative_to(root)).replace("\\", "/")
@@ -485,16 +726,20 @@ def scan_workflows_report(
                         "mtime": int(st.st_mtime),
                         "registered": reg_id is not None,
                         "registered_id": reg_id,
+                        "source": "comfyui",
                     }
                 )
+            if budget["truncated"]:
+                truncated = True
             if truncated:
                 break
-        out.sort(key=lambda x: ((x.get("folder") or "").lower(), (x.get("name") or "").lower()))
+        out.sort(key=lambda x: (0 if x.get("source") == "framework" else 1,
+                                (x.get("folder") or "").lower(), (x.get("name") or "").lower()))
         result = {
             "items": out,
             "truncated": truncated,
             "scanned": scanned,
-            "read_bytes": read_bytes,
+            "read_bytes": budget["read_bytes"],
             "limit": max_files,
             "cached": False,
         }
@@ -1029,7 +1274,7 @@ def save_setup(payload: dict) -> dict:
             if not isinstance(item, dict):
                 imported.append({"path": None, "error": "工作流条目必须是对象"})
                 continue
-            if item.get("skip"):
+            if item.get("skip") or item.get("source") == "framework" or _is_framework_workflow_file(item.get("path")):
                 imported.append(
                     {
                         "id": item.get("id") or Path(str(item.get("path") or "")).stem,

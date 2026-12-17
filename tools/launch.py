@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import http.client
 import ipaddress
+import os
 import socket
 import subprocess
 import sys
@@ -103,6 +104,7 @@ def start_server(port: int) -> Path:
         subprocess.Popen(
             [sys.executable, str(ROOT / "py" / "main.py"), "web", "--port", str(port)],
             cwd=str(ROOT),
+            env={**os.environ, "AGENT_BRIDGE_TRAY": "1"},
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,

@@ -1,4 +1,4 @@
-# 给本地 AI 的使用与维护指南 · Bridge Studio 0.21.1
+# 给本地 AI 的使用与维护指南 · Bridge Studio 0.21.2
 
 先明确是**操作现有实例**，还是**维护开源代码**。前者在指定副本使用标准流网关，后者在干净源码或测试副本工作。不要为回答“怎样做”擅自执行写入，也不要为了读取插件状态启动 Web 服务、访问真实账号或连接生成后端。
 
@@ -68,6 +68,7 @@ print(sum(row['exposed'] is True for row in rows))
 ## 维护源码时先读哪些文件
 
 - 入口、配置、插件加载与注册：`py/main.py`、`py/agentbridge/config.py`、`py/agentbridge/plugins.py`、`py/agentbridge/registry.py`。面板问题从 `web/server.py`、`web/static` 和具体插件目录定位。
+- 改造或新增工作流（尤其去第三方节点、对齐官方默认设置、映射 fields）先读[工作流适配与优化指南](docs/workflow-adaptation.md)：内置/默认工作流只依赖 ComfyUI 核心节点，本工程没有适配大量第三方节点。
 - 插件扩展先看 `plugins/hello` 和[开发说明](docs/plugin-dev.md)。改动能力不等于自动开放给 AI，网关策略、输入验证、输出投影和拒绝测试必须单独审核。
 - 发行维护先读[构建验收](docs/release.md)。使用可信源码和固定依赖，在新目录构建。不能直接对使用过的安装目录压缩，也不能手改 ZIP、清单或内嵌身份。保留原始实现与测试，文档更新也要重建并复验。
 - 升级宿主版本先读[版本升级指南](docs/ai-upgrade.md)：同步所有版本位置、公开白名单、离线手册与双包校验；未获明确要求不要自行改版本号、提交或发布，也不要覆盖旧 `release-v*` 目录。

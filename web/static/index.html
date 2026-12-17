@@ -37,6 +37,7 @@ try{
   <symbol id="bi-lora" viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4"/></symbol>
   <symbol id="bi-stat" viewBox="0 0 24 24"><path d="M2 13h5l3-9 4 16 3-10 2 3h3"/></symbol>
   <symbol id="bi-set" viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 12h11m4 0h3M3 18h4m4 0h10M7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0Zm7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0Zm-7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0Z"/></symbol>
+  <symbol id="bi-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
   <symbol id="bi-theme" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18c3 0 1-3 3-5s6 2 6-4a9 9 0 0 0-9-9ZM7 12v.4M10 8v.4M15 8v.4M17 12v.4"/></symbol>
   <symbol id="bi-share" viewBox="0 0 24 24"><path d="M6 2h12v20H6zM10 18h4M11 5h2"/></symbol>
   <symbol id="bi-logout" viewBox="0 0 24 24"><path d="M10 4H4v16h6M9 12h12m-4-4 4 4-4 4"/></symbol>
@@ -73,6 +74,7 @@ try{
     </label>
     <button id="shareBtn" class="hbtn" title="在手机上打开（一次性二维码）" aria-label="配对"><svg class="ico" aria-hidden="true"><use href="#bi-share"/></svg><span>配对</span></button>
     <button id="logoutBtn" class="hbtn" title="退出登录" aria-label="退出登录"><svg class="ico" aria-hidden="true"><use href="#bi-logout"/></svg><span>退出</span></button>
+    <button id="headerSettings" class="hbtn" type="button" title="设置" aria-label="打开设置"><svg class="ico" aria-hidden="true"><use href="#bi-gear"/></svg><span>设置</span></button>
   </header>
   <div id="mobilePanels" role="navigation" aria-label="插件面板"></div>
 
@@ -287,7 +289,7 @@ try{
           <select id="defWfSel" style="flex:1"></select>
           <button class="primary" id="defWfSave">设为默认</button>
         </div>
-        <div class="hint" id="defWfHint">打开面板时默认选它。当前公开包不内置工作流；请先在「配置工作流」导入自己的 ComfyUI 工作流，再在这里选默认工作流，也可以不设。</div>
+        <div class="hint" id="defWfHint">打开面板时默认选它。公开包内置 MOSS / Anima / Krea 2 基础工作流，也可通过「配置工作流」导入自己的 ComfyUI 工作流后在这里选默认，或不设。</div>
       </div>
 
       <div class="card" id="updateCard">
@@ -334,6 +336,13 @@ try{
           <option value="dusk">暮色</option>
         </select>
         <div class="hint" id="themeHint">选择保存在当前浏览器。跟随系统时，浅色使用瓷白，深色使用冷墨。动效遵循系统设置。</div>
+      </div>
+
+      <div class="card" id="shortcutCard">
+        <div class="row"><h2>图库快捷键</h2><button id="shortcutReset" type="button">恢复默认</button></div>
+        <div class="hint">在图库详情弹层中生效。默认：小键盘左右翻页、上下缩放，Delete 移入回收站（需按回车确认）。点击按键可重新录制；快捷键保存在当前浏览器。</div>
+        <div id="galleryShortcutList" class="shortcut-list"></div>
+        <div class="hint" id="shortcutStatus" role="status" aria-live="polite"></div>
       </div>
 
       <div class="card">
@@ -429,7 +438,6 @@ try{
     <button data-tab="gal"><svg class="ico" aria-hidden="true"><use href="#bi-gal"/></svg>图库</button>
     <button data-tab="lora"><svg class="ico" aria-hidden="true"><use href="#bi-lora"/></svg>LoRA</button>
     <button data-tab="stat"><svg class="ico" aria-hidden="true"><use href="#bi-stat"/></svg>状态</button>
-    <button data-tab="set"><svg class="ico" aria-hidden="true"><use href="#bi-set"/></svg>设置</button>
     <div id="panelGroup" class="navGroup" aria-hidden="true" hidden>扩展工作台</div>
   </nav>
 </div>
@@ -494,7 +502,7 @@ try{
       <h3>⑤ 默认工作流</h3>
       <select id="defaultWf"></select>
       <div class="hint" id="defaultWfHint">
-        打开面板时默认选它。当前公开包不内置工作流；导入自己的 ComfyUI 工作流后可选它作默认，或选「稍后再说（不设默认）」。
+        打开面板时默认选它。公开包内置 MOSS / Anima / Krea 2 基础工作流，也可以导入自己的 ComfyUI 工作流后选作默认，或选「稍后再说（不设默认）」。
       </div>
       <div class="hint" id="defaultWfWarn" style="color:var(--warn)"></div>
     </div>
@@ -597,6 +605,15 @@ try{
         </div>
       </div>
     </aside>
+    <div id="shelfConfirm" class="ms-confirm" role="alertdialog" aria-modal="true" aria-labelledby="shelfConfirmText" hidden>
+      <div class="ms-confirm-box">
+        <p id="shelfConfirmText"></p>
+        <div class="ms-line">
+          <button type="button" id="shelfConfirmCancel">取消（Esc）</button>
+          <button type="button" id="shelfConfirmOk" class="primary">移入回收站（回车确认）</button>
+        </div>
+      </div>
+    </div>
   </div>
 </dialog>
 
@@ -622,6 +639,7 @@ try{
 <script src="/static/core.js" defer></script>
 <script src="/plugin/annotations/annotations.js" defer></script>
 <script src="/static/status.js" defer></script>
+<script src="/static/shelf-keys.js" defer></script>
 <script src="/static/workflow.js" defer></script>
 <script src="/static/jobs.js" defer></script>
 <script src="/static/gallery.js" defer></script>

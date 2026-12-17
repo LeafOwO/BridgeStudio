@@ -14,6 +14,7 @@ def register(sub, root):
     p.add_argument("--host", help="监听地址，默认取 config.web_host")
     p.add_argument("--port", type=int, help="端口，默认取 config.web_port")
     p.add_argument("--open", action="store_true", help="启动后自动用默认浏览器打开带令牌的地址")
+    p.add_argument("--tray", action="store_true", help="在 Windows 通知区域添加托盘图标（后台运行时提供打开面板/退出入口）")
     p.set_defaults(handler=run)
 
 
@@ -30,4 +31,5 @@ def _load_server():
 
 def run(args) -> int:
     mod = _load_server()
-    return mod.main(args.host, args.port, open_browser=bool(getattr(args, "open", False)))
+    return mod.main(args.host, args.port, open_browser=bool(getattr(args, "open", False)),
+                    tray=bool(getattr(args, "tray", False)))

@@ -108,7 +108,7 @@ def routes(ctx):
                     "name": it.get("name"), "id": it.get("id"),
                     "folder": it.get("folder"), "mtime": it.get("mtime"),
                     "registered": it.get("registered"),
-                    "nodes": it.get("nodes"),
+                    "nodes": it.get("nodes"), "source": it.get("source"),
                 })
             return {"items": items, "truncated": data.get("truncated"),
                     "scanned": data.get("scanned")}

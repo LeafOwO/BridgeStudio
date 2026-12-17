@@ -16,7 +16,67 @@
   let rows = [], sources = [], count = 0, offset = 0, more = false, trash = false;
   let initialized = false, legacy = false, first = true, annotations = false;
   let listRequest, detailRequest, busy = false, refreshDue = false, filterKey = '', snapshot = '';
-  let session, current, preview, zoom = 1, tagTimer;
+  let session, current, preview, zoom = 1, tagTimer, confirmState = null;
+  const FALLBACK_SHORTCUTS = {Numpad4: 'prev', Numpad6: 'next', Numpad8: 'zoomIn', Numpad2: 'zoomOut', Delete: 'delete'};
+  function shortcutAction(event) {
+    const api = win.GalleryShortcuts;
+    if (api && typeof api.actionForEvent === 'function') return api.actionForEvent(event);
+    if (event.ctrlKey || event.altKey || event.metaKey) return '';
+    const code = event.code || (typeof event.key === 'string' ? event.key : '');
+    return FALLBACK_SHORTCUTS[code] || '';
+  }
+  function shortcutLabel(id) {
+    const api = win.GalleryShortcuts;
+    if (api && typeof api.displayFor === 'function') {
+      const text = api.displayFor(id);
+      return text === '未设置' ? '' : text;
+    }
+    return {prev: '小键盘 ←', next: '小键盘 →', zoomIn: '小键盘 ↑', zoomOut: '小键盘 ↓', delete: 'Delete'}[id] || '';
+  }
+  function applyShortcutTitles() {
+    for (const [id, action, base] of [
+      ['shelfPrev', 'prev', '上一项'], ['shelfNext', 'next', '下一项'],
+      ['shelfZoomIn', 'zoomIn', '放大'], ['shelfZoomOut', 'zoomOut', '缩小'],
+      ['shelfZoomReset', 'zoomReset', '适应窗口'], ['shelfDetailRecycle', 'delete', '移入回收站'],
+    ]) {
+      const node = el(id), key = shortcutLabel(action);
+      if (node) node.title = key ? `${base}（${key}）` : base;
+    }
+  }
+  function confirmParts() {
+    return {box: el('shelfConfirm'), text: el('shelfConfirmText'), ok: el('shelfConfirmOk'), cancel: el('shelfConfirmCancel')};
+  }
+  function closeConfirm(accepted) {
+    if (!confirmState) return;
+    const pending = confirmState; confirmState = null;
+    for (const node of pending.inert || []) {
+      try { node.removeAttribute('inert'); } catch (_) { /* detached */ }
+    }
+    confirmParts().box.hidden = true;
+    const restore = pending.restore;
+    pending.resolve(!!accepted);
+    if (restore && typeof restore.focus === 'function') { try { restore.focus(); } catch (_) {} }
+  }
+  function askRecycle(item) {
+    if (!item || busy || listRequest || !versioned(item) || item.trash_id != null) return Promise.resolve(false);
+    if (confirmState) closeConfirm(false);
+    const parts = confirmParts();
+    parts.text.textContent = `将「${label(item)}」移入回收站？按回车确认，Esc 取消。`;
+    parts.box.hidden = false;
+    const inert = [];
+    const view = parts.box.parentElement;
+    if (view) for (const child of view.children) {
+      if (child === parts.box || typeof child.setAttribute !== 'function') continue;
+      child.setAttribute('inert', ''); inert.push(child);
+    }
+    const previous = doc.activeElement;
+    return new Promise(resolve => {
+      confirmState = {item, resolve, restore: previous && typeof previous.focus === 'function' ? previous : null, inert};
+      parts.ok.onclick = () => closeConfirm(true);
+      parts.cancel.onclick = () => closeConfirm(false);
+      if (typeof parts.ok.focus === 'function') parts.ok.focus();
+    });
+  }
   const message = err => err?.message || String(err || '操作未完成');
   const active = () => tab.classList.contains('active') && !tab.closest('main')?.hidden;
   const label = item => item.name || item.relative?.split('/').pop() || '未命名作品';
@@ -145,6 +205,54 @@
     try { notes.mount(host, options); }
     catch (_) { host.replaceChildren(); return false; }
     return true;
+  }
+  function paintDetailFavorite(item) {
+    const notes = el('shelfDetailNotes');
+    if (!notes || typeof notes.querySelectorAll !== 'function') return;
+    for (const button of notes.querySelectorAll('button')) {
+      if (button.classList?.contains('ms-star')) { paintStar(button, item); continue; }
+      const pressed = button.getAttribute && button.getAttribute('aria-pressed');
+      if (pressed == null || (button.textContent !== '★' && button.textContent !== '☆')) continue;
+      button.textContent = item.favorite ? '★' : '☆';
+      button.title = item.favorite ? '取消收藏' : '收藏';
+      button.setAttribute('aria-label', button.title);
+      button.setAttribute('aria-pressed', String(!!item.favorite));
+    }
+  }
+  function toggleFavoriteCurrent() {
+    const item = current;
+    if (!item || busy || !versioned(item)) return;
+    const notes = el('shelfDetailNotes');
+    const buttons = notes && typeof notes.querySelectorAll === 'function' ? [...notes.querySelectorAll('button')] : [];
+    const star = buttons.find(button => {
+      const pressed = button.getAttribute && button.getAttribute('aria-pressed');
+      return pressed != null && (button.textContent === '★' || button.textContent === '☆');
+    });
+    if (star && typeof star.click === 'function' && !star.disabled) { star.click(); return; }
+    void favorite(item, !item.favorite);
+  }
+  async function recycleCurrent() {
+    const item = current;
+    if (!item || busy || listRequest) return;
+    if (!versioned(item) || item.trash_id != null) { detailStatus('当前作品不可移入回收站', true); return; }
+    const accepted = await askRecycle(item);
+    if (!accepted || current !== item) return;
+    const ok = await runBatch('recycle', [item], {confirmed: true});
+    if (!ok && current === item) detailStatus(errors.get(key(item)) || '移入回收站未完成', true);
+  }
+  function runShortcut(id) {
+    if (!session) return false;
+    if (id === 'prev') { if (session.index > 0) void show(session.index - 1); return true; }
+    if (id === 'next') { if (session.index < session.items.length - 1) void show(session.index + 1); return true; }
+    if (id === 'zoomIn' || id === 'zoomOut' || id === 'zoomReset') {
+      if (el('shelfZoom').hidden) return false;
+      el(id === 'zoomIn' ? 'shelfZoomIn' : id === 'zoomOut' ? 'shelfZoomOut' : 'shelfZoomReset').click();
+      return true;
+    }
+    if (id === 'favorite') { toggleFavoriteCurrent(); return true; }
+    if (id === 'delete') { void recycleCurrent(); return true; }
+    if (id === 'close') { escape(); return true; }
+    return false;
   }
   function syncSelection() {
     for (const [id, card] of cards) {
@@ -385,6 +493,7 @@
     if (action === 'favorite') {
       item.favorite = options.enabled;
       if (card?.star) paintStar(card.star, item);
+      if (current === item) paintDetailFavorite(item);
       if (!item.favorite && filters().fav === '1') removeCard(item);
     } else {
       const old = item.tags || [], {mode, tags} = options;
@@ -397,14 +506,15 @@
   async function runBatch(action, items, options = {}) {
     if (busy || listRequest || !items.length || items.length > maxBatch || items.some(item =>
       !versioned(item) || (action === 'restore') !== (item.trash_id != null))) return false;
-    if (action === 'recycle' && !win.confirm(`将 ${items.length} 项移入回收站？可从当前目录的回收站恢复。`)) return false;
+    const {confirmed, ...payload} = options;
+    if (action === 'recycle' && !confirmed && !win.confirm(`将 ${items.length} 项移入回收站？可从当前目录的回收站恢复。`)) return false;
     busy = true; syncSelection();
     const needsRefresh = more && (action === 'recycle' || action === 'restore');
     if (action === 'recycle' || action === 'restore') endPage();
     let failed = 0;
     try {
       let result, problem;
-      try { result = await post(base + 'batch', {action, items:items.map(ref), ...options}); }
+      try { result = await post(base + 'batch', {action, items:items.map(ref), ...payload}); }
       catch (err) { problem = message(err); }
       items.forEach((item, i) => {
         const id = key(item), receipt = result?.results?.[i];
@@ -524,6 +634,7 @@
   }
 
   function clearStage() {
+    if (confirmState) closeConfirm(false);
     win.ShelfReroll?.clear();
     el('shelfRerollOpen').onclick = null;
     const stage = el('shelfLightboxStage');
@@ -542,6 +653,7 @@
   }
   async function show(index) {
     if (!session || index < 0 || index >= session.items.length) return false;
+    if (confirmState) closeConfirm(false);
     detailRequest?.abort();
     const request = detailRequest = new AbortController();
     const item = session.items[index]; session.index = index;
@@ -658,33 +770,69 @@
   };
   el('shelfClose').onclick = close;
   const escape = () => { if (!win.ShelfReroll?.back()) close(); };
-  box.oncancel = e => { e.preventDefault(); escape(); };
+  box.oncancel = e => {
+    e.preventDefault();
+    if (confirmState) { closeConfirm(false); return; }
+    escape();
+  };
   box.onclose = () => { if (!box.open && session) close(); };
   box.onclick = e => { if (e.target === box) close(); };
   box.onkeydown = e => {
     if (!session || e.isComposing) return;
-    if (e.ctrlKey || e.metaKey || e.altKey) {
-      if (e.key === 'Enter' && !el('shelfReroll').hidden) e.preventDefault();
+    if (confirmState) {
+      const parts = confirmParts();
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        e.stopPropagation?.();
+        const order = [parts.cancel, parts.ok];
+        const at = order.indexOf(e.target);
+        const next = e.shiftKey
+          ? order[at <= 0 ? order.length - 1 : at - 1]
+          : order[at < 0 || at === order.length - 1 ? 0 : at + 1];
+        if (next && typeof next.focus === 'function') next.focus();
+        return;
+      }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation?.(); closeConfirm(false); return; }
+      if (e.key === 'Enter' || e.code === 'NumpadEnter') {
+        e.preventDefault(); e.stopPropagation?.();
+        closeConfirm(e.target !== parts.cancel);
+        return;
+      }
       return;
     }
-    if (e.key === 'Escape') { e.preventDefault(); if (!e.repeat) escape(); return; }
+    if (e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); if (!e.repeat) escape(); return; }
     if (/^(INPUT|SELECT|TEXTAREA|VIDEO)$/.test(e.target.tagName) || e.target.isContentEditable) return;
-    const action = {ArrowLeft:'shelfPrev',ArrowRight:'shelfNext','+':'shelfZoomIn','=':'shelfZoomIn','-':'shelfZoomOut','0':'shelfZoomReset'}[e.key];
-    if (action) { e.preventDefault(); el(action).click(); }
+    const action = shortcutAction(e);
+    if (!action) {
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        if (e.key === 'Enter' && !el('shelfReroll').hidden) e.preventDefault();
+      }
+      return;
+    }
+    e.preventDefault();
+    if (e.repeat && action !== 'zoomIn' && action !== 'zoomOut') return;
+    runShortcut(action);
   };
   doc.addEventListener('visibilitychange', () => { if (doc.hidden) close(); });
   win.addEventListener('pagehide', close);
+  applyShortcutTitles();
+  win.addEventListener('bridge:shortcuts-changed', applyShortcutTitles);
   win.addEventListener('bridge:annotations-changed', ({detail}) => {
     if (detail?.type !== 'gallery') return;
-    for (const card of cards.values()) {
-      const item = card.item;
-      if (JSON.stringify([item.scope, item.relative]) !== detail.id) continue;
+    const apply = item => {
+      if (!item || JSON.stringify([item.scope, item.relative]) !== detail.id) return;
       item.annotation = {...item.annotation, ...detail};
-      if (Array.isArray(detail.tags)) { item.tags = detail.tags; paintTags(card); }
-      if (typeof detail.favorite === 'boolean' && card.star) {
-        item.favorite = detail.favorite; paintStar(card.star, item);
+      if (Array.isArray(detail.tags)) item.tags = detail.tags;
+      if (typeof detail.favorite === 'boolean') item.favorite = detail.favorite;
+      const card = cards.get(key(item));
+      if (card) {
+        if (Array.isArray(detail.tags)) paintTags(card);
+        if (typeof detail.favorite === 'boolean' && card.star) paintStar(card.star, item);
       }
-    }
+      if (current === item && typeof detail.favorite === 'boolean') paintDetailFavorite(item);
+    };
+    apply(current);
+    for (const card of cards.values()) apply(card.item);
   });
   win.addEventListener('blur', stopPreview);
   const observer = new win.MutationObserver(() => { if (!active()) leave(); });

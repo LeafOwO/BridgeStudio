@@ -2,6 +2,10 @@
 
 主入口 `Bridge Studio.exe` 使用 .NET Framework 4.8 和本包运行时。包根另有 **卸载 Bridge Studio.exe**，是独立 x64 .NET Framework 4.8 WinForms 工具，不依赖 Python、WebView、网络或提权。
 
+## 后台运行与托盘
+
+`Bridge Studio.exe --start` 启动独立 `background` 后台时不保留窗口；后台 Web 服务会在 Windows 通知区域添加 Bridge Studio 托盘图标：单击/双击打开面板，右键菜单可打开程序所在目录或退出后台服务。同样，`启动面板.cmd` / `bin\comfyctl-web.cmd` 默认带 `--tray`，`py/main.py web --tray` 可按需启用。桌面窗口模式（`Bridge Studio.exe` 无参数）不添加托盘图标。托盘使用 Python 标准库通过 Win32 API 实现，不依赖 WebView 或第三方包；添加失败时 Web 服务继续运行。
+
 ## 卸载器
 
 双击先进入预览，显示核实后的实际包根、程序文件清单、数量、大小、包身份和保留项；只有点击明确确认后才执行。默认保留配置、`.state`、库、素材、工作流、外置数据、非包内插件和修改过的程序文件。卸载器及 `MANIFEST.json` 保留。

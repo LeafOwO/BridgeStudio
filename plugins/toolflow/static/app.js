@@ -788,9 +788,10 @@
         const row = el("div", "item");
         const grow = el("div", "grow");
         grow.appendChild(el("div", "name", it.name || it.id));
-        grow.appendChild(el("div", "sub", (it.folder || "") + " · " + (it.nodes || "?") + " 节点"));
+        const where = it.source === "framework" ? (it.folder || "框架内置") : (it.folder || "");
+        grow.appendChild(el("div", "sub", (where ? where + " · " : "") + (it.nodes ?? "?") + " 节点"));
         row.appendChild(grow);
-        if (it.path) {
+        if (it.path && it.source !== "framework") {
           const b = el("button", "", "填路径");
           b.onclick = () => { $("imp-path").value = it.path; $("imp-id").value = it.id || ""; };
           row.appendChild(b);

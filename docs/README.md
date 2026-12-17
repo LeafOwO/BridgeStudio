@@ -1,4 +1,4 @@
-# Bridge Studio 0.21.1 文档
+# Bridge Studio 0.21.2 文档
 
 两种发行包均自带[离线阅读版](../00-使用与维护手册.html)和[AI 纯文本版](../01-给AI的操作与维护指南.txt)。网页仓库可按下面的任务直接打开 Markdown。
 
@@ -10,7 +10,7 @@
 - [用户手册](user.md)
 - [升级、恢复与保留数据卸载](upgrade.md)
 - [隐私与安全](../SECURITY.md)
-- [AI 使用约定](../FOR_AI.md) · [Agent 协议](agent-gateway.md)
+- [AI 使用约定](../FOR_AI.md) · [Agent 协议](agent-gateway.md) · [给 AI 的工作流适配与优化](workflow-adaptation.md)
 - [插件开发](plugin-dev.md) · [独立进程插件](workers.md)
 - [插件管理维护表](plugin-management.md)
 - [构图预演插件说明（试验版）](../plugins/previz/README.md)

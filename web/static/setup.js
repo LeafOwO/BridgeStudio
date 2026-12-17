@@ -59,7 +59,7 @@ async function scanSetup(comfy){
     setupState.scanTruncated = !!d.workflows_truncated;
     setupState.scanScanned = d.workflows_scanned != null ? d.workflows_scanned : null;
     setupState.scanLimit = d.workflows_limit != null ? d.workflows_limit : null;
-    setupState.selected = new Set(setupState.wfs.filter(w => w.registered).map(w => w.path));
+    setupState.selected = new Set(setupState.wfs.filter(w => w.registered && w.source !== 'framework').map(w => w.path));
     if(!setupState.picked && setupState.dirs.length) setupState.picked = setupState.dirs[0].path;
 
     $('#comfyList').innerHTML = setupState.dirs.map(dd =>
@@ -84,11 +84,11 @@ async function scanSetup(comfy){
     fsel.innerHTML = '<option value="">全部文件夹</option>' +
       folders.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('');
     if(folders.includes(curFolder)) fsel.value = curFolder;
-    if(!setupState.defaultPath && setupState.defaultId){
-      const hit = setupState.wfs.find(w => w.name === setupState.defaultId);
-      if(hit) setupState.defaultPath = hit.path;
-    }
     await renderDefaultWf();
+    if(!setupState.defaultPath && setupState.defaultId){
+      const hit = setupState.wfs.find(w => w.id === setupState.defaultId || w.name === setupState.defaultId);
+      if(hit){ setupState.defaultPath = hit.path; renderWfList(); }
+    }
     const notice = setupScanNotice();
     $('#setupMsg').textContent = `找到 ${setupState.dirs.length} 个 ComfyUI、${setupState.wfs.length} 个工作流、${setupState.loras.count || 0} 个 LoRA` +
       (notice ? `；${notice}` : '');
@@ -141,7 +141,7 @@ function renderWfList(){
       const isDefault = setupState.defaultPath === w.path;
       return `<div class="pick ${setupState.selected.has(w.path)?'on':''}" data-path="${esc(w.path)}">
         <span class="nm">${esc(w.name)}</span>
-        <span class="tag">${esc(w.folder||'根目录')} · ${w.nodes} 节点${w.registered?' · 已注册':''}</span>
+        <span class="tag">${esc(w.source === 'framework' ? (w.folder || '框架内置') : (w.folder || '根目录'))} · ${w.nodes} 节点${w.source === 'framework' ? ' · 框架内置' : ''}${w.registered?' · 已注册':''}</span>
         <button class="star ${isDefault?'on':''}" data-def="${esc(w.path)}">${isDefault?'默认':'设为默认'}</button>
       </div>`;
     }).join('');
@@ -463,16 +463,19 @@ async function saveSetup(){
     const overwrite = $('#wfOverwrite').checked;
     const allRows = [...setupState.selected].map(path => {
       const w = (setupState.wfs || []).find(x => x.path === path) || {};
+      const framework = w.source === 'framework';
       return {
         path,
         id: w.id || w.name || undefined,
-        // 已注册的默认不重复导入，否则会“已存在”失败；勾了覆盖才重导
-        skip: !!w.registered && !overwrite,
-        overwrite: !!w.registered && overwrite
+        source: w.source || undefined,
+        // 已注册的默认不重复导入，否则会“已存在”失败；勾了覆盖才重导；框架内置始终跳过
+        skip: framework || (!!w.registered && !overwrite),
+        overwrite: !framework && !!w.registered && overwrite
       };
     });
     const rows = allRows.filter(x => !x.skip);
     const skipped = allRows.length - rows.length;
+    const frameworkSkipped = allRows.filter(x => x.source === 'framework').length;
     // default_workflow 先留空：导入成功后再用 /api/config 设置，
     // 这样旧版后端（先校验后导入）也能一次完成。
     const payload = {
@@ -513,7 +516,15 @@ async function saveSetup(){
     let importedText;
     if(!rows.length){
       importedText = '没有需要新导入的工作流';
-      if(skipped) importedText += `（所选 ${skipped} 个均已注册，无需重复导入）`;
+      if(skipped){
+        if(!frameworkSkipped) importedText += `（所选 ${skipped} 个均已注册，无需重复导入）`;
+        else {
+          const parts = [];
+          if(skipped - frameworkSkipped) parts.push(`已注册 ${skipped - frameworkSkipped} 个`);
+          if(frameworkSkipped) parts.push(`框架内置 ${frameworkSkipped} 个`);
+          importedText += `（所选 ${skipped} 个均已跳过：${parts.join('，')}）`;
+        }
+      }
       if(prior.length){
         importedText += `；此前已通过路径导入 ${prior.length} 个：` +
           prior.map(x => x.id || x.name).filter(Boolean).join('、').slice(0, 120);

@@ -53,8 +53,11 @@ function row(relative = '子目录/a + #.png', patch = {}) {
     favorite:false,tags:['夏日'],source:'comfyui',auto:{positive:'sky',negative:'noise',source:'comfyui'},
     positive:'sky',negative:'noise',manual:{},settings:{seed_text:'18446744073709551615',seed:1,steps:21},...patch};
 }
-function harness({items = [row(),row('video.mp4')], target, noNotes, withoutShelf} = {}) {
+function harness({items = [row(),row('video.mp4')], target, noNotes, withoutShelf, shortcuts = true} = {}) {
   const ids = {}, events = {}, winEvents = {}, main = new Element('main');
+  const store = new Map();
+  const localStorage = {getItem:k => store.has(k) ? store.get(k) : null,
+    setItem:(k,v) => store.set(k,String(v)), removeItem:k => store.delete(k)};
   for (const [,tag,attrs,id] of parsed) {
     const n = ids[id] = new Element(tag); n.id = id;
     n.hidden = /\shidden\b/.test(attrs); n.disabled = /\sdisabled\b/.test(attrs);
@@ -67,7 +70,7 @@ function harness({items = [row(),row('video.mp4')], target, noNotes, withoutShel
     {scope:'B',name:'Files',default:false,available:true}]};
   const doc = {getElementById:$, createElement:tag => new Element(tag), addEventListener:(type,fn) => {events[type] = fn;}};
   const context = {
-    document:doc, URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
+    document:doc, URL, URLSearchParams, AbortController, setTimeout, clearTimeout, localStorage,
     location:new URL('https://studio.invalid/?tab=gal'), state:{galOffset:0}, $:s => $(s.slice(1)),
     CustomEvent:class {constructor(type, init){this.type = type; this.detail = init.detail;}},
     MutationObserver:class {constructor(fn){h.observe=fn;} observe(){}},
@@ -103,10 +106,12 @@ function harness({items = [row(),row('video.mp4')], target, noNotes, withoutShel
   };
   context.window = context;
   vm.createContext(context);
-  for (const f of withoutShelf ? ['gallery.js'] : ['gallery.js','media-shelf.js']) vm.runInContext(src(f),context,{filename:f});
-  return Object.assign(h,{doc,events,winEvents,context,load:context.loadGallery,shelf:context.MediaShelf,
+  const files = withoutShelf ? ['gallery.js'] : (shortcuts ? ['shelf-keys.js','gallery.js','media-shelf.js'] : ['gallery.js','media-shelf.js']);
+  for (const f of files) vm.runInContext(src(f),context,{filename:f});
+  return Object.assign(h,{doc,events,winEvents,context,storage:store,shortcuts:context.GalleryShortcuts,
+    load:context.loadGallery,shelf:context.MediaShelf,
     card:i => $('gal').children[i], frame:i => $('gal').children[i].firstElementChild,
-    key:k => $('shelfLightbox').onkeydown({target:$('shelfClose'), key:k, preventDefault(){}})});
+    key:(k,extra={}) => $('shelfLightbox').onkeydown({target:$('shelfClose'), key:k, preventDefault(){}, ...extra})});
 }
 
 test('markup exposes both stable extension slots; classic scripts ordered; shelf uses only host requests', () => {
@@ -178,7 +183,7 @@ test('external read-only paging keeps library IDs, blob URLs and extension slots
   assert.equal($('shelfEditFields').hidden,true); assert.equal($('shelfDetailRecycle').hidden,true);
   $('shelfDetailReference').click(); await $('shelfDetailSave').click(); await $('shelfDetailRecycle').click();
   await $('shelfNext').click(); assert.equal($('shelfLightboxStage').firstElementChild.src,list[2].url);
-  h.key('ArrowLeft'); h.key('ArrowLeft'); assert.equal(log.details.at(-1),list[0]);
+  h.key('Numpad4'); h.key('Numpad4'); assert.equal(log.details.at(-1),list[0]);
   assert.equal(log.notes.length+log.writes.length+log.refs.length+log.reads.length,0);
   assert.equal($('shelfLibraryTools').firstElementChild,tools); h.key('Escape');
   assert.equal($('shelfExtraActions').children.length,0); assert.equal($('shelfLightbox').open,false);
@@ -197,7 +202,10 @@ test('hover, drag selection, full resolution, zoom, navigation and lifecycle dis
   assert.equal(h.frame(0).firstElementChild.src,'/preview'); await h.frame(0).click();
   const stage = $('shelfLightboxStage'), image = stage.firstElementChild;
   assert.equal(image.src,h.items[0].url); assert.equal(log.drag.at(-1).element,image);
-  h.key('+'); assert.equal(image.style.width,'125%'); h.key('0'); assert.equal(image.style.width,'100%');
+  h.key('Numpad8'); assert.equal(image.style.width,'125%');
+  h.key('Numpad2'); assert.equal(image.style.width,'100%');
+  h.key('Numpad2'); assert.equal(image.style.width,'75%');
+  $('shelfZoomReset').click(); assert.equal(image.style.width,'100%');
   await $('shelfNext').click(); const playing = stage.firstElementChild;
   assert.equal(playing.playCount,1); assert.ok(playing.controls); assert.equal(log.drag.at(-1).getItems().length,2);
   h.doc.hidden = true; h.events.visibilitychange(); assert.equal(playing.released,1); assert.equal(stage.firstElementChild,null);
@@ -298,4 +306,98 @@ test('all folders can select identically named media without dropping either ide
   assert.deepEqual(h.log.writes[0].items.map(it=>it.scope),['A','B']);
   assert.equal(h.$('shelfSourceRemove').disabled,true);
   await h.load(true); assert.equal(picker.value,'*');
+});
+
+test('gallery shortcuts navigate, zoom, favorite and delete only after Enter confirmation', async () => {
+  const h = harness({noNotes:true}), {$,log} = h;
+  const settle = async () => { for (let i = 0; i < 4; i++) await turn(); };
+  await h.load(true);
+  await h.frame(0).click();
+  assert.equal($('shelfLightbox').open,true);
+  h.key('Numpad6'); await settle();
+  assert.equal(log.details.at(-1).kind,'video');
+  h.key('Numpad4'); await settle();
+  assert.equal(log.details.at(-1).kind,'image');
+  // Unbound actions do nothing until the user records a key.
+  h.key('KeyF',{code:'KeyF',key:'f'}); await settle();
+  assert.equal(log.writes.length,0);
+  const binding = h.shortcuts.setKey('favorite','KeyF');
+  assert.equal(binding.ok,true); assert.equal(binding.combo,'KeyF');
+  h.key('KeyF',{code:'KeyF'}); await settle();
+  assert.deepEqual([log.writes.at(-1).action,log.writes.at(-1).enabled],[ 'favorite', true]);
+  assert.equal($('shelfDetailNotes').firstElementChild.textContent,'★');
+  h.key('KeyF',{code:'KeyF'}); await settle();
+  assert.deepEqual([log.writes.at(-1).action,log.writes.at(-1).enabled],[ 'favorite', false]);
+  assert.equal($('shelfDetailNotes').firstElementChild.textContent,'☆');
+  // Delete opens the in-dialog confirmation; Escape cancels and Enter confirms.
+  const before = log.writes.length;
+  h.key('Delete',{code:'Delete'});
+  assert.equal($('shelfConfirm').hidden,false);
+  assert.match($('shelfConfirmText').textContent,/移入回收站/);
+  h.key('Escape'); assert.equal($('shelfConfirm').hidden,true);
+  assert.equal($('shelfLightbox').open,true); assert.equal(log.writes.length,before);
+  h.key('Delete',{code:'Delete'});
+  h.key('Enter'); await settle();
+  assert.equal($('shelfConfirm').hidden,true);
+  const recycle = log.writes.at(-1);
+  assert.equal(recycle.action,'recycle'); assert.equal(recycle.confirmed,undefined);
+  assert.equal(recycle.items.length,1); assert.equal($('shelfLightbox').open,false);
+});
+
+test('delete confirmation respects focus, Tab trap and cancel button', async () => {
+  const h = harness({noNotes:true}), {$,log} = h;
+  const settle = async () => { for (let i = 0; i < 4; i++) await turn(); };
+  await h.load(true); await h.frame(0).click();
+  const ok = $('shelfConfirmOk'), cancel = $('shelfConfirmCancel');
+  h.key('Delete',{code:'Delete'});
+  assert.equal($('shelfConfirm').hidden,false);
+  assert.equal(ok.focused,true);
+  // Tab cycles back to Cancel; Enter on Cancel must cancel, not recycle.
+  h.key('Tab',{target:ok});
+  assert.equal(cancel.focused,true);
+  h.key('Enter',{target:cancel}); await settle();
+  assert.equal($('shelfConfirm').hidden,true);
+  assert.equal($('shelfLightbox').open,true);
+  assert.equal(log.writes.length,0);
+  // Clicking Cancel also cancels.
+  h.key('Delete',{code:'Delete'}); cancel.click();
+  assert.equal($('shelfConfirm').hidden,true);
+  assert.equal(log.writes.length,0);
+  // Enter on the focused OK button confirms.
+  h.key('Delete',{code:'Delete'}); h.key('Enter',{target:ok}); await settle();
+  assert.equal(log.writes.at(-1).action,'recycle');
+  assert.equal(log.writes.at(-1).confirmed,undefined);
+  assert.equal($('shelfLightbox').open,false);
+});
+
+test('annotation events synchronize the open detail favorite control', async () => {
+  const h = harness({noNotes:true}), {$,log} = h;
+  await h.load(true); await h.frame(0).click();
+  assert.equal($('shelfDetailNotes').firstElementChild.textContent,'☆');
+  h.winEvents['bridge:annotations-changed']({
+    detail:{type:'gallery',id:JSON.stringify([h.items[0].scope,h.items[0].relative]),favorite:true,tags:['新']},
+  });
+  assert.equal($('shelfDetailNotes').firstElementChild.textContent,'★');
+  assert.equal(log.writes.length,0);
+});
+
+test('external items ignore delete/favorite shortcuts but still page and zoom', async () => {
+  const h = harness({noNotes:true}), {$,log} = h;
+  const list = Object.freeze([row('a.png',{external:true,source:'vault'}),row('b.png',{external:true,source:'upload'})]);
+  await h.shelf.open(list[0],list);
+  assert.equal($('shelfDetailRecycle').hidden,true);
+  h.key('Numpad6'); await turn();
+  assert.equal(log.details.at(-1),list[1]);
+  h.key('Delete',{code:'Delete'}); await turn();
+  assert.equal($('shelfConfirm').hidden,true);
+  assert.equal(log.writes.length,0);
+});
+
+test('fallback shortcut matching keeps defaults working without the customization script', async () => {
+  const h = harness({noNotes:true,shortcuts:false}), {$,log} = h;
+  await h.load(true); await h.frame(0).click();
+  h.key('Numpad6'); await turn();
+  assert.equal(log.details.at(-1).kind,'video');
+  h.key('Numpad4'); await turn();
+  assert.equal(log.details.at(-1).kind,'image');
 });

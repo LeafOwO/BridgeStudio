@@ -1,0 +1,161 @@
+{
+  "id": "anima",
+  "name": "Anima 基础文生图",
+  "description": "Anima 官方文生图最小链路：UNET + qwen_3_06b_base(stable_diffusion) + qwen_image_vae，原生 KSampler（er_sde / simple，30 步，CFG 4）。只使用 ComfyUI 核心节点，无自定义节点依赖。",
+  "api_file": "anima.api.json",
+  "prompt_slot": "positive",
+  "checkpoint_hint": "模型按 ComfyUI 官方 Anima 蓝图放置：diffusion_models 放 anima-base-v1.0.safetensors（或你的 Anima 底模），text_encoders 放 qwen_3_06b_base.safetensors，vae 放 qwen_image_vae.safetensors。实际模型名可在参数里改。",
+  "fields": [
+    {
+      "key": "positive",
+      "label": "正向提示词",
+      "node": "11",
+      "input": "text",
+      "type": "textarea",
+      "hint": "Anima 接受标签式或自然语言提示词；整段直接送入正向编码器。"
+    },
+    {
+      "key": "negative",
+      "label": "反向提示词",
+      "node": "12",
+      "input": "text",
+      "type": "textarea",
+      "hint": "官方蓝图默认质量词；CFG 4 时反向提示词有效。"
+    },
+    {
+      "key": "unet",
+      "label": "主模型",
+      "node": "44",
+      "input": "unet_name",
+      "type": "select",
+      "lookup": [
+        "44",
+        "unet_name"
+      ]
+    },
+    {
+      "key": "clip",
+      "label": "文本编码器",
+      "node": "45",
+      "input": "clip_name",
+      "type": "select",
+      "lookup": [
+        "45",
+        "clip_name"
+      ]
+    },
+    {
+      "key": "vae",
+      "label": "VAE",
+      "node": "15",
+      "input": "vae_name",
+      "type": "select",
+      "lookup": [
+        "15",
+        "vae_name"
+      ]
+    },
+    {
+      "key": "width",
+      "label": "宽度",
+      "node": "28",
+      "input": "width",
+      "type": "int",
+      "min": 256,
+      "max": 2048,
+      "step": 16
+    },
+    {
+      "key": "height",
+      "label": "高度",
+      "node": "28",
+      "input": "height",
+      "type": "int",
+      "min": 256,
+      "max": 2048,
+      "step": 16
+    },
+    {
+      "key": "batch",
+      "label": "每批张数",
+      "node": "28",
+      "input": "batch_size",
+      "type": "int",
+      "min": 1,
+      "max": 4
+    },
+    {
+      "key": "steps",
+      "label": "步数",
+      "node": "19",
+      "input": "steps",
+      "type": "int",
+      "min": 1,
+      "max": 100,
+      "hint": "官方默认 30 步。"
+    },
+    {
+      "key": "cfg",
+      "label": "CFG",
+      "node": "19",
+      "input": "cfg",
+      "type": "float",
+      "min": 1,
+      "max": 15,
+      "step": 0.1,
+      "hint": "官方默认 4；低于 2 时反向提示词基本失效。"
+    },
+    {
+      "key": "sampler",
+      "label": "采样器",
+      "node": "19",
+      "input": "sampler_name",
+      "type": "select",
+      "lookup": [
+        "19",
+        "sampler_name"
+      ]
+    },
+    {
+      "key": "scheduler",
+      "label": "调度器",
+      "node": "19",
+      "input": "scheduler",
+      "type": "select",
+      "lookup": [
+        "19",
+        "scheduler"
+      ]
+    },
+    {
+      "key": "seed",
+      "label": "随机种子",
+      "node": "19",
+      "input": "seed",
+      "type": "seed"
+    },
+    {
+      "key": "filename_prefix",
+      "label": "文件名前缀",
+      "node": "9",
+      "input": "filename_prefix",
+      "type": "text"
+    }
+  ],
+  "defaults": {
+    "positive": "",
+    "negative": "worst quality, low quality, score_1, score_2, score_3, blurry, jpeg artifacts, sepia",
+    "unet": "anima-base-v1.0.safetensors",
+    "clip": "qwen_3_06b_base.safetensors",
+    "vae": "qwen_image_vae.safetensors",
+    "width": 1024,
+    "height": 1024,
+    "batch": 1,
+    "steps": 30,
+    "cfg": 4,
+    "sampler": "er_sde",
+    "scheduler": "simple",
+    "seed": 0,
+    "filename_prefix": "anima"
+  }
+}

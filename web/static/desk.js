@@ -43,7 +43,10 @@ $('#dimensions').onclick=e=>{
   const round=(x,el)=>{const step=Number(el.step)>1?Number(el.step):8;return Math.round(x/step)*step;};
   w.value=round(Math.sqrt(area*a/b),w);h.value=round(Math.sqrt(area*b/a),h);
 };
-function switchPage(tab){ document.querySelector(`nav button[data-tab="${tab}"]`).click(); }
+function switchPage(tab){
+  const button=document.querySelector(`nav button[data-tab="${tab}"]`) || (tab==='set'?document.getElementById('headerSettings'):null);
+  if(button) button.click();
+}
 function openPanelById(id){
   const panels=window.agentBridgePanels;
   if(!(panels && typeof panels.list==='function' && typeof panels.open==='function')) return toast('面板服务尚未就绪，请稍后重试');

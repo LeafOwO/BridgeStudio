@@ -1,0 +1,152 @@
+{
+  "id": "krea2",
+  "name": "Krea 2 Turbo 基础文生图",
+  "description": "Krea-2 Turbo 官方文生图最小链路：UNET + qwen3vl_4b(krea2) + qwen_image_vae，原生 8 步 KSampler（euler / simple，CFG 1），负向用 ConditioningZeroOut 置空。只使用 ComfyUI 核心节点，无自定义节点依赖。",
+  "api_file": "krea2.api.json",
+  "prompt_slot": "positive",
+  "checkpoint_hint": "模型按 ComfyUI 官方 Krea-2 Turbo 蓝图放置：diffusion_models 放 krea2_turbo_fp8_scaled.safetensors，text_encoders 放 qwen3vl_4b_fp8_scaled.safetensors，vae 放 qwen_image_vae.safetensors。实际模型名可在参数里改。",
+  "fields": [
+    {
+      "key": "positive",
+      "label": "正向提示词",
+      "node": "51",
+      "input": "text",
+      "type": "textarea",
+      "hint": "Turbo 版 8 步即可；整段直接送入正向编码器。"
+    },
+    {
+      "key": "unet",
+      "label": "主模型",
+      "node": "55",
+      "input": "unet_name",
+      "type": "select",
+      "lookup": [
+        "55",
+        "unet_name"
+      ]
+    },
+    {
+      "key": "clip",
+      "label": "文本编码器",
+      "node": "56",
+      "input": "clip_name",
+      "type": "select",
+      "lookup": [
+        "56",
+        "clip_name"
+      ]
+    },
+    {
+      "key": "vae",
+      "label": "VAE",
+      "node": "57",
+      "input": "vae_name",
+      "type": "select",
+      "lookup": [
+        "57",
+        "vae_name"
+      ]
+    },
+    {
+      "key": "width",
+      "label": "宽度",
+      "node": "52",
+      "input": "width",
+      "type": "int",
+      "min": 256,
+      "max": 2048,
+      "step": 16
+    },
+    {
+      "key": "height",
+      "label": "高度",
+      "node": "52",
+      "input": "height",
+      "type": "int",
+      "min": 256,
+      "max": 2048,
+      "step": 16
+    },
+    {
+      "key": "batch",
+      "label": "每批张数",
+      "node": "52",
+      "input": "batch_size",
+      "type": "int",
+      "min": 1,
+      "max": 4
+    },
+    {
+      "key": "steps",
+      "label": "步数",
+      "node": "53",
+      "input": "steps",
+      "type": "int",
+      "min": 1,
+      "max": 100,
+      "hint": "Turbo 模型官方默认 8 步。"
+    },
+    {
+      "key": "cfg",
+      "label": "CFG",
+      "node": "53",
+      "input": "cfg",
+      "type": "float",
+      "min": 1,
+      "max": 10,
+      "step": 0.1,
+      "hint": "Turbo 版保持 1.0；提高后生成会变慢且不一定更好。"
+    },
+    {
+      "key": "sampler",
+      "label": "采样器",
+      "node": "53",
+      "input": "sampler_name",
+      "type": "select",
+      "lookup": [
+        "53",
+        "sampler_name"
+      ]
+    },
+    {
+      "key": "scheduler",
+      "label": "调度器",
+      "node": "53",
+      "input": "scheduler",
+      "type": "select",
+      "lookup": [
+        "53",
+        "scheduler"
+      ]
+    },
+    {
+      "key": "seed",
+      "label": "随机种子",
+      "node": "53",
+      "input": "seed",
+      "type": "seed"
+    },
+    {
+      "key": "filename_prefix",
+      "label": "文件名前缀",
+      "node": "9",
+      "input": "filename_prefix",
+      "type": "text"
+    }
+  ],
+  "defaults": {
+    "positive": "",
+    "unet": "krea2_turbo_fp8_scaled.safetensors",
+    "clip": "qwen3vl_4b_fp8_scaled.safetensors",
+    "vae": "qwen_image_vae.safetensors",
+    "width": 1024,
+    "height": 1024,
+    "batch": 1,
+    "steps": 8,
+    "cfg": 1,
+    "sampler": "euler",
+    "scheduler": "simple",
+    "seed": 0,
+    "filename_prefix": "krea2"
+  }
+}

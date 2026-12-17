@@ -3,7 +3,7 @@
 从可信发行渠道取得所需 ZIP 和独立的 `SHA256SUMS`，在下载目录执行下方命令并按文件名逐一核对摘要。匹配后解压到新的本地 NTFS 目录。不要覆盖正在使用的实例，也不要在网络共享、压缩包内部或链接目录中运行维护工具。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.1-*.zip
+Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.2-*.zip
 ```
 
 便携用户只需选择 Windows ZIP；开发者按需另取源码 ZIP。浏览器可直接打开包根的 `00-使用与维护手册.html`。第一次使用先看[从一张图开始](user.md)；需要本地助手时看[AI 指南](../FOR_AI.md)。
@@ -13,6 +13,8 @@ Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.1-*.zip
 默认只监听回环地址，Web 端口为 `8196`。在运行 Studio 的电脑上直接打开 `http://127.0.0.1:8196/`。桌面窗口本身不显示端口；需要核对实际端口时，查看实例 `config.json` 的 `web_port`，或运行 `Bridge Studio.exe --status`（独立后台会在输出中给出 `port=`），`启动面板.cmd` / Python 前台启动还会在终端打印本机与局域网地址。服务端看到回环来源，且 `Host` 为 `127.0.0.1`、`localhost` 或 `[::1]` 并匹配实际监听端口时，普通直连页面默认建立管理员会话，不用输入令牌。更改端口后，地址栏也要使用新端口。
 
 管理员 token 仍可用于显式认证。首次启动若没有可用身份，Studio 会生成 token 并写入本实例的 `config.json`，不在终端显示。未带有效会话或凭据直接调用受保护 API 不会自动登录。局域网（LAN）和反向代理访问需要认证。
+
+**Windows 后台运行与托盘入口**：纯后台启动（`Bridge Studio.exe --start`）会自动在通知区域添加 Bridge Studio 托盘图标；`启动面板.cmd` / `bin\comfyctl-web.cmd` 默认带 `--tray`，手动运行 `py/main.py web --tray` 也可启用（不传则不加）。单击或双击托盘图标会用默认浏览器打开当前实例的面板地址；右键菜单可「打开程序所在目录」或「退出后台服务」。通知区域图标被折叠时，可在 Windows 任务栏设置中把它设为显示；托盘仅在 Windows 生效，启动失败不影响 Web 服务本身。
 
 **共享电脑或使用反向代理时，先关闭自动登录。** 在本实例的 `config.json` 中设置以下字段，保留已有其他字段。首次使用可在启动前创建配置；已运行的实例需要完全退出并重启 Studio，单独刷新网页不会生效。
 
@@ -38,13 +40,17 @@ Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.1-*.zip
 .\runtime\python.exe -I -B -X utf8 py/main.py --version
 ```
 
-应显示 `agent-bridge 0.21.1`。
+应显示 `agent-bridge 0.21.2`。
 
 ## 导入 ComfyUI 工作流
 
 首次设置向导与工作流工具台都可以扫描或手动指定 ComfyUI 目录；扫描会自动查找常见位置以及 `Downloads`、`Desktop`、`Documents` 等用户目录下嵌套的 ComfyUI（有深度与时间上限），也可以在向导里输入目录后点「扫描此目录」。
 
 工作流来源支持列表勾选、本机 `.json` 路径、粘贴文本，以及直接选择或拖入一个或多个 `.json` 文件。工作流 id 可以留空，由文件名自动生成合法 id。工具台把「预览（不写入）」与「导入并写入」分开，重复的工作流会显示 `duplicate` 提示。
+
+公开包内置三张基础文生图工作流：`moss`（MOSS-Image）、`anima`（Anima）与 `krea2`（Krea-2 Turbo），位于 `workflows/_builtin/`，只使用 ComfyUI 核心节点。模型文件按对应官方模板命名时可直接预检/生成；本机文件名不同时，在创作台对应模型下拉中选择实际文件即可。`workflows/custom/` 下的同名工作流会覆盖内置版本。
+
+工作流扫描的默认地址包括框架基础工作流目录、ComfyUI 的默认用户工作流目录（`user/default/workflows`、其它 profile 与旧版 `workflows/`）以及未配置 `comfy_dir` 时常见/检测到的 ComfyUI 位置，并递归扫描嵌套子文件夹；扫描受文件数、字节、目录数、深度和时间预算限制，超过时界面会提示列表可能不完整。需要把含第三方节点的工作流改成核心节点适配版时，参考[给 AI 的工作流适配与优化指南](workflow-adaptation.md)。
 
 UI 格式工作流需要 ComfyUI 在线以读取 `object_info` 做转换；缺少自定义节点、子图等复杂结构会以 `missing_classes` / `unsupported` 报告，不会静默猜测。导入后在创作台核对提示词槽位、字段映射和默认值，再运行预检。
 

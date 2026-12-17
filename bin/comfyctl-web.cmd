@@ -12,4 +12,4 @@ if exist "%~dp0..\runtime\python.exe" (
     set "PYEXE=python"
   )
 )
-"%PYEXE%" -I -B -X utf8 "%~dp0..\py\main.py" web --open %*
+"%PYEXE%" -I -B -X utf8 "%~dp0..\py\main.py" web --open --tray %*

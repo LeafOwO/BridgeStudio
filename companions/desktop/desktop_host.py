@@ -218,6 +218,12 @@ def run() -> int:
         return 2
     _silence(1)
     background = mode == 'background'
+    # Pure background (Bridge Studio.exe --start) has no window to find again:
+    # ask the web server for a notification-area icon (single click reopens the panel).
+    if background:
+        os.environ['AGENT_BRIDGE_TRAY'] = '1'
+    else:
+        os.environ.pop('AGENT_BRIDGE_TRAY', None)
     done = win.CreateEventW(0, True, False, None)
     control = threading.Thread(target=_control, args=(pipe, identity.encode('ascii'), background, done), daemon=True)
     drag = threading.Thread(target=_drag_service, args=(name, sid, root, done), daemon=True)

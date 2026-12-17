@@ -5,7 +5,7 @@ function activateStudioTab(tab) {
   if (tab === 'lora' && state.wf && !state.loraWf) loadStack(state.wf);
   if (tab === 'gal') loadGallery(true);
   if (tab === 'stat') loadExtras();
-  if (tab === 'set') { loadConfig(); loadDev(); loadLm(); feLoadWfList(); loadUpdate(); window.agentBridgePluginManage?.load(); }
+  if (tab === 'set') { loadConfig(); loadDev(); loadLm(); feLoadWfList(); loadUpdate(); window.agentBridgePluginManage?.load(); window.GalleryShortcuts?.renderSettings?.(); }
 }
 
 $('#go').onclick=generate;

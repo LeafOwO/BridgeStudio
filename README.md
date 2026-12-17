@@ -1,14 +1,14 @@
 <div align="center">
 
-<h1>🌉 Bridge Studio <sub>0.21.1</sub></h1>
+<h1>🌉 Bridge Studio <sub>0.21.2</sub></h1>
 
 <p><strong>本地优先的 ComfyUI 素材管理与创作工作台</strong><br>
 把图片参数、图库、提示词、画风、LoRA、工作流和队列收进一个可在本机运行的工作台。</p>
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
-[![Version 0.21.1](https://img.shields.io/badge/version-0.21.1-2ea44f?style=flat-square)](CHANGELOG.md)
+[![Version 0.21.2](https://img.shields.io/badge/version-0.21.2-2ea44f?style=flat-square)](CHANGELOG.md)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-[![tests: 640 Python · 181 JS](https://img.shields.io/badge/tests-640%20Python%20%C2%B7%20181%20JS-6f42c1?style=flat-square)](tests/run_release.py)
+[![tests: 659 Python · 193 JS](https://img.shields.io/badge/tests-659%20Python%20%C2%B7%20193%20JS-6f42c1?style=flat-square)](tests/run_release.py)
 [![28 plugins](https://img.shields.io/badge/plugins-28-8b5cf6?style=flat-square)](docs/features.md)
 [![Windows portable | Web UI](https://img.shields.io/badge/Windows-portable%20%7C%20Web%20UI-0078D6?style=flat-square&logo=windows&logoColor=white)](docs/quickstart.md)
 
@@ -41,6 +41,17 @@ Bridge Studio 是一个**本地优先（local-first）**的 ComfyUI 周边工作
 - 📚 **离线可用、可维护**：根目录内置中文离线手册与给 AI 的纯文本指南，文档、测试、发行白名单和卸载器均有独立校验流程。
 
 <a id="release"></a>
+## 🆕 0.21.2 新特性
+
+> 0.21.1 的插件管理与 QA 修复继续保留；0.21.2 新增图库快捷键、右上角齿轮设置入口、三张内置基础工作流、工作流扫描扩展与 AI 适配教程，以及 Windows 纯后台托盘入口。
+
+- **图库快捷键**：详情弹层默认小键盘 ←/→ 翻页、↑/↓ 放大/缩小、Delete 移入回收站（回车二次确认）；收藏、适应窗口、关闭等动作可在「设置 → 图库快捷键」录制，支持组合键与冲突提示，一键恢复默认，保存在当前浏览器。
+- **设置入口**：从底部导航移到页面右上角固定齿轮按钮，带激活态，样式与现有顶栏控件一致；支持 `?tab=set` 深链与面板返回。
+- **内置基础工作流**：公开包新增 `moss`（MOSS-Image）、`anima`（Anima）、`krea2`（Krea-2 Turbo）三张仅用 ComfyUI 核心节点的最小文生图工作流，设置对齐官方模板/蓝图，字段可在创作台直接调整；模型名不同时在对应下拉里改选即可。
+- **默认扫描地址扩展**：工作流扫描新增框架基础工作流目录（`workflows/_builtin/`）与未配置 `comfy_dir` 时的 ComfyUI 默认/检测位置，支持嵌套子文件夹；使用有界递归遍历（跳过链接/重解析点，限制目录数、深度、文件数、字节与耗时）并缓存结果。
+- **给 AI 的工作流适配教程**：新增 `docs/workflow-adaptation.md`，说明如何把含第三方节点的工作流改造为 Bridge Studio 适配的核心节点工作流，含节点替换表、官方默认设置基线、字段规范与验证清单。
+- **后台运行托盘图标**：纯后台启动（`Bridge Studio.exe --start`）以及 `启动面板.cmd` / `comfyctl-web.cmd` / `py/main.py web --tray` 会在 Windows 通知区域显示 Bridge Studio 托盘图标，单击/双击重新打开面板，右键可打开程序目录或退出后台服务；仅在 Windows 生效，添加失败不影响 Web 服务。
+
 ## 🆕 0.21.1 新特性
 
 > 0.21.0 的试验版插件「构图预演（`previz` 1.0.0）」、外部姿势参考库与预览输出兼容继续保留；0.21.1 在设置页新增「插件管理」，并集中修复实机 UI 回归问题。
@@ -165,9 +176,9 @@ flowchart LR
 
 ### 方式一：Windows 便携版（推荐）
 
-1. 从可信发行渠道取得 `BridgeStudio-v0.21.1-win64.zip` 与独立 `SHA256SUMS`，在下载目录核对摘要：
+1. 从可信发行渠道取得 `BridgeStudio-v0.21.2-win64.zip` 与独立 `SHA256SUMS`，在下载目录核对摘要：
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.1-win64.zip
+   Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.2-win64.zip
    ```
 2. 将 ZIP 解压到**新的本地 NTFS 目录**；不要在压缩包内直接运行，不要覆盖正在使用的实例，也不要放在网络共享或链接目录。
 3. 双击 `Bridge Studio.exe`（需要 .NET Framework 4.8 与 Microsoft Edge WebView2 Evergreen Runtime）或运行 `启动面板.cmd`（使用系统浏览器）。二者选其一，不要重复启动。
@@ -175,7 +186,7 @@ flowchart LR
    ```powershell
    .\runtime\python.exe -I -B -X utf8 py/main.py --version
    ```
-   应输出 `agent-bridge 0.21.1`。
+   应输出 `agent-bridge 0.21.2`。
 
 ### 方式二：从源码运行
 
@@ -230,6 +241,8 @@ ComfyUI 工作流分两种格式：**UI JSON** 保存画布布局与节点位置
 - **文本**：在工作流工具台粘贴 UI 或 API JSON；设置向导提供单文件导入兜底。
 - **文件上传 / 拖拽**：设置向导与工作流工具台支持选择或拖入工作流 JSON 文件。
 - **自动 ID**：导入时可留空，由系统生成工作流 ID；也可显式指定自定义 ID。
+- **默认扫描地址**：设置向导与工作流工具台会扫描框架基础工作流目录（`workflows/_builtin/`）、ComfyUI 的默认用户工作流目录及常见/检测到的 ComfyUI 位置，支持嵌套子文件夹；扫描带文件数、字节数、目录数、深度与时间预算及缓存，触达上限会明确提示不完整。
+- **适配指南**：需要把含第三方节点的工作流改成适配 Bridge Studio 的核心节点工作流时，按[给 AI 的工作流适配与优化指南](docs/workflow-adaptation.md) 执行。
 
 ### 字段概念
 
@@ -425,5 +438,5 @@ python -I -B -X utf8 tools/build_manual.py --out "$env:TEMP\bridge-manual-review
 ---
 
 <div align="center">
-<sub>Bridge Studio 0.21.1 · Studio 负责组织和提交，ComfyUI 负责生成。</sub>
+<sub>Bridge Studio 0.21.2 · Studio 负责组织和提交，ComfyUI 负责生成。</sub>
 </div>

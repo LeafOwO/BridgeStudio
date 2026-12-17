@@ -1,0 +1,160 @@
+{
+  "id": "moss",
+  "name": "MOSS 基础文生图",
+  "description": "MOSS-Image 官方文生图最小链路：UNET + Qwen3.5 文本编码器 + flux2 VAE，原生 KSampler + SkipLayerGuidance。默认沿用官方模板的较快采样（25 步、CFG 2.5、er_sde / simple）；想要更接近官方推荐设置可改 50 步、CFG 3、euler。只使用 ComfyUI 核心节点，无自定义节点依赖。",
+  "api_file": "moss.api.json",
+  "prompt_slot": "positive",
+  "checkpoint_hint": "模型按 ComfyUI 官方 MOSS-Image 模板放置：diffusion_models 放 moss_image_sft_int8_convrot.safetensors（或 base / bf16 版本），text_encoders 放 qwen3.5_9b_w4a8_gptq.safetensors，vae 放 flux2-vae_small.safetensors。实际模型名可在参数里改。",
+  "fields": [
+    {
+      "key": "positive",
+      "label": "正向提示词",
+      "node": "4",
+      "input": "text",
+      "type": "textarea",
+      "hint": "MOSS 对英文散文式画面描述响应最好；中文也可，整段直接送入正向编码器。"
+    },
+    {
+      "key": "negative",
+      "label": "反向提示词",
+      "node": "5",
+      "input": "text",
+      "type": "textarea",
+      "hint": "官方推荐默认：nsfw, worst quality, bad anatomy, watermark, jpeg artifact。CFG 较低时影响较弱。"
+    },
+    {
+      "key": "unet",
+      "label": "主模型",
+      "node": "1",
+      "input": "unet_name",
+      "type": "select",
+      "lookup": [
+        "1",
+        "unet_name"
+      ]
+    },
+    {
+      "key": "clip",
+      "label": "文本编码器",
+      "node": "2",
+      "input": "clip_name",
+      "type": "select",
+      "lookup": [
+        "2",
+        "clip_name"
+      ]
+    },
+    {
+      "key": "vae",
+      "label": "VAE",
+      "node": "3",
+      "input": "vae_name",
+      "type": "select",
+      "lookup": [
+        "3",
+        "vae_name"
+      ]
+    },
+    {
+      "key": "width",
+      "label": "宽度",
+      "node": "6",
+      "input": "width",
+      "type": "int",
+      "min": 256,
+      "max": 2048,
+      "step": 16
+    },
+    {
+      "key": "height",
+      "label": "高度",
+      "node": "6",
+      "input": "height",
+      "type": "int",
+      "min": 256,
+      "max": 2048,
+      "step": 16
+    },
+    {
+      "key": "batch",
+      "label": "每批张数",
+      "node": "6",
+      "input": "batch_size",
+      "type": "int",
+      "min": 1,
+      "max": 4
+    },
+    {
+      "key": "steps",
+      "label": "步数",
+      "node": "7",
+      "input": "steps",
+      "type": "int",
+      "min": 1,
+      "max": 100,
+      "hint": "官方模板默认 25 步；官方推荐慢速档 50 步。"
+    },
+    {
+      "key": "cfg",
+      "label": "CFG",
+      "node": "7",
+      "input": "cfg",
+      "type": "float",
+      "min": 1,
+      "max": 10,
+      "step": 0.1
+    },
+    {
+      "key": "sampler",
+      "label": "采样器",
+      "node": "7",
+      "input": "sampler_name",
+      "type": "select",
+      "lookup": [
+        "7",
+        "sampler_name"
+      ]
+    },
+    {
+      "key": "scheduler",
+      "label": "调度器",
+      "node": "7",
+      "input": "scheduler",
+      "type": "select",
+      "lookup": [
+        "7",
+        "scheduler"
+      ]
+    },
+    {
+      "key": "seed",
+      "label": "随机种子",
+      "node": "7",
+      "input": "seed",
+      "type": "seed"
+    },
+    {
+      "key": "filename_prefix",
+      "label": "文件名前缀",
+      "node": "9",
+      "input": "filename_prefix",
+      "type": "text"
+    }
+  ],
+  "defaults": {
+    "positive": "",
+    "negative": "nsfw, worst quality, bad anatomy, watermark, jpeg artifact",
+    "unet": "moss_image_sft_int8_convrot.safetensors",
+    "clip": "qwen3.5_9b_w4a8_gptq.safetensors",
+    "vae": "flux2-vae_small.safetensors",
+    "width": 1024,
+    "height": 1024,
+    "batch": 1,
+    "steps": 25,
+    "cfg": 2.5,
+    "sampler": "er_sde",
+    "scheduler": "simple",
+    "seed": 0,
+    "filename_prefix": "moss"
+  }
+}

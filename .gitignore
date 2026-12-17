@@ -3,7 +3,8 @@ config*.json
 .env
 .env.*
 .state/
-workflows/
+workflows/*
+!workflows/_builtin/
 pools/
 *.zip
 *.log

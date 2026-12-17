@@ -224,7 +224,7 @@ async function loadConfig(){
         ? `<option value="${esc(cur)}" selected>${esc(cur)} · 当前配置（未列出）</option>` : '');
     $('#defWfHint').innerHTML = cur
       ? `当前默认：<b>${esc(cur)}</b>。自定义工作流描述可放在 <code>workflows/custom/</code>，同名 id 会覆盖内置/用户层（优先级最高）。`
-      : `打开面板时默认选它。当前公开包不内置工作流；请先导入或注册工作流，自定义可放在 <code>workflows/custom/</code>。`;
+      : `打开面板时默认选它。公开包内置 MOSS / Anima / Krea 2 基础工作流，也可导入或注册工作流；自定义可放在 <code>workflows/custom/</code>。`;
   }catch(e){}
 }
 

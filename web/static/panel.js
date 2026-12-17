@@ -110,6 +110,8 @@
   }
 
   function currentTab() {
+    var gear = byId('headerSettings');
+    if (gear && gear.classList.contains('active')) return 'set';
     var active = document.querySelector('nav button[data-tab].active');
     return active ? active.dataset.tab : 'gen';
   }
@@ -117,7 +119,7 @@
   function mark(button, active) {
     button.classList.toggle('active', active);
     if (active) button.setAttribute('aria-current', 'page');
-    else button.removeAttribute('aria-current');
+    else if (typeof button.removeAttribute === 'function') button.removeAttribute('aria-current');
   }
 
   function markTab(tab) {
@@ -125,6 +127,8 @@
       if (b.dataset.tab) mark(b, b.dataset.tab === tab);
       if (b.dataset.panel) mark(b, false);
     });
+    var gear = byId('headerSettings');
+    if (gear) mark(gear, tab === 'set');
     document.querySelectorAll('section').forEach(function (s) { s.classList.remove('active'); });
     var section = byId('tab-' + tab);
     if (section) section.classList.add('active');
@@ -140,6 +144,7 @@
       mark(b, !!id && b.dataset.panel === id);
     });
     if (id) document.querySelectorAll('nav button[data-tab]').forEach(function (b) { mark(b, false); });
+    if (id) { var gear = byId('headerSettings'); if (gear) mark(gear, false); }
   }
 
   function ensureHost() {
@@ -199,7 +204,7 @@
   function openTab(tab, opts) {
     var valid = Array.from(document.querySelectorAll('nav button[data-tab]')).some(function (b) {
       return b.dataset.tab === tab;
-    });
+    }) || tab === 'set';
     if (!valid || !byId('tab-' + tab)) return false;
     var host = ensureHost();
     generation++;
@@ -359,6 +364,13 @@
 
   function bind() {
     // 事件委托：nav（标签 + 面板）、状态卡按钮都走同一条路径
+    var gear = byId('headerSettings');
+    if (gear) {
+      gear.addEventListener('click', function (ev) {
+        if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+        openTab('set');
+      });
+    }
     var nav = document.querySelector('nav');
     if (nav) {
       nav.addEventListener('click', function (ev) {

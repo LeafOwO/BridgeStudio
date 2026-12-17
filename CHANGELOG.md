@@ -1,5 +1,15 @@
 # 版本变更
 
+## 0.21.2
+
+- 图库详情弹层新增可自定义快捷键：默认小键盘 ←/→ 为上一张/下一张、小键盘 ↑/↓ 为放大/缩小、Delete 移入回收站（弹层内二次确认，回车确认、Esc 取消）；收藏 / 取消收藏、适应窗口、关闭查看器等动作默认不绑定，可在设置页录制或清除，也可一键恢复默认；绑定保存在当前浏览器（`localStorage`），支持组合键并检测冲突；鼠标/滚轮操作保持原样。旧版默认的 `ArrowLeft/ArrowRight/+/-/0` 不再保留为默认，无小键盘设备可在设置页把翻页/缩放录到方向键或 +/-/0；浏览器保留键（Tab/Enter/Space/Ctrl+W/Ctrl+R/Alt+方向键等）拒绝录制。
+- 设置入口从底部导航移到界面右上角固定齿轮按钮，样式跟随现有顶栏控件，顶栏按钮带激活态；`panel.js` 支持无导航按钮的 settings 页切换、深链与面板返回；移动端导航列同步调整。
+- 公开包内置三张基础文生图工作流（`workflows/_builtin/`）：`moss`（MOSS-Image）、`anima`（Anima）与 `krea2`（Krea-2 Turbo），均为 ComfyUI 核心节点最小链路、设置对齐 ComfyUI 官方模板/蓝图（模型名、步数、CFG、采样器、调度器、分辨率与默认反向词），带可调字段与默认值，并在设置页/首次向导作为「内置」工作流列出；`.gitignore` 与发行白名单同步。
+- 工作流默认扫描地址新增框架基础工作流目录（`workflows/_builtin/`，作为「框架基础工作流」列出）与未配置 `comfy_dir` 时的默认/检测到的 ComfyUI 位置；扫描改用有界递归遍历，支持嵌套子文件夹并跳过符号链接/重解析点，受目录数、深度、文件数、字节数与时间预算约束，结果 45s 缓存；设置向导与工作流工具台区分框架内置条目（不重复导入、不提供错误的路径导入按钮）；新增 `docs/workflow-adaptation.md` 给 AI 的工作流适配与优化教程（重点：第三方节点兼容性）。
+- Windows 后台运行新增系统托盘入口：`Bridge Studio.exe --start` 启动纯后台时自动添加托盘图标，`启动面板.cmd` / `bin\comfyctl-web.cmd` 默认带 `--tray`，`py/main.py web --tray` 可按需启用；单击/双击打开面板（默认浏览器），右键菜单可打开程序目录或退出后台服务；使用标准库 ctypes 调用 `Shell_NotifyIconW`，支持 Explorer 重启重建图标，失败不影响 Web 服务。
+- 回归：新增 `tests/shelf-keys.test.cjs`、`tests/test_builtin_workflows.py`、`tests/test_tray.py` 并更新 `tests/media-shelf.test.cjs`、`tests/test_host.py`、`tests/test_setup_flow.py`、`tests/setup-wizard.test.cjs`；完整离线回归 Python 659 / JS 193 / 语法 49，0 跳过。
+- 独立审计修复：补齐 `tools/launch.py` 缺失的 `os` 导入并为托盘启动脚本/`--tray` 传参加测试；删除确认框按 Enter 遵循焦点（焦点在取消按钮时取消）并加背景 `inert`/Tab 焦点陷阱；快捷键录制在失焦、隐藏、前进后退时自动取消，拒绝浏览器保留键并恢复录制按钮焦点；教程中的预检示例改为 Windows 通用的 `--params-file` 并补充字段名与 ComfyUI 版本说明；设置向导初始扫描一次性扫描全部检测到的 ComfyUI 并使检测单飞、缓存失效纳入嵌套目录/文件摘要、跳过链接/junction 根、深度截断标 `truncated`、框架 spec 仅按 registry 实际加载情况标已注册并限制 `api_file` 在框架目录内；标注事件同步更新详情收藏星标；设置向导按工作流 id 匹配默认框架项并区分“框架内置跳过”文案；托盘首次图标失败后保留消息循环并在 Explorer 就绪/定时重试，启动气泡只弹一次。
+
 ## 0.21.1
 
 - 设置页新增「插件管理」：展示已加载/已关闭/加载失败插件、简短简介、版本与分组（manifest 可选 `description` / `homepage` / `group` / `author`）；支持本机管理员查看详情、关闭/启用/重试、卸载归档（可恢复）与跳转插件库；关闭后插件不加载、不注册能力/路由/面板/钩子/worker，不影响其他插件。

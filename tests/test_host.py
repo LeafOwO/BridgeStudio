@@ -182,7 +182,9 @@ class HostTests(unittest.TestCase):
                 response = self.plugins.call_route(getattr(self.server, name), {}, payload)
                 self.assertEqual(response[0], 400)
                 self.assertFalse(json.loads(response[2])['ok'])
-        self.assertEqual(json.loads(self.server.api_workflows({})[2])['data']['workflows'], [])
+        bundled = json.loads(self.server.api_workflows({})[2])['data']['workflows']
+        self.assertEqual({w['id'] for w in bundled if w['source'] == 'builtin'},
+                         {'moss', 'anima', 'krea2'})
 
     def test_preview_routes_require_session_and_accept_query_token(self):
         token = self.server._new_session('viewer')

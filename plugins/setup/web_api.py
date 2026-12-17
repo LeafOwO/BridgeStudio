@@ -41,14 +41,21 @@ def api_setup_scan(web, q):
     if not plugins.is_loopback(plugins.current_remote()):
         return web.err("forbidden", "首次设置扫描只允许本机管理员操作", status=403)
     comfy = web.first(q, "comfy_dir") or None
-    dirs = [{"path": comfy, "source": "specified"}] if comfy else st.detect_comfy()
-    # 未显式传目录时，探测到的首个 ComfyUI 就是本次扫描目标；否则空 comfy_dir
-    # 会让 scan_* 回退到 config.comfy_dir（全新实例为空），出现「找到目录但 0 工作流」。
-    effective = comfy or (dirs[0]["path"] if dirs else None)
-    try:
-        report = st.scan_workflows_report(effective)
-    except st.ScanBusy as exc:
-        return web.err("scan_busy", str(exc), status=503)
+    if comfy:
+        dirs = [{"path": comfy, "source": "specified"}]
+        try:
+            report = st.scan_workflows_report(comfy)
+        except st.ScanBusy as exc:
+            return web.err("scan_busy", str(exc), status=503)
+        effective = comfy
+    else:
+        dirs = st.detect_comfy()
+        bases = [d["path"] for d in dirs if isinstance(d, dict) and d.get("path")]
+        try:
+            report = st.scan_workflows_report(bases=bases)
+        except st.ScanBusy as exc:
+            return web.err("scan_busy", str(exc), status=503)
+        effective = bases[0] if bases else None
     loras = st.scan_loras(effective)
     loaders = web.upstream(st.detect_lora_loaders)
     return web.ok(

@@ -37,6 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "py"))
 
 from agentbridge import __version__, config, pathsafe, plugins, registry  # noqa: E402
+from agentbridge import tray as tray_mod  # noqa: E402
 from agentbridge.comfy import ComfyClient  # noqa: E402
 from agentbridge.output import CliError  # noqa: E402
 from agentbridge.services import run_api, update  # noqa: E402
@@ -2060,7 +2061,8 @@ def _bind_host_problem(host: str) -> str:
     )
 
 
-def main(host: str | None = None, port: int | None = None, open_browser: bool = False) -> int:
+def main(host: str | None = None, port: int | None = None, open_browser: bool = False,
+         tray: bool = False) -> int:
     cfg = config.load()
     host = host or cfg.get("web_host") or "127.0.0.1"
     if port is None:
@@ -2107,6 +2109,23 @@ def main(host: str | None = None, port: int | None = None, open_browser: bool = 
         print(f"警告：监听地址是 {host}，请确认它只在可信网段内。", flush=True)
     print("Ctrl+C 退出", flush=True)
 
+    # 纯后台运行（例如 `Bridge Studio.exe --start`）没有窗口入口，给通知区域一个图标：
+    # 单击打开面板，右键菜单可打开程序目录或停止后台服务。失败不影响服务本身。
+    tray_icon = None
+    if tray_mod.wanted(tray) and tray_mod.supported():
+        try:
+            url = tray_mod.panel_url(host, bound_port)
+            candidate = tray_mod.TrayIcon(
+                url, title="Bridge Studio",
+                tooltip=f"Bridge Studio 后台运行中 · {url}",
+                root_dir=config.ROOT, on_exit=httpd.shutdown,
+            )
+            if candidate.start():
+                tray_icon = candidate
+                print("托盘：已添加（单击图标打开面板，右键可退出后台服务）", flush=True)
+        except Exception:
+            tray_icon = None
+
     # 启动后尝试检查一次更新；后台线程、失败静默，不阻塞启动也不弹窗。
     try:
         update.start_check()
@@ -2127,6 +2146,9 @@ def main(host: str | None = None, port: int | None = None, open_browser: bool = 
         httpd.serve_forever()
     except KeyboardInterrupt:
         print("\n已退出")
+    finally:
+        if tray_icon is not None:
+            tray_icon.stop()
     return 0
 
 

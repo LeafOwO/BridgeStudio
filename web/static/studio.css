@@ -40,6 +40,7 @@ header {
 #toolbarTheme { width:auto; font-size:14px; padding:6px 8px 6px 35px; min-height:38px; cursor:pointer; background:var(--card); }
 .hbtn { white-space:nowrap; flex:none; }
 header .hbtn { padding:7px 11px; min-height:38px; background:transparent; color:var(--dim); border-color:transparent; }
+header .hbtn.active { color:var(--accent); background:var(--accent-soft); }
 #comfyAction, #comfyLaunch { background:var(--accent-soft); color:var(--accent); border-color:var(--accent); }
 nav {
   grid-area:rail; display:flex; flex-direction:column; gap:4px; overflow:auto; overscroll-behavior:contain;
@@ -191,7 +192,7 @@ button[aria-pressed=true], .chip.active, #recentJobs button.active { background:
   .themeControl .ico { left:10px; width:20px; height:20px; }
   #toolbarTheme { width:40px; appearance:none; color:transparent; }
   #toolbarTheme option { color:var(--fg); background:var(--panel); }
-  nav { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); padding:3px 4px calc(3px + env(safe-area-inset-bottom)); border:0; border-top:1px solid var(--line); gap:2px; overflow:visible; }
+  nav { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); padding:3px 4px calc(3px + env(safe-area-inset-bottom)); border:0; border-top:1px solid var(--line); gap:2px; overflow:visible; }
   .navGroup, nav button.active::before { display:none; }
   nav button { flex-direction:column; justify-content:center; font-size:12px; gap:2px; padding:5px 0; text-align:center; }
   main { scrollbar-gutter:auto; }
@@ -236,3 +237,13 @@ dialog.plugin-detail-dialog::backdrop { background: rgba(2, 9, 16, .65); }
 #pluginDetailBody .kv { align-items: flex-start; }
 #pluginDetailBody .kv > span:first-child { flex: 0 0 120px; color: var(--dim); }
 #pluginDetailBody .kv > span:last-child { text-align: right; overflow-wrap: anywhere; }
+
+/* 图库快捷键设置（设置页） */
+.shortcut-list { display: grid; margin-top: 10px; }
+.shortcut-row { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.shortcut-row:last-child { border-bottom: 0; }
+.shortcut-info { flex: 1 1 220px; min-width: 0; display: grid; gap: 2px; }
+.shortcut-info .hint { margin-top: 0; }
+.shortcut-key { min-width: 138px; justify-content: center; font-weight: 600; }
+.shortcut-key[aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.shortcut-error { color: var(--err); }

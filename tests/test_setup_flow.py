@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import socket
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -79,6 +80,7 @@ class SetupFlowTests(unittest.TestCase):
         self.stack.enter_context(patch.object(registry, '_cache', None))
         self.stack.enter_context(patch.object(registry, '_errors', []))
         self.stack.enter_context(patch.object(setup, '_scan_cache', {}))
+        self.stack.enter_context(patch.object(setup, '_default_bases_cache', None))
 
     def test_detect_comfy_finds_nested_downloads_and_onedrive(self):
         target = (self.home / 'Downloads' / 'ComfyUI_windows_portable_nvidia'
@@ -210,6 +212,185 @@ class SetupFlowTests(unittest.TestCase):
         self.assertFalse(by_name['unregistered']['registered'])
         self.assertIsNone(by_name['unregistered']['registered_id'])
 
+    def test_scan_includes_framework_builtins_and_nested_comfy_workflows(self):
+        comfy = self.base / 'comfy-scan'
+        (comfy / 'comfy').mkdir(parents=True)
+        (comfy / 'main.py').write_text('#\n', encoding='utf-8')
+        deep = comfy / 'user' / 'default' / 'workflows' / 'group' / 'sub'
+        deep.mkdir(parents=True)
+        (deep / 'deep_flow.json').write_text(json.dumps({'nodes': [{}, {}], 'links': []}), encoding='utf-8')
+        (deep / 'deep_flow.api.json').write_text(json.dumps({'1': {'class_type': 'KSampler', 'inputs': {}}}), encoding='utf-8')
+        fw = self.app / 'workflows' / '_builtin'
+        (fw / 'nested').mkdir(parents=True)
+        (fw / 'demo.api.json').write_text(json.dumps({
+            '1': {'class_type': 'KSampler', 'inputs': {}},
+            '2': {'class_type': 'SaveImage', 'inputs': {}},
+        }), encoding='utf-8')
+        (fw / 'demo.json').write_text(json.dumps({
+            'id': 'demo', 'name': 'Demo Base', 'api_file': 'demo.api.json',
+            'prompt_slot': 'positive', 'fields': [], 'defaults': {},
+        }), encoding='utf-8')
+        (fw / 'nested' / 'extra.api.json').write_text(json.dumps({'1': {'class_type': 'SaveImage', 'inputs': {}}}), encoding='utf-8')
+        (fw / 'nested' / 'extra.json').write_text(json.dumps({
+            'id': 'extra', 'name': 'Extra Base', 'api_file': 'extra.api.json',
+            'prompt_slot': 'positive', 'fields': [], 'defaults': {},
+        }), encoding='utf-8')
+        (fw / 'ui_only.json').write_text(json.dumps({'nodes': [{}]}), encoding='utf-8')
+        registry.load_all(refresh=True)
+
+        report = setup.scan_workflows_report(str(comfy))
+        by_name = {row['name']: row for row in report['items']}
+        deep_item = by_name['deep_flow']
+        self.assertEqual(deep_item['folder'], 'user/default/workflows/group/sub')
+        self.assertEqual((deep_item['nodes'], deep_item['source'], deep_item['registered']), (2, 'comfyui', False))
+        demo = by_name['Demo Base']
+        self.assertEqual((demo['id'], demo['nodes'], demo['source'], demo['registered'], demo['folder']),
+                         ('demo', 2, 'framework', True, '框架基础工作流'))
+        # registry.load_all only loads top-level _builtin specs; nested or UI files are not "registered".
+        self.assertNotIn('Extra Base', by_name)
+        self.assertNotIn('ui_only', by_name)
+        self.assertFalse(any(row['name'].endswith('.api') for row in report['items']))
+        self.assertTrue(setup._is_framework_workflow_file(fw / 'demo.json'))
+        self.assertFalse(setup._is_framework_workflow_file(deep / 'deep_flow.json'))
+
+    def test_scan_without_configured_comfy_uses_default_locations(self):
+        target = self.home / 'ComfyUI'
+        (target / 'comfy').mkdir(parents=True)
+        (target / 'main.py').write_text('#\n', encoding='utf-8')
+        wf = target / 'user' / 'default' / 'workflows' / 'nested'
+        wf.mkdir(parents=True)
+        (wf / 'from_default.json').write_text(json.dumps({'nodes': [{}]}), encoding='utf-8')
+        fw = self.app / 'workflows' / '_builtin'
+        fw.mkdir(parents=True, exist_ok=True)
+        (fw / 'base.api.json').write_text(json.dumps({'1': {'class_type': 'SaveImage', 'inputs': {}}}), encoding='utf-8')
+        (fw / 'base.json').write_text(json.dumps({
+            'id': 'base', 'name': 'Base', 'api_file': 'base.api.json',
+            'prompt_slot': 'positive', 'fields': [], 'defaults': {},
+        }), encoding='utf-8')
+        with patch.object(setup, '_scan_drive_comfy_dirs'):
+            report = setup.scan_workflows_report()
+        by_name = {row['name']: row for row in report['items']}
+        self.assertIn('from_default', by_name)
+        self.assertIn('Base', by_name)
+        self.assertEqual(by_name['from_default']['folder'], 'user/default/workflows/nested')
+        self.assertEqual(by_name['from_default']['source'], 'comfyui')
+        self.assertEqual(by_name['Base']['source'], 'framework')
+        # Second call within the cache TTL should be served from cache.
+        with patch.object(setup, '_scan_drive_comfy_dirs'):
+            assert setup.scan_workflows_report()['cached'] is True
+
+    def test_scan_respects_file_byte_and_directory_budgets(self):
+        comfy = self.base / 'comfy-budget'
+        (comfy / 'comfy').mkdir(parents=True)
+        (comfy / 'main.py').write_text('#\n', encoding='utf-8')
+        root = comfy / 'user' / 'default' / 'workflows'
+        for i in range(4):
+            folder = root / ('a' if i < 2 else 'b') / f'level{i}'
+            folder.mkdir(parents=True)
+            (folder / f'flow{i}.json').write_text(json.dumps({'nodes': []}), encoding='utf-8')
+        limited = setup.scan_workflows_report(str(comfy), max_files=2)
+        self.assertEqual(len(limited['items']), 2)
+        self.assertTrue(limited['truncated'])
+        tiny = setup.scan_workflows_report(str(comfy), max_bytes=1)
+        self.assertEqual(tiny['items'], [])
+        self.assertTrue(tiny['truncated'])
+        with patch.object(setup, 'SCAN_MAX_DIRS', 1):
+            shallow = setup.scan_workflows_report(str(comfy))
+        self.assertTrue(shallow['truncated'])
+        self.assertEqual(shallow['items'], [])
+        with patch.object(setup, 'SCAN_MAX_DEPTH', 1):
+            depth_limited = setup.scan_workflows_report(str(comfy))
+        self.assertTrue(depth_limited['truncated'])
+
+    def test_scan_skips_linked_roots_and_reads_nested_cache_changes(self):
+        comfy = self.base / 'comfy-cache'
+        (comfy / 'comfy').mkdir(parents=True)
+        (comfy / 'main.py').write_text('#\n', encoding='utf-8')
+        sub = comfy / 'user' / 'default' / 'workflows' / 'group'
+        sub.mkdir(parents=True)
+        (sub / 'first.json').write_text(json.dumps({'nodes': [{}]}), encoding='utf-8')
+        first = setup.scan_workflows_report(str(comfy))
+        self.assertIn('first', {row['name'] for row in first['items']})
+        (sub / 'second.json').write_text(json.dumps({'nodes': [{}]}), encoding='utf-8')
+        second = setup.scan_workflows_report(str(comfy))
+        self.assertIn('second', {row['name'] for row in second['items']})
+        self.assertFalse(second['cached'])
+
+        linked = self.base / 'comfy-linked'
+        (linked / 'comfy').mkdir(parents=True)
+        (linked / 'main.py').write_text('#\n', encoding='utf-8')
+        outside = self.base / 'outside-workflows'
+        outside.mkdir()
+        (outside / 'leak.json').write_text(json.dumps({'nodes': [{}]}), encoding='utf-8')
+        link = linked / 'user' / 'default' / 'workflows'
+        link.parent.mkdir(parents=True)
+        if os.name == 'nt':
+            made = subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(outside)],
+                                  capture_output=True, stdin=subprocess.DEVNULL).returncode == 0
+        else:
+            try:
+                link.symlink_to(outside, target_is_directory=True)
+                made = True
+            except OSError:
+                made = False
+        self.assertTrue(made, 'Unable to create a link for the scan-root test')
+        try:
+            report = setup.scan_workflows_report(str(linked))
+            self.assertNotIn('leak', {row['name'] for row in report['items']})
+        finally:
+            try:
+                if os.name == 'nt':
+                    os.rmdir(link)
+                else:
+                    link.unlink()
+            except OSError:
+                pass
+
+    def test_scan_multiple_bases_and_framework_api_bounds(self):
+        bases = []
+        for name in ('ComfyOne', 'ComfyTwo'):
+            base = self.base / name
+            (base / 'comfy').mkdir(parents=True)
+            (base / 'main.py').write_text('#\n', encoding='utf-8')
+            wf = base / 'user' / 'default' / 'workflows' / 'nested'
+            wf.mkdir(parents=True)
+            (wf / f'{name}.json').write_text(json.dumps({'nodes': [{}]}), encoding='utf-8')
+            bases.append(str(base))
+        report = setup.scan_workflows_report(bases=bases)
+        by_name = {row['name']: row for row in report['items']}
+        self.assertEqual(by_name['ComfyOne']['folder'], 'ComfyOne/user/default/workflows/nested')
+        self.assertEqual(by_name['ComfyTwo']['folder'], 'ComfyTwo/user/default/workflows/nested')
+
+        fw = self.app / 'workflows' / '_builtin'
+        fw.mkdir(parents=True, exist_ok=True)
+        outside = self.base / 'outside-graph.json'
+        outside.write_text(json.dumps({'1': {'class_type': 'SaveImage', 'inputs': {}}}), encoding='utf-8')
+        (fw / 'evil.json').write_text(json.dumps({
+            'id': 'evil', 'name': 'Evil Base', 'api_file': str(outside),
+            'prompt_slot': 'positive', 'fields': [], 'defaults': {},
+        }), encoding='utf-8')
+        registry.load_all(refresh=True)
+        bounded = setup.scan_workflows_report(bases=bases)
+        evil = {row['name']: row for row in bounded['items']}['Evil Base']
+        self.assertEqual((evil['nodes'], evil['registered'], evil['source']), (0, True, 'framework'))
+
+    def test_save_setup_skips_framework_workflow_entries(self):
+        comfy = self.base / 'comfy-save'
+        (comfy / 'comfy').mkdir(parents=True)
+        (comfy / 'main.py').write_text('#\n', encoding='utf-8')
+        fw = self.app / 'workflows' / '_builtin'
+        fw.mkdir(parents=True, exist_ok=True)
+        (fw / 'demo.api.json').write_text(json.dumps({'1': {'class_type': 'SaveImage', 'inputs': {}}}), encoding='utf-8')
+        (fw / 'demo.json').write_text(json.dumps({
+            'id': 'demo', 'name': 'Demo Base', 'api_file': 'demo.api.json',
+            'prompt_slot': 'positive', 'fields': [], 'defaults': {},
+        }), encoding='utf-8')
+        result = setup.save_setup({
+            'comfy_dir': str(comfy),
+            'workflows': [{'path': str(fw / 'demo.json'), 'id': 'demo', 'source': 'framework', 'overwrite': True}],
+        })
+        self.assertTrue(result['imported'][0].get('skipped'))
+
     def test_import_upload_validation_and_temp_cleanup(self):
         self.assertEqual(setup.MAX_WORKFLOW_BYTES, 20 * 1024 * 1024)
         calls = []
@@ -278,13 +459,14 @@ class SetupFlowTests(unittest.TestCase):
             def upstream(self, fn):
                 return []
 
-        def report(d):
-            scans.append(('workflows', d))
+        def report(*args, **kwargs):
+            scans.append(('workflows', args[0] if args else None,
+                          tuple(kwargs.get('bases')) if 'bases' in kwargs else None))
             return {'items': [{'path': 'x.json'}], 'truncated': False,
                     'scanned': 1, 'limit': 2000, 'read_bytes': 10, 'cached': False}
 
         def loras(d):
-            scans.append(('loras', d))
+            scans.append(('loras', d, None))
             return {'exists': True, 'path': 'x', 'count': 1, 'dirs': []}
 
         with patch.object(setup, 'detect_comfy', return_value=[{'path': detected, 'source': '磁盘扫描'}]), \
@@ -293,7 +475,7 @@ class SetupFlowTests(unittest.TestCase):
                 plugins.request_context('admin', '127.0.0.1'):
             status, body = api.api_setup_scan(ScanWeb(), {})
         self.assertEqual(status, 200)
-        self.assertEqual(scans, [('workflows', detected), ('loras', detected)])
+        self.assertEqual(scans, [('workflows', None, (detected,)), ('loras', detected, None)])
         self.assertEqual([d['path'] for d in body['data']['comfy_dirs']], [detected])
         self.assertEqual(body['data']['workflows'], [{'path': 'x.json'}])
         self.assertEqual(body['data']['loras']['count'], 1)
@@ -306,7 +488,7 @@ class SetupFlowTests(unittest.TestCase):
             status, body = api.api_setup_scan(ScanWeb(explicit), {})
         self.assertEqual(status, 200)
         detect.assert_not_called()
-        self.assertEqual(scans, [('workflows', explicit), ('loras', explicit)])
+        self.assertEqual(scans, [('workflows', explicit, None), ('loras', explicit, None)])
         self.assertEqual(body['data']['comfy_dirs'][0]['source'], 'specified')
 
         scans.clear()
@@ -316,7 +498,7 @@ class SetupFlowTests(unittest.TestCase):
                 plugins.request_context('admin', '127.0.0.1'):
             status, body = api.api_setup_scan(ScanWeb(), {})
         self.assertEqual(status, 200)
-        self.assertEqual(scans, [('workflows', None), ('loras', None)])
+        self.assertEqual(scans, [('workflows', None, ()), ('loras', None, None)])
         self.assertEqual(body['data']['comfy_dirs'], [])
 
     def test_api_setup_import_text_rejects_non_loopback(self):
