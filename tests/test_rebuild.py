@@ -29,7 +29,7 @@ def picture(n=1):
 class Rebuild(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        tmp = tempfile.TemporaryDirectory(dir=ROOT / 'tests')
+        tmp = tempfile.TemporaryDirectory(prefix='bridge-rebuild-')
         cls.addClassCleanup(tmp.cleanup)
         cls.base = Path(tmp.name)
         cls.app = cls.base / 'app'

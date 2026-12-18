@@ -8,6 +8,7 @@ from agentbridge.output import CliError
 def api_setup_status(web, q):
     from agentbridge.services import setup as st
 
+    lora = config.lora_dir()
     default_id = str(config.load().get("default_workflow") or "")
     builtin = [
         {"id": s["id"], "name": s.get("name"), "description": s.get("description", "")}
@@ -18,6 +19,7 @@ def api_setup_status(web, q):
             "needs_setup": st.needs_setup(),
             "setup_done": bool(config.load().get("setup_done")),
             "comfy_dir": str(config.path("comfy_dir") or ""),
+            "lora_state": "unset" if not lora else "ready" if lora.is_dir() else "missing",
             "comfy_up": web.probe()["up"],
             "workflows": len(registry.load_all()),
             "default_workflow": default_id,

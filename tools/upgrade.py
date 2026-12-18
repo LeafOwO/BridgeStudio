@@ -250,7 +250,6 @@ def upgrade(source: Path, target: Path, *, dry_run: bool = False, backup: bool =
         done_added: list[str] = []
         done_updated: list[str] = []
         done_removed: list[str] = []
-        manifest_written = False
         try:
             for rel in added + updated:
                 _atomic_copy(_inside(source, rel), _inside(target, rel))
@@ -262,33 +261,24 @@ def upgrade(source: Path, target: Path, *, dry_run: bool = False, backup: bool =
                     done_removed.append(rel)
             if new_manifest and source != target:
                 _atomic_copy(_inside(source, MANIFEST), _inside(target, MANIFEST))
-                manifest_written = True
-        except Exception:
+        except Exception as cause:
+            failures = []
             for rel in reversed(done_added):
                 try:
                     _inside(target, rel).unlink(missing_ok=True)
-                except OSError:
-                    pass
-            if backup:
-                for rel in reversed(done_updated + done_removed):
-                    backup_file = _inside(target, backup_rel + '/' + rel)
-                    if backup_file.is_file():
-                        try:
-                            _atomic_copy(backup_file, _inside(target, rel))
-                        except OSError:
-                            pass
-            if manifest_written:
+                except (OSError, ValueError):
+                    failures.append(rel)
+            for rel in reversed(done_updated + done_removed):
+                if not backup:
+                    failures.append(rel)
+                    continue
                 try:
-                    if backup:
-                        backup_manifest = _inside(target, backup_rel + '/' + MANIFEST)
-                        if backup_manifest.is_file():
-                            _atomic_copy(backup_manifest, _inside(target, MANIFEST))
-                        else:
-                            _inside(target, MANIFEST).unlink(missing_ok=True)
-                    else:
-                        _inside(target, MANIFEST).unlink(missing_ok=True)
-                except OSError:
-                    pass
+                    _atomic_copy(_inside(target, backup_rel + '/' + rel), _inside(target, rel))
+                except (OSError, ValueError):
+                    failures.append(rel)
+            if failures:
+                location = str(target / backup_rel) if backup else '未启用备份'
+                raise OSError(f'升级失败（{cause}），未恢复文件 {", ".join(failures)}；备份 {location}') from cause
             raise
 
     return {

@@ -192,7 +192,12 @@ async function loadLogs(){
     $('#logBox').textContent = (d.items||[]).map(i => `${i.ts} ${String(i.level).padEnd(5)} [${i.src}] ${i.msg}${i.ctx?(' '+JSON.stringify(i.ctx)):''}`).join(String.fromCharCode(10)) || '(没有日志)';
   }catch(e){ $('#logBox').textContent = '读取失败: ' + e.message; }
 }
-async function loadLm(){
+async function loadLm(status){
+  const state = status?.lora_state;
+  if (state === "unset" || state === "missing") {
+    $("#lmStats").textContent = state === "unset" ? "尚未设置 LoRA 目录" : "LoRA 目录不存在或无法访问";
+    return;
+  }
   try{
     const d = await api('/api/lora-list?grep=__none__');
     const on = d.manager;
@@ -200,11 +205,12 @@ async function loadLm(){
     $('#lmStats').textContent = on
       ? '已检测到 ComfyUI-Lora-Manager，开启后可用封面 / 标签 / 收藏'
       : '没检测到 LoraManager（装好节点后重开本页会自动识别）';
-  }catch(e){}
+  }catch(e){ $('#lmStats').textContent = 'LoRA 状态读取失败，请重试'; }
 }
 async function loadConfig(){
   try{
     const s = await api('/api/setup/status');
+    loadLm(s);
     $('#cfgBox').innerHTML = [
       ['ComfyUI 目录', s.comfy_dir || '（未设置）'],
       ['ComfyUI 状态', s.comfy_up ? '在线' : '离线'],
@@ -240,7 +246,7 @@ async function saveDefaultWf(){
 }
 
 $('#saveSetup').onclick = saveSetup;
-$('#skipSetup').onclick = () => $('#setup').classList.remove('on');
+$('#offlineSetup').onclick = $('#skipSetup').onclick = () => $('#setup').classList.remove('on');
 $('#rescan').onclick = () => scanSetup(setupState.picked || '');
 $('#selAll').onclick = () => { visibleWfs().forEach(w => setupState.selected.add(w.path)); renderWfList(); };
 $('#selNone').onclick = () => { setupState.selected = new Set(); setupState.defaultPath=''; setupState.defaultId=''; renderWfList(); renderDefaultWf(); };

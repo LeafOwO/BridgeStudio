@@ -35,7 +35,7 @@ def setUpModule():
     unittest.addModuleCleanup(scope.close)
     app = Path(scope.enter_context(tempfile.TemporaryDirectory(dir=ROOT / 'tests', prefix='qa-inbox-')))
     for folder, names in {
-        'py/agentbridge': '__init__.py config.py plugins.py output.py pathsafe.py',
+        'py/agentbridge': '__init__.py config.py plugins.py output.py pathsafe.py filelock.py plugin_catalog.py',
         'plugins/hello': 'manifest.json plugin.py',
         'plugins/qqinbox': 'manifest.json plugin.py inbox.py receiver.py',
     }.items():

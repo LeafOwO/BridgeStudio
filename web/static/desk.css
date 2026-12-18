@@ -6,7 +6,7 @@
 #jobCount { color:var(--accent); background:var(--accent-soft); font-variant-numeric:tabular-nums; padding:0 6px; border-radius:6px; }
 .flowCard { display:grid; grid-template-columns:minmax(200px,auto) minmax(0,1fr); align-items:center; column-gap:18px; padding-block:12px; }
 .flowCard .chips, .flowCard .hint { grid-column:1/-1; }
-.flowCard .chips { margin-top:4px; max-height:112px; }
+.flowCard .chips { margin-top:4px; max-height:170px; overscroll-behavior:contain; }
 .flowCard .row { flex-wrap:nowrap; }
 #workflowSearch { max-width:360px; justify-self:end; }
 .editor, .options { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--gap); }

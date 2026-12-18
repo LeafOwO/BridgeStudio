@@ -153,6 +153,15 @@ def _record(db, asset_id, role):
     return {**json.loads(fields.pop('extra')), **fields}
 
 
+def _object_root(directory: Path) -> Path:
+    path = Path(directory).resolve()
+    # 分片目录、摘要及扩展名最多再占 73 个 UTF-16 单元。
+    if (os.name == 'nt' and re.fullmatch(r'[A-Za-z]:', path.drive)
+            and len(str(path).encode('utf-16-le', 'surrogatepass')) // 2 + 73 >= 260):
+        return Path('\\\\?\\' + str(path))
+    return path
+
+
 class AssetIndex:
     """每次操作独立连接；同一索引的并发导入由 SQLite 写事务串行提交。"""
 
@@ -160,8 +169,8 @@ class AssetIndex:
         if not str(database or '').strip() or not str(object_root or '').strip():
             raise CliError('bad_param', '必须指定索引和对象根。')
         self.database = Path(database).resolve()
-        self.root = Path(object_root).resolve()
-        self.preview_root = Path(preview_root).resolve() if preview_root else self.root
+        self.root = _object_root(object_root)
+        self.preview_root = _object_root(preview_root) if preview_root else self.root
         self.database.parent.mkdir(parents=True, exist_ok=True)
         with self._transaction(write=True) as db:
             app = db.execute('PRAGMA application_id').fetchone()[0]

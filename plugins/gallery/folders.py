@@ -25,6 +25,9 @@ from .web_api import output_scope
 
 
 _LOCK = threading.RLock()
+# Prevent another operation on the same generation from keeping the file
+# open during a Windows rename. Unrelated files can still hash concurrently.
+_MOVE_LOCKS = tuple(threading.Lock() for _ in range(64))
 _PRIVATE = '.bridge-studio-trash'
 _SNAPSHOT_TTL_NS = 120 * 1_000_000_000
 _DEVICE = re.compile(r'(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])', re.I)
@@ -712,7 +715,7 @@ def _intent(db, trash_id, phase):
 
 
 def recycle(scope: str, relative: str, version: str) -> dict:
-    with _store() as (db, home):
+    with _MOVE_LOCKS[hash(str(version)) % len(_MOVE_LOCKS)], _store() as (db, home):
         src, path, st = _target(db, home, scope, relative, version)
         trash_id = uuid.uuid4().hex
         digest = _digest(path, version)
@@ -757,7 +760,7 @@ def _parents(root, relative):
 
 
 def restore(trash_id: str, scope: str, relative: str, version: str) -> dict:
-    with _store() as (db, home):
+    with _MOVE_LOCKS[hash(str(version)) % len(_MOVE_LOCKS)], _store() as (db, home):
         _check(isinstance(trash_id, str) and _ID.fullmatch(trash_id), 'bad_param', '无效回收编号')
         r = db.execute("SELECT * FROM trash WHERE trash_id=? AND phase='active'", (trash_id,)).fetchone()
         _check(r, 'trash_not_found', '回收项不存在或已恢复')

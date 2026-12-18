@@ -66,8 +66,8 @@ test('static CSP, scripts, DOM ids and safety gates', () => {
   assert.equal(/<script(?![^>]*\bsrc=)[^>]*>[\s\S]*?<\/script>/i.test(html), false);
   assert.equal(/<script(?![^>]*\bsrc=)[^>]*>[\s\S]*?<\/script>/i.test(headless), false);
   const srcs = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(srcs, ['engine.js', '/static/bridge-sdk.js', 'app.js']);
-  assert.deepEqual([...headless.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map((m) => m[1]), ['engine.js', 'headless.js']);
+  assert.deepEqual(srcs, ['projections.js', 'engine.js', '/static/bridge-sdk.js', 'app.js']);
+  assert.deepEqual([...headless.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map((m) => m[1]), ['projections.js', 'engine.js', 'headless.js']);
   assert.equal(/https?:\/\//.test(srcs.join(' ')), false);
   assert.equal(/(?:src|href)="https?:\/\//.test(html), false);
   const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
@@ -82,7 +82,7 @@ test('static CSP, scripts, DOM ids and safety gates', () => {
     assert.equal(/\beval\s*\(|new Function\b/.test(src), false, file);
     for (const line of src.split('\n')) assert.equal(/^return\b/.test(line), false, file);
   }
-  const eng = read('static/engine.js');
+  const eng = read('static/projections.js') + read('static/engine.js');
   assert.equal(/innerHTML\s*=|window\.open\s*\(|parent\.(?:document|state)|\beval\s*\(|new Function\b/.test(eng), false);
   assert.equal((eng.match(/document\./g) || []).length, 1, 'only makeCanvas document.createElement');
   const app = read('static/app.js');

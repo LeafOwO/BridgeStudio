@@ -14,8 +14,9 @@ from pathlib import Path
 class FileLock:
     """可重入的跨进程排它锁；进程内 RLock 串行化，最外层 acquire 才拿系统锁。"""
 
-    def __init__(self, path: str | Path, timeout: float = 15.0):
+    def __init__(self, path: str | Path, timeout: float = 15.0, *, required: bool = False):
         self.path = Path(path)
+        self.required = required
         self.timeout = float(timeout)
         self._rlock = threading.RLock()
         self._depth = 0
@@ -70,6 +71,8 @@ class FileLock:
                 try:
                     self._open()
                 except OSError:
+                    if self.required:
+                        raise
                     self._degraded = True
             if self._fh is not None and self._depth == 0:
                 self._os_lock()

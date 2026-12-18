@@ -49,7 +49,8 @@ def main():
     js_suites = sorted(p for p in files if p.startswith('tests/') and p.endswith('.test.cjs'))
 
     def run(suite):
-        with tempfile.TemporaryDirectory(dir=ROOT / 'tests', prefix='qa-') as tmp:
+        # 避免深层检出目录叠加测试副本和对象摘要，超出 Windows 清理工具的路径限制。
+        with tempfile.TemporaryDirectory(prefix='bridge-qa-') as tmp:
             app = Path(tmp) / 'app'
             for name, contents in files.items():
                 dest = app / name

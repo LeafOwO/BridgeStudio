@@ -109,11 +109,11 @@ try{
         <details><summary>预设管理</summary>
         <div class="row"><select id="promptPresetSel" style="flex:1"></select></div>
         <div class="row" style="margin-top:8px">
-          <button id="promptPresetApply" class="primary">应用</button>
-          <button id="promptPresetSave">保存当前</button>
-          <button id="promptPresetDel" class="danger">删除</button>
-          <button id="promptPresetExport">导出</button>
-          <button id="promptPresetImport">导入</button>
+          <button id="promptPresetApply" aria-label="应用提示词预设" class="primary">应用</button>
+          <button id="promptPresetSave" aria-label="保存当前提示词预设">保存当前</button>
+          <button id="promptPresetDel" aria-label="删除提示词预设" class="danger">删除</button>
+          <button id="promptPresetExport" aria-label="导出提示词预设">导出</button>
+          <button id="promptPresetImport" aria-label="导入提示词预设">导入</button>
           <input type="file" id="promptPresetFile" accept=".json" style="display:none">
         </div>
         </details>
@@ -181,7 +181,8 @@ try{
       </div>
     </section>
     <section id="tab-queue">
-      <div class="workstrip"><h2>任务中心</h2><button id="refreshQueue">刷新</button><button id="clearQueue" class="danger">清空等待队列</button></div>
+      <div class="workstrip"><h2>任务中心</h2><button id="refreshQueue">刷新</button><button id="clearQueue" class="danger" disabled>清空等待队列</button></div>
+      <div id="queueNotice" class="hint" role="status" hidden></div>
       <div class="card" id="queueRerolls" hidden>
         <h2>本页重抽回执</h2>
         <div id="queueRerollReceipts" aria-live="polite"></div>
@@ -359,13 +360,13 @@ try{
           <summary>旧字段编辑器（兼容保留）</summary>
           <div class="row">
             <select id="feWf" style="flex:1"></select>
-            <button id="feLoad">载入</button>
+            <button id="feLoad" aria-label="载入工作流字段">载入</button>
           </div>
           <div class="hint">改完点保存就写进 <code>workflows/&lt;id&gt;.json</code>；node / input 对应 API graph 里的节点 id 与输入名。</div>
           <div id="feRows" style="margin-top:8px"></div>
           <div class="row" style="margin-top:8px">
-            <button id="feAdd">+ 添加字段</button>
-            <button id="feSave" class="primary">保存字段</button>
+            <button id="feAdd" aria-label="添加字段">+ 添加字段</button>
+            <button id="feSave" aria-label="保存字段" class="primary">保存字段</button>
           </div>
           <div class="hint" id="feMsg"></div>
         </details>
@@ -444,7 +445,7 @@ try{
 
 <div id="setup" class="setup-mask" role="dialog" aria-label="首次设置">
   <div class="setup-box">
-    <h2>首次设置</h2>
+    <div class="row"><h2>首次设置</h2><button id="offlineSetup" type="button">离线进入</button></div>
     <div class="sub">扫描本机 ComfyUI，选要注册的工作流，保存后即可出图。</div>
 
     <div class="step">

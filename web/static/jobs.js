@@ -339,6 +339,7 @@ function renderTasks(target,rows,live,error=''){
   if(target.children.length!==order.length||order.some((el,i)=>target.children[i]!==el))target.replaceChildren(...order);
 }
 function watchQueue(active){
+  $('#clearQueue').disabled=true;
   queueActive=active;clearTimeout(queueTimer);queueVersion++;
   if(active){if(!document.hidden)return refreshQueue();return;}
   for(const [target,views] of taskLists){
@@ -351,14 +352,26 @@ async function refreshQueue(){
   clearTimeout(queueTimer);const ver=++queueVersion;
   if(!queueActive||document.hidden)return;
   if(typeof window!=='undefined' && window.BridgeSDK && window.BridgeSDK.isAuthLost && window.BridgeSDK.isAuthLost())return;
+  const clear=$('#clearQueue'),notice=$('#queueNotice');
+  const failures=[];
   const draw=async(op,selector,live)=>{
     try{
       const d=await studio(op);if(ver!==queueVersion)return;
       const rows=live?['running','pending'].flatMap(k=>d[k].map(row=>({...row,status:k==='pending'?'queued':'running'}))):d.items;
       renderTasks($(selector),rows,live);jobButtons();
-    }catch(e){if(ver===queueVersion)renderTasks($(selector),[],live,e.message);}
+      if(live)clear.disabled=false;
+    }catch(e){
+      if(ver!==queueVersion)return;
+      if(live)clear.disabled=true;
+      failures.push(e.message);
+      renderTasks($(selector),[],live,'暂时无法读取');
+    }
   };
   await Promise.all([draw('queue','#liveJobs',true),draw('history','#pastJobs',false)]);
+  if(ver===queueVersion && notice){
+    notice.hidden=!failures.length;
+    notice.textContent=[...new Set(failures)].join(' · ');
+  }
   if(ver===queueVersion&&queueActive&&!document.hidden &&
      !(typeof window!=='undefined' && window.BridgeSDK && window.BridgeSDK.isAuthLost && window.BridgeSDK.isAuthLost()))
     queueTimer=setTimeout(refreshQueue,7000);

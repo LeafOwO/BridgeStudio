@@ -105,6 +105,29 @@ class SourceTests(unittest.TestCase):
             nodes.uninstall('sample', target=str(root))
             self.assertFalse(marker.parent.exists())
 
+    def test_interrupted_upgrade_reports_incomplete_restore(self):
+        original = upgrade._atomic_copy
+        for mode in ('restore', 'locked', 'no-backup'):
+            src, dst = HOME / ('src-' + mode), HOME / ('dst-' + mode)
+            for root, value in [(src, 'new'), (dst, 'old')]:
+                root.mkdir()
+                for name in ('README.md', 'pyproject.toml'):
+                    (root / name).write_text(value)
+
+            def interrupted(source, target):
+                if target == dst / 'pyproject.toml':
+                    raise OSError('interrupted')
+                if mode == 'locked' and target == dst / 'README.md' and source.parent != src:
+                    raise PermissionError('in use')
+                original(source, target)
+
+            with patch.object(upgrade, '_atomic_copy', interrupted), self.assertRaises(OSError) as caught:
+                upgrade.upgrade(src, dst, force=True, backup=mode != 'no-backup')
+            self.assertEqual((dst / 'README.md').read_text(), 'old' if mode == 'restore' else 'new')
+            if mode != 'restore':
+                self.assertIn('README.md', str(caught.exception))
+                self.assertIn('未启用备份' if mode == 'no-backup' else 'upgrade_', str(caught.exception))
+
     def test_upgrade(self):
         source, target = HOME / 'new', HOME / 'old'
         source.mkdir()

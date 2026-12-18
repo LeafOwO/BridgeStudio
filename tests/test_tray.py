@@ -69,7 +69,7 @@ class TrayUnitTests(unittest.TestCase):
         self.assertEqual(nid.uID, 0)
         self.assertGreaterEqual(api["ctypes"].sizeof(api["NOTIFYICONDATAW"]), 900)
 
-    def test_notify_retries_without_repeating_balloon(self):
+    def test_retry_and_explorer_restart_are_silent(self):
         class FakeNid:
             pass
 
@@ -79,6 +79,8 @@ class TrayUnitTests(unittest.TestCase):
 
             def Shell_NotifyIconW(self, op, _ptr):
                 self.ops.append(op)
+                self.flags = getattr(self, "flags", []) + [_ptr.uFlags]
+                self.last = vars(_ptr)
                 return self.ops[0] != tray.NIM_ADD or len(self.ops) > 1
 
         shell = FakeShell()
@@ -86,15 +88,16 @@ class TrayUnitTests(unittest.TestCase):
         icon._api = {"NOTIFYICONDATAW": FakeNid, "shell32": shell,
                      "ctypes": types.SimpleNamespace(sizeof=lambda _cls: 1, byref=lambda x: x)}
         icon._hwnd = 1
-        first = icon._notify(1, balloon=True)
-        # First NIM_ADD is rejected; a retry succeeds and sends one balloon.
-        self.assertFalse(first)
+        self.assertFalse(icon._notify(1))
         self.assertFalse(icon._icon_added)
-        self.assertTrue(icon._notify(1, balloon=True))
-        self.assertTrue(icon._balloon_shown)
-        before = len(shell.ops)
-        self.assertTrue(icon._notify(1, balloon=True))
-        self.assertEqual(len(shell.ops), before + 1)  # modify icon only, no second balloon
+        self.assertTrue(icon._notify(1))
+        self.assertTrue(icon._notify(1))
+        icon._icon_added = False  # Explorer restarted
+        self.assertTrue(icon._notify(1))
+        self.assertEqual(shell.ops, [tray.NIM_ADD, tray.NIM_ADD, tray.NIM_MODIFY, tray.NIM_ADD])
+        self.assertEqual(shell.flags, [tray.NIF_MESSAGE | tray.NIF_ICON] * 4)
+        for key in ('szInfo', 'szInfoTitle', 'szTip'):
+            self.assertNotIn(key, shell.last)
 
     def test_background_host_and_launcher_request_tray(self):
         host_src = (ROOT / "companions" / "desktop" / "desktop_host.py").read_text(encoding="utf-8")
@@ -171,7 +174,7 @@ class TrayServerTests(unittest.TestCase):
         icon = created[0]
         self.assertEqual(icon.url, "http://127.0.0.1:48123/")
         self.assertEqual(icon.kwargs["root_dir"], ROOT)
-        self.assertIn("后台运行", icon.kwargs["tooltip"])
+        self.assertNotIn("tooltip", icon.kwargs)
         self.assertTrue(callable(icon.kwargs["on_exit"]))
         icon.kwargs["on_exit"]()
         self.assertTrue(fake_http.shutdown_called)

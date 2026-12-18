@@ -72,15 +72,16 @@ COOKIE_MAX_AGE = 30 * 24 * 3600  # 30 天
 PAIR_TTL = 120                   # 一次性配对码有效期（秒）
 PAIR_EXCHANGE_PATH = "/api/pair/exchange"  # 唯一允许拿配对码换 cookie 的 API
 
-DEFAULT_ALLOWED_CIDRS = (
-    "127.0.0.0/8",
-    "::1/128",
-    "10.0.0.0/8",
-    "172.16.0.0/12",
-    "192.168.0.0/16",
-    "fc00::/7",
-    "fe80::/10",
+from agentbridge.web_access import (
+    DEFAULT_ALLOWED_CIDRS,
+    _truthy,
+    _allowed_networks,
+    ip_allowed,
+    _split_host,
+    host_allowed,
+    origin_allowed,
 )
+
 
 # 这些 GET 只回给 admin：日志、令牌、路径、设置详情都属于管理面
 ADMIN_ONLY_GET = {
@@ -419,7 +420,6 @@ def _media_rows(root: Path) -> list[dict]:
     return rows
 
 
-
 def route(method: str, path: str):
     def deco(fn):
         API[(method.upper(), path)] = fn
@@ -649,94 +649,6 @@ def lan_ip() -> str:
 
 
 ROLES = ("admin", "viewer")
-
-
-def _truthy(value) -> bool:
-    if isinstance(value, bool):
-        return value
-    return str(value or "").strip().lower() in ("1", "true", "yes", "on")
-
-
-def _allowed_networks() -> list[ipaddress._BaseNetwork]:
-    raw = config.load().get("web_allowed_cidrs")
-    if isinstance(raw, str):
-        raw = [x for x in raw.split(",") if x.strip()]
-    if not isinstance(raw, (list, tuple)) or not raw:
-        raw = DEFAULT_ALLOWED_CIDRS
-    nets: list[ipaddress._BaseNetwork] = []
-    for item in raw:
-        try:
-            nets.append(ipaddress.ip_network(str(item).strip(), strict=False))
-        except ValueError:
-            continue
-    return nets
-
-
-def ip_allowed(addr: str | None) -> bool:
-    """来源地址是否命中 web_allowed_cidrs；回环永远放行。"""
-    if not addr:
-        return False
-    text = str(addr).split("%", 1)[0]
-    try:
-        ip = ipaddress.ip_address(text)
-    except ValueError:
-        return False
-    if ip.is_loopback:
-        return True
-    if getattr(ip, "ipv4_mapped", None):
-        ip = ip.ipv4_mapped
-    try:
-        return any(ip in net for net in _allowed_networks() if net.version == ip.version)
-    except (TypeError, ValueError):
-        return False
-
-
-def _split_host(host_header: str) -> str:
-    """`[::1]:8196` / `127.0.0.1:8196` / `host` → 主机名（小写，无端口）。"""
-    host = str(host_header or "").strip().lower()
-    if host.startswith("["):
-        end = host.find("]")
-        return host[1:end] if end > 0 else host
-    if host.count(":") == 1:
-        return host.rsplit(":", 1)[0]
-    return host.rstrip(".")
-
-
-def host_allowed(host_header: str, bind_host: str | None = None) -> bool:
-    """Host 只允许 localhost / 回环 / 绑定 IP / 白名单网段内的 IP。"""
-    host = _split_host(host_header)
-    if not host:
-        return False
-    if host in ("localhost", "127.0.0.1", "::1"):
-        return True
-    if bind_host:
-        bound = _split_host(bind_host)
-        if bound and bound not in ("0.0.0.0", "::") and host == bound:
-            return True
-    try:
-        return ip_allowed(host)
-    except ValueError:
-        return False
-
-
-def origin_allowed(headers, bind_host: str | None = None) -> bool:
-    """POST 的 Origin / Referer 校验：CLI 可缺省；带浏览器 Cookie 时必须有同源来源。"""
-    origin = (headers.get("Origin") or "").strip()
-    referer = (headers.get("Referer") or "").strip()
-    if not origin and not referer:
-        # 同主机跨端口页面也能带 Cookie 发起简单 POST：浏览器会话必须有 Origin/Referer。
-        return not bool(headers.get("Cookie"))
-    value = origin or referer
-    if value.lower() == "null":
-        return False
-    parsed = urllib.parse.urlparse(value)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        return False
-    if not host_allowed(parsed.hostname or "", bind_host):
-        return False
-    # 同源：Origin/Referer 的 host:port 必须与本次请求的 Host 完全一致
-    req_host = (headers.get("Host") or "").strip().lower()
-    return bool(req_host) and parsed.netloc.lower() == req_host
 
 
 def _new_session(role: str) -> str:
@@ -1211,7 +1123,6 @@ def api_auth_rotate(q):
         "Content-Type": "application/json; charset=utf-8",
         "Set-Cookie": _cookie_header(session),
     }, payload
-
 
 
 @route("GET", "/api/monitor")
@@ -1907,6 +1818,31 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._dispatch("GET")
 
+    def _finish_rejected_post(self):
+        """Avoid a TCP reset from closing with an unread small request body."""
+        self.close_connection = True
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return
+        if not 0 < size <= 65536 or self.headers.get("Transfer-Encoding"):
+            return
+        # The error response is already sent. Never dispatch or parse this body.
+        deadline = time.monotonic() + 0.2
+        try:
+            self.wfile.flush()
+            while size > 0:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self.connection.settimeout(remaining)
+                chunk = self.rfile.read1(min(size, 8192))
+                if not chunk:
+                    break
+                size -= len(chunk)
+        except OSError:
+            pass
+
     def do_POST(self):
         self._t0 = time.time()
         self._method = "POST"
@@ -1914,7 +1850,7 @@ class Handler(BaseHTTPRequestHandler):
         _req.token = self._given_token()
         _req.role = self._role()
         if not self._guard("POST"):
-            self.close_connection = True
+            self._finish_rejected_post()
             return
         parsed = urllib.parse.urlparse(self.path)
         try:
@@ -1965,7 +1901,7 @@ class Handler(BaseHTTPRequestHandler):
             _req.role = role
             _req.token = self._given_token()
             if self._api_auth_error("POST", parsed.path, role):
-                self.close_connection = True
+                self._finish_rejected_post()
                 return
         limit = SMALL_BODY_POST.get(parsed.path, MAX_BODY)
         if length > limit:
@@ -2117,12 +2053,10 @@ def main(host: str | None = None, port: int | None = None, open_browser: bool = 
             url = tray_mod.panel_url(host, bound_port)
             candidate = tray_mod.TrayIcon(
                 url, title="Bridge Studio",
-                tooltip=f"Bridge Studio 后台运行中 · {url}",
                 root_dir=config.ROOT, on_exit=httpd.shutdown,
             )
             if candidate.start():
                 tray_icon = candidate
-                print("托盘：已添加（单击图标打开面板，右键可退出后台服务）", flush=True)
         except Exception:
             tray_icon = None
 

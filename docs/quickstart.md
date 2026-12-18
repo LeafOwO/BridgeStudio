@@ -3,7 +3,7 @@
 从可信发行渠道取得所需 ZIP 和独立的 `SHA256SUMS`，在下载目录执行下方命令并按文件名逐一核对摘要。匹配后解压到新的本地 NTFS 目录。不要覆盖正在使用的实例，也不要在网络共享、压缩包内部或链接目录中运行维护工具。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.2-*.zip
+Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.3-*.zip
 ```
 
 便携用户只需选择 Windows ZIP；开发者按需另取源码 ZIP。浏览器可直接打开包根的 `00-使用与维护手册.html`。第一次使用先看[从一张图开始](user.md)；需要本地助手时看[AI 指南](../FOR_AI.md)。
@@ -14,7 +14,7 @@ Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.2-*.zip
 
 管理员 token 仍可用于显式认证。首次启动若没有可用身份，Studio 会生成 token 并写入本实例的 `config.json`，不在终端显示。未带有效会话或凭据直接调用受保护 API 不会自动登录。局域网（LAN）和反向代理访问需要认证。
 
-**Windows 后台运行与托盘入口**：纯后台启动（`Bridge Studio.exe --start`）会自动在通知区域添加 Bridge Studio 托盘图标；`启动面板.cmd` / `bin\comfyctl-web.cmd` 默认带 `--tray`，手动运行 `py/main.py web --tray` 也可启用（不传则不加）。单击或双击托盘图标会用默认浏览器打开当前实例的面板地址；右键菜单可「打开程序所在目录」或「退出后台服务」。通知区域图标被折叠时，可在 Windows 任务栏设置中把它设为显示；托盘仅在 Windows 生效，启动失败不影响 Web 服务本身。
+**Windows 后台运行与托盘入口**　后台模式仅保留图标，不发送气泡或悬浮提示。纯后台启动（`Bridge Studio.exe --start`）会自动在通知区域添加 Bridge Studio 托盘图标；`启动面板.cmd` / `bin\comfyctl-web.cmd` 默认带 `--tray`，手动运行 `py/main.py web --tray` 也可启用（不传则不加）。单击或双击托盘图标会用默认浏览器打开当前实例的面板地址；右键菜单可「打开程序所在目录」或「退出后台服务」。通知区域图标被折叠时，可在 Windows 任务栏设置中把它设为显示；托盘仅在 Windows 生效，启动失败不影响 Web 服务本身。
 
 **共享电脑或使用反向代理时，先关闭自动登录。** 在本实例的 `config.json` 中设置以下字段，保留已有其他字段。首次使用可在启动前创建配置；已运行的实例需要完全退出并重启 Studio，单独刷新网页不会生效。
 
@@ -40,7 +40,7 @@ Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.2-*.zip
 .\runtime\python.exe -I -B -X utf8 py/main.py --version
 ```
 
-应显示 `agent-bridge 0.21.2`。
+应显示 `agent-bridge 0.21.3`。
 
 ## 导入 ComfyUI 工作流
 

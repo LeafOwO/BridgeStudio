@@ -47,7 +47,7 @@ class HarnessServer:
         token = self.token
         catalog_bytes = json.dumps(self.catalog, ensure_ascii=False).encode("utf-8")
         files = {}
-        for name in ("headless.html", "engine.js", "headless.js"):
+        for name in ("headless.html", "projections.js", "engine.js", "headless.js"):
             p = STATIC_DIR / name
             if not p.is_file():
                 raise PrevizError("storage_error", f"缺少无头页面资源：{name}")

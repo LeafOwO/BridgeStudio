@@ -36,9 +36,6 @@ NIM_MODIFY = 0x0001
 NIM_DELETE = 0x0002
 NIF_MESSAGE = 0x0001
 NIF_ICON = 0x0002
-NIF_TIP = 0x0004
-NIF_INFO = 0x0010
-NIIF_INFO = 0x0001
 
 MF_STRING = 0x0000
 MF_SEPARATOR = 0x0800
@@ -189,11 +186,10 @@ class TrayIcon:
     MENU_EXIT = _MENU_EXIT
 
     def __init__(self, url: str, *, title: str = "Bridge Studio",
-                 tooltip: str | None = None, root_dir: str | Path | None = None,
+                 root_dir: str | Path | None = None,
                  on_exit=None, opener=None):
         self.url = str(url)
         self.title = str(title)
-        self.tooltip = (str(tooltip) if tooltip else f"{title} · 后台运行中")[:127]
         self.root_dir = Path(root_dir) if root_dir else None
         self.on_exit = on_exit
         self._opener = opener or self._default_open
@@ -208,7 +204,6 @@ class TrayIcon:
         self._hinst = None
         self._taskbar_created = 0
         self._icon_added = False
-        self._balloon_shown = False
         self._last_open = -10.0
         self._last_menu = -10.0
         self._stopping = False
@@ -283,7 +278,7 @@ class TrayIcon:
     def _exit_async(self) -> None:
         threading.Thread(target=self.request_exit, name="bridge-tray-exit", daemon=True).start()
 
-    def _notify(self, icon_id: int, balloon: bool = False) -> bool:
+    def _notify(self, icon_id: int) -> bool:
         api = self._api
         if not api or not self._hwnd:
             return False
@@ -293,31 +288,15 @@ class TrayIcon:
         nid.cbSize = api["ctypes"].sizeof(nid_class)
         nid.hWnd = self._hwnd
         nid.uID = icon_id
-        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
+        nid.uFlags = NIF_MESSAGE | NIF_ICON
         nid.uCallbackMessage = WM_TRAY
         nid.hIcon = self._hicon
-        nid.szTip = self.tooltip
         ok = bool(shell32.Shell_NotifyIconW(NIM_ADD if not self._icon_added else NIM_MODIFY,
                                             api["ctypes"].byref(nid)))
         if not ok:
             self._icon_added = False
             return False
         self._icon_added = True
-        if balloon and not self._balloon_shown:
-            info = nid_class()
-            info.cbSize = api["ctypes"].sizeof(nid_class)
-            info.hWnd = self._hwnd
-            info.uID = icon_id
-            info.uFlags = NIF_INFO
-            info.szInfo = (self.tooltip if self.tooltip else self.title)[:255]
-            info.szInfoTitle = self.title[:63]
-            info.dwInfoFlags = NIIF_INFO
-            info.uTimeout = 5000
-            try:
-                if shell32.Shell_NotifyIconW(NIM_MODIFY, api["ctypes"].byref(info)):
-                    self._balloon_shown = True
-            except Exception:
-                pass
         return True
 
     def _remove_icon(self) -> None:
@@ -398,12 +377,13 @@ class TrayIcon:
                 return 0
             elif message == WM_TIMER:
                 if wparam == RETRY_TIMER_ID and not self._icon_added:
-                    if self._notify(1, balloon=not self._balloon_shown):
+                    if self._notify(1):
                         api["user32"].KillTimer(hwnd, RETRY_TIMER_ID)
                 return 0
             elif self._taskbar_created and message == self._taskbar_created:
                 self._icon_added = False
-                self._notify(1, balloon=False)
+                if not self._notify(1):
+                    api["user32"].SetTimer(hwnd, RETRY_TIMER_ID, 5000, None)
                 return 0
         except Exception:
             pass
@@ -462,7 +442,7 @@ class TrayIcon:
             if not self._hicon:
                 self._hicon = user32.LoadIconW(None, ctypes.c_void_p(IDI_APPLICATION))
             self._taskbar_created = int(user32.RegisterWindowMessageW("TaskbarCreated") or 0)
-            if not self._notify(1, balloon=True):
+            if not self._notify(1):
                 self.error = "Shell_NotifyIconW(NIM_ADD) failed"
                 user32.SetTimer(hwnd, RETRY_TIMER_ID, 5000, None)
             else:

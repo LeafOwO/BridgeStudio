@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import copy
+from .filelock import FileLock
 import os
 import tempfile
 import threading
@@ -136,7 +137,7 @@ def load(path: str | Path | None = None) -> dict:
         if path is None and _cache is not None:
             return copy.deepcopy(_cache)
 
-        cfg = dict(DEFAULTS)
+        cfg = copy.deepcopy(DEFAULTS)
         p = Path(path) if path else (_active_path or CONFIG_PATH)
         if p.exists():
             with p.open(encoding="utf-8-sig") as fh:
@@ -198,6 +199,11 @@ def state_dir(sub: str = "") -> Path:
     return d
 
 
+def _write_lock(path: Path) -> FileLock:
+    # Always take _LOCK before the file lock. Keep the lock file across writes.
+    return FileLock(path.with_name(path.name + ".lock"), required=True)
+
+
 def _write_locked(p: Path, data: dict) -> None:
     clean = {k: v for k, v in data.items() if not k.startswith("_")}
     fd, tmp = tempfile.mkstemp(prefix=p.name + ".", suffix=".tmp", dir=str(p.parent))
@@ -221,7 +227,8 @@ def save(data: dict, path: str | Path | None = None) -> Path:
             # 项目目录不可写 → 落到数据目录
             p = data_root() / "config.json"
             p.parent.mkdir(parents=True, exist_ok=True)
-        _write_locked(p, data)
+        with _write_lock(p):
+            _write_locked(p, data)
         _cache = None
         return p
 
@@ -236,13 +243,14 @@ def update(mutate, path: str | Path | None = None) -> Path:
         except OSError:
             p = data_root() / "config.json"
             p.parent.mkdir(parents=True, exist_ok=True)
-        cfg = dict(DEFAULTS)
-        if p.exists():
-            with p.open(encoding="utf-8-sig") as fh:
-                user = json.load(fh)
-            if isinstance(user, dict):
-                cfg.update({k: v for k, v in user.items() if v is not None})
-        mutate(cfg)
-        _write_locked(p, cfg)
+        with _write_lock(p):
+            cfg = copy.deepcopy(DEFAULTS)
+            if p.exists():
+                with p.open(encoding="utf-8-sig") as fh:
+                    user = json.load(fh)
+                if isinstance(user, dict):
+                    cfg.update({k: v for k, v in user.items() if v is not None})
+            mutate(cfg)
+            _write_locked(p, cfg)
         _cache = None
         return p

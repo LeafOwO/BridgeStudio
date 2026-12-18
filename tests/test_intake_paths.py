@@ -64,6 +64,27 @@ class IntakePaths(unittest.TestCase):
         self.addCleanup(api.libs.bind_settings, {})
         api.ensure_state()
 
+    def test_deep_legacy_exports_and_backup(self):
+        from intake_core import lib_io
+        base = self.home / ('深' * max(8, 202 - len(str(self.home))))
+        prompts, styles = base / '词库', base / '画风'
+        self.api.update_settings(dict(prompt_library_dir=str(prompts), style_library_dir=str(styles)))
+        result = self.api.import_images(payload(51))
+        self.assertEqual([r['legacy_status'] for r in result['results']], ['written'] * 2)
+        self.assertIn('landscape 51', (prompts / 'prompts.json').read_text(encoding='utf-8'))
+        folder = lib_io._io_path(styles, 140)
+        self.addCleanup(shutil.rmtree, folder)
+        self.addCleanup(shutil.rmtree, lib_io._io_path(prompts, 140))
+        self.assertEqual(len(list(folder.glob('*.md'))), 1)
+        self.api.import_images(payload(51))
+        self.assertEqual(len(list(folder.glob('*.md'))), 1)
+        note = folder / ('中文标题' * 16 + '.md')
+        lib_io._atomic_write_text(note, '旧')
+        saved = lib_io._backup(note)
+        lib_io._atomic_write_text(note, '新')
+        self.assertEqual(saved.read_text(encoding='utf8'), '旧')
+        self.assertEqual(note.read_text(encoding='utf8'), '新')
+
     def test_defaults_changed_targets_and_restart(self):
         api = self.api
         base = api.settings_data()

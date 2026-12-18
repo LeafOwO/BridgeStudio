@@ -11,12 +11,15 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
 BUSY_TIMEOUT_MS = 10000
 
 _schema_lock = threading.Lock()
+# 同一库的首次 WAL 切换不能并发升级读锁。固定分组避免长期持有每个路径。
+_journal_locks = tuple(threading.Lock() for _ in range(64))
 _schema_done: set[tuple[str, int, int, str]] = set()
 
 
@@ -30,6 +33,23 @@ def _identity(path: Path) -> tuple[str, int, int]:
             int(getattr(info, "st_ino", 0) or 0))
 
 
+def _ensure_wal(db: sqlite3.Connection) -> None:
+    # Another process may be changing the journal mode of a new database.
+    deadline = time.monotonic() + BUSY_TIMEOUT_MS / 1000
+    for delay in (0.01, 0.02, 0.05, 0.1, 0.2, None):
+        try:
+            if db.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
+                db.execute("PRAGMA journal_mode=WAL").fetchone()
+            return
+        except sqlite3.OperationalError as exc:
+            code = getattr(exc, "sqlite_errorcode", 0) & 255
+            if code not in (5, 6) and str(exc) not in ("database is locked", "database is busy"):
+                raise
+            if delay is None or time.monotonic() + delay > deadline:
+                raise
+            time.sleep(delay)
+
+
 def connect(path: str | Path, *, readonly: bool = False, timeout: float = 10.0,
             create_parent: bool = True) -> sqlite3.Connection:
     """打开一个配置好 WAL / busy_timeout / 显式事务的独立连接。
@@ -41,7 +61,7 @@ def connect(path: str | Path, *, readonly: bool = False, timeout: float = 10.0,
     if readonly:
         if not target.exists():
             raise sqlite3.OperationalError(f"database not found: {target}")
-        db = sqlite3.connect(target.as_uri() + "?mode=ro", uri=True,
+        db = sqlite3.connect(target.absolute().as_uri() + "?mode=ro", uri=True,
                              timeout=float(timeout), isolation_level=None)
         db.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
         db.execute("PRAGMA query_only=ON")
@@ -51,9 +71,8 @@ def connect(path: str | Path, *, readonly: bool = False, timeout: float = 10.0,
     db = sqlite3.connect(str(target), timeout=float(timeout), isolation_level=None)
     try:
         db.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-        mode = str(db.execute("PRAGMA journal_mode").fetchone()[0] or "").lower()
-        if mode != "wal":
-            db.execute("PRAGMA journal_mode=WAL")
+        with _journal_locks[hash(target.absolute()) % len(_journal_locks)]:
+            _ensure_wal(db)
     except BaseException:
         db.close()
         raise

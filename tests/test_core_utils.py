@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+import threading
+import os
 from pathlib import Path
 import socket
 import sqlite3
@@ -19,6 +22,51 @@ from agentbridge.ws import WSClient, WSError  # noqa: E402
 
 
 class CoreUtilTests(unittest.TestCase):
+    def test_readonly_relative_filename(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            path = Path(os.path.relpath(tmp)) / "中文 #1.db"
+            with closing(sqlite_util.connect(path)) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+            with closing(sqlite_util.connect(path, readonly=True)) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM sample").fetchone(), (0,))
+                self.assertEqual(db.execute("PRAGMA query_only").fetchone(), (1,))
+
+    def test_concurrent_first_connections(self):
+        with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=8) as pool:
+            def connect_one(_):
+                barrier.wait(timeout=10)
+                with closing(sqlite_util.connect(path)) as db:
+                    return db.execute("PRAGMA journal_mode").fetchone()[0]
+
+            for i in range(12):
+                path = Path(tmp) / f"new-{i}.db"
+                barrier = threading.Barrier(8)
+                self.assertEqual(list(pool.map(connect_one, range(8))), ["wal"] * 8)
+
+    def test_config_failed_mutation_keeps_cache_and_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(config, "_cache", None), \
+                patch.object(config, "_active_path", None), patch.object(config, "DEFAULTS", dict(config.DEFAULTS, skill_dirs=[])):
+            path = Path(tmp) / "a.json"
+            config.load(path)
+
+            def abort(cfg):
+                cfg["skill_dirs"].append("draft")
+                raise ValueError("cancel")
+
+            with self.assertRaises(ValueError):
+                config.update(abort)
+            self.assertFalse(path.exists())
+            self.assertEqual(config.load()["skill_dirs"], [])
+            self.assertEqual(config.DEFAULTS["skill_dirs"], [])
+
+    def test_config_success_is_scoped_to_one_file(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(config, "_cache", None), \
+                patch.object(config, "_active_path", None), patch.object(config, "DEFAULTS", dict(config.DEFAULTS, disabled_plugins=[])):
+            first = Path(tmp) / "a.json"
+            config.update(lambda c: c["disabled_plugins"].append("hello"), first)
+            self.assertEqual(config.load(first)["disabled_plugins"], ["hello"])
+            self.assertEqual(config.load(Path(tmp) / "b.json")["disabled_plugins"], [])
+
     def test_sqlite_wal_readonly_tx_and_schema_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "sample.sqlite3"
@@ -48,6 +96,54 @@ class CoreUtilTests(unittest.TestCase):
             with closing(sqlite_util.connect(path, timeout=5.0)) as db:
                 self.assertTrue(sqlite_util.ensure_schema(db, path, "test.items", schema))
             self.assertEqual(len(calls), 2)
+
+    def test_parallel_processes_open_new_databases(self):
+        import subprocess
+        script = """
+import sys, time
+from contextlib import closing
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from agentbridge import sqlite_util
+folder = Path(sys.argv[2])
+for i in range(10):
+    (folder / f'{i}-{sys.argv[3]}.ready').touch()
+    while len(list(folder.glob(f'{i}-*.ready'))) < 4:
+        time.sleep(0.005)
+    with closing(sqlite_util.connect(folder / f'{i}.db')) as db:
+        if db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+            raise RuntimeError("WAL was not enabled")
+"""
+        with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=4) as pool:
+            def worker(n):
+                subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', '-c', script,
+                                str(ROOT / 'py'), tmp, str(n)], check=True, timeout=30)
+            list(pool.map(worker, range(4)))
+
+    def test_process_updates_preserve_independent_fields(self):
+        import subprocess
+        script = """
+import sys, time
+sys.path.insert(0, sys.argv[1])
+from agentbridge import config
+def edit(cfg):
+    time.sleep(0.08)
+    cfg[sys.argv[3]] = True
+config.update(edit, sys.argv[2])
+"""
+        with tempfile.TemporaryDirectory() as tmp, patch.object(config, "_active_path", None), patch.object(config, "_cache", None):
+            path = Path(tmp) / "settings.json"
+            fields = ['field_' + str(i) for i in range(4)]
+            def worker(field):
+                subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', '-c', script,
+                                str(ROOT / 'py'), str(path), field], check=True, timeout=30)
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                list(pool.map(worker, fields))
+            self.assertTrue(all(config.load(path)[key] for key in fields))
+            before = path.read_bytes()
+            with patch.object(filelock.FileLock, '_open', side_effect=PermissionError), self.assertRaises(PermissionError):
+                config.update(lambda c: c.clear(), path)
+            self.assertEqual(path.read_bytes(), before)
 
     def test_config_copy_and_locked_update(self):
         with tempfile.TemporaryDirectory() as tmp:

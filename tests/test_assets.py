@@ -44,6 +44,22 @@ class AssetTests(unittest.TestCase):
         path.write_bytes(content)
         return path
 
+    def test_long_split_object_roots_roundtrip(self):
+        base = self.home / ('a' * max(12, 198 - len(str(self.home))))
+        roots = (base / '原图', base / '预览')
+        index = AssetIndex(self.db, roots[0], preview_root=roots[1])
+        result = index.import_image(self.original, preview=self.preview)
+        reopened = AssetIndex(self.db, roots[0], preview_root=roots[1])
+        item = reopened.get(result['id'])
+        expected = {'original': self.original, 'preview': self.preview}
+        self.assertEqual({v['role'] for v in item['variants']}, set(expected))
+        for v in item['variants']:
+            path = reopened.object_path(v['storage_key'])
+            self.addCleanup(path.unlink, missing_ok=True)
+            self.assertGreaterEqual(len(str(path)), 260)
+            self.assertEqual(path.read_bytes(), expected[v['role']].read_bytes())
+        self.assertTrue(reopened.import_image(self.original, preview=self.preview)['duplicate'])
+
     def files(self):
         self.assertFalse(list(self.root.glob('.import-*')))
         return sorted(p for p in self.root.rglob('*') if p.is_file())

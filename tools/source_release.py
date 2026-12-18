@@ -12,12 +12,13 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGINS = ('agent_gateway annotations batch civitai_hub extractor gallery hello image intake lora lora_hub meta models preset prompt '
            'previz qqinbox queue run setup status studio style tag_library toolflow viewer web workflow').split()
 GROUPS = {
+    '.github/workflows': 'offline.yml',
     '': '.gitignore .gitattributes LICENSE 00-使用与维护手册.html 01-给AI的操作与维护指南.txt README.md CHANGELOG.md FOR_AI.md SECURITY.md THIRD_PARTY.md requirements.txt pyproject.toml 启动面板.cmd',
     'bin': 'agent.cmd comfyctl.cmd comfyctl-web.cmd galleryctl.cmd promptctl.cmd upgrade.cmd 允许手机访问.cmd',
     'docs': 'README.md quickstart.md user.md features.md maintenance.md troubleshooting.md agent-gateway.md plugin-dev.md workers.md release.md upgrade.md ai-upgrade.md previz.md plugin-management.md workflow-adaptation.md',
     'py': 'main.py',
-    'py/agentbridge': '__init__.py capabilities_builtin.py cli.py comfy.py config.py filelock.py output.py pathsafe.py plugins.py sqlite_util.py win_dpapi.py media_meta.py worker.py worker_child.py registry.py workflow_store.py ws.py tray.py',
-    'py/agentbridge/services': '__init__.py applog.py batch.py gallery.py image.py lora.py meta.py models.py nodes.py presets.py progress.py prompt.py queue.py run.py run_api.py setup.py status.py studio.py update.py web.py workflow.py',
+    'py/agentbridge': '__init__.py capabilities_builtin.py cli.py comfy.py comfy_media.py web_access.py plugin_catalog.py config.py filelock.py output.py pathsafe.py plugins.py sqlite_util.py win_dpapi.py media_meta.py worker.py worker_child.py registry.py workflow_store.py ws.py tray.py',
+    'py/agentbridge/services': '__init__.py applog.py batch.py gallery.py image.py lora.py meta.py models.py nodes.py presets.py progress.py prompt.py queue.py run.py run_api.py setup.py workflow_fields.py status.py studio.py update.py web.py workflow.py',
     'web': 'server.py',
     'web/static': 'index.html plugin-manage.js theme.css theme-panel.css theme.js jobs.css studio.css desk.css desk.js panel.css panel.js bridge-sdk.js core.js app.js gallery.js jobs.js presets-lora.js settings.js setup.js status.js shelf-keys.js workflow.js media-shelf.js media-shelf.css shelf-reroll.js shelf-reroll.css shelf-library.js shelf-library.css shelf-drag.js',
     'workflows/_builtin': 'moss.json moss.api.json anima.json anima.api.json krea2.json krea2.api.json',
@@ -44,7 +45,7 @@ GROUPS = {
     'plugins/qqinbox/static': 'index.html app.css app.js',
     'companions/astrbot_plugin_studio_inbox': 'main.py bridge.py _conf_schema.json metadata.yaml README.md',
     'plugins/intake': 'capabilities.py standalone.py README.md',
-    'plugins/intake/intake_core': '__init__.py api.py api_ingest.py api_catalog.py api_export.py assets.py contribution.py inspect_media.py availability.py errors.py importer.py libraries.py lib_io.py lib_md.py lib_dedupe.py lib_registry.py lib_styles.py lib_prompts.py metadata.py node_push.py resources.py thumbs.py',
+    'plugins/intake/intake_core': '__init__.py api.py api_ingest.py api_catalog.py api_export.py assets.py contribution.py inspect_media.py availability.py errors.py importer.py libraries.py lib_io.py lib_md.py lib_dedupe.py lib_registry.py lib_styles.py style_render.py lib_prompts.py metadata.py node_push.py resources.py thumbs.py',
     'plugins/extractor': 'mix.py',
     'plugins/extractor/terminal_core': '__init__.py errors.py importers.py jsonio.py normalize.py render.py scan.py store.py store_core.py store_volumes.py store_search.py store_settings.py store_migrate.py',
     'plugins/toolflow/toolflow_core': '__init__.py analyzer.py api.py assets.py bridge.py cli.py editor.py errors.py format.py importer.py recipes.py runner.py store.py uiconvert.py',
@@ -54,7 +55,7 @@ GROUPS = {
     'plugins/previz': 'README.md',
     'plugins/previz/previz_core': '__init__.py errors.py catalog.py schema.py store.py checks.py cdp.py headless.py refs.py service.py',
     'plugins/previz/data': 'projections.json poses.json views.json scenes.json modules.json render_modes.json sample_spec.json',
-    'plugins/previz/static': 'index.html app.css engine.js app.js headless.html headless.js',
+    'plugins/previz/static': 'index.html app.css projections.js engine.js app.js headless.html headless.js',
     'plugins/tag_library': 'README.md',
     'plugins/tag_library/tag_library_core': '__init__.py errors.py taxonomy.py text.py db.py query.py decisions.py importers.py anima.py service.py',
     'plugins/tag_library/data': 'taxonomy.json static_tag_data.seed.json general_card_registry.seed.json',

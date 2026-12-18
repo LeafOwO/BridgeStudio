@@ -149,10 +149,18 @@ def _replace_with_retry(src: Path, dst: Path) -> None:
             last = exc
     raise CliError("write_failed", f"写入被占用：{dst}", hint="关掉占用该文件的程序后重试。") from last
 
+def _io_path(path: Path, reserve: int = 0) -> Path:
+    """Use a verbatim drive path only after resolving the library boundary."""
+    p = Path(path)
+    if os.name == "nt" and p.is_absolute() and len(p.drive) == 2:
+        if len(str(p).encode("utf-16-le", "surrogatepass")) // 2 + reserve >= 260:
+            return Path("\\\\?\\" + os.path.normpath(str(p)))
+    return p
+
 def _atomic_write_bytes(target: Path, data: bytes) -> None:
-    target = Path(target)
+    target = _io_path(target, 24)
     target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp", dir=str(target.parent))
+    fd, tmp = tempfile.mkstemp(prefix=".ab-", suffix=".tmp", dir=str(target.parent))
     tmp_path = Path(tmp)
     try:
         with os.fdopen(fd, "wb") as fh:
@@ -197,7 +205,7 @@ def _lib_lock(target: Path):
                     os.close(fd)
 
 def _backup(target: Path) -> Path | None:
-    target = Path(target)
+    target = _io_path(target, 40)
     if not target.is_file():
         return None
     backups = target.parent / "backups"
@@ -336,7 +344,7 @@ def _resolve_lib(lib: dict, vault: Path | None) -> Path:
 
 def _library_path(lib: dict, vault: Path | None = None) -> Path:
     """库绝对路径：调用方给的 vault 优先，其次显式绑定/环境兜底。"""
-    return _resolve_lib(lib, vault if vault is not None else _active_vault())
+    return _io_path(_resolve_lib(lib, vault if vault is not None else _active_vault()), 140)
 
 def _write_style_image(lib_dir: Path, slug: str, src: Path) -> bool:
     try:
@@ -347,7 +355,7 @@ def _write_style_image(lib_dir: Path, slug: str, src: Path) -> bool:
     src = Path(src)
     if not src.is_file():
         return False
-    dst = Path(lib_dir) / "images" / f"{slug}.jpg"
+    dst = _io_path(Path(lib_dir) / "images" / f"{slug}.jpg", 24)
     tmp = None
     try:
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -356,7 +364,7 @@ def _write_style_image(lib_dir: Path, slug: str, src: Path) -> bool:
             im.thumbnail((1280, 1280))
             if im.mode not in ("RGB", "L"):
                 im = im.convert("RGB")
-            fd, tmp = tempfile.mkstemp(prefix=dst.name + ".", suffix=".tmp", dir=str(dst.parent))
+            fd, tmp = tempfile.mkstemp(prefix=".ab-", suffix=".tmp", dir=str(dst.parent))
             os.close(fd)
             im.save(tmp, "JPEG", quality=92)
             with open(tmp, "rb+") as fh:
