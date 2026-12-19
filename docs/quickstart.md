@@ -3,7 +3,7 @@
 从可信发行渠道取得所需 ZIP 和独立的 `SHA256SUMS`，在下载目录执行下方命令并按文件名逐一核对摘要。匹配后解压到新的本地 NTFS 目录。不要覆盖正在使用的实例，也不要在网络共享、压缩包内部或链接目录中运行维护工具。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.3-*.zip
+Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.5-*.zip
 ```
 
 便携用户只需选择 Windows ZIP；开发者按需另取源码 ZIP。浏览器可直接打开包根的 `00-使用与维护手册.html`。第一次使用先看[从一张图开始](user.md)；需要本地助手时看[AI 指南](../FOR_AI.md)。
@@ -40,7 +40,7 @@ Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.3-*.zip
 .\runtime\python.exe -I -B -X utf8 py/main.py --version
 ```
 
-应显示 `agent-bridge 0.21.3`。
+应显示 `agent-bridge 0.21.5`。
 
 ## 导入 ComfyUI 工作流
 
@@ -48,7 +48,7 @@ Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.3-*.zip
 
 工作流来源支持列表勾选、本机 `.json` 路径、粘贴文本，以及直接选择或拖入一个或多个 `.json` 文件。工作流 id 可以留空，由文件名自动生成合法 id。工具台把「预览（不写入）」与「导入并写入」分开，重复的工作流会显示 `duplicate` 提示。
 
-公开包内置三张基础文生图工作流：`moss`（MOSS-Image）、`anima`（Anima）与 `krea2`（Krea-2 Turbo），位于 `workflows/_builtin/`，只使用 ComfyUI 核心节点。模型文件按对应官方模板命名时可直接预检/生成；本机文件名不同时，在创作台对应模型下拉中选择实际文件即可。`workflows/custom/` 下的同名工作流会覆盖内置版本。
+公开包内置五张工作流，均位于 `workflows/_builtin/`：`moss`（MOSS-Image）、`anima`（Anima）与 `krea2`（Krea-2 Turbo）三张仅用 ComfyUI 核心节点的最小文生图工作流；`mimi_moss_k2`（MIMI · MOSS+K2 日用整理版，支持双采/MOSS 单采/K2 单采，不含个人 LoRA 配置；依赖 ComfyUI-KJNodes https://github.com/kijai/ComfyUI-KJNodes 与 ComfyUI-Easy-Use https://github.com/yolain/ComfyUI-Easy-Use ，缺包时预检会列出缺失节点）；以及 `mimi_moss_k2_native`（同一工作流的全 ComfyUI 原生节点版，零自定义节点依赖，用核心 `StringConcatenate` 拼接质量前缀）。模型文件按对应官方模板命名时可直接预检/生成；本机文件名不同时，在创作台对应模型下拉中选择实际文件即可。`workflows/custom/` 下的同名工作流会覆盖内置版本。
 
 工作流扫描的默认地址包括框架基础工作流目录、ComfyUI 的默认用户工作流目录（`user/default/workflows`、其它 profile 与旧版 `workflows/`）以及未配置 `comfy_dir` 时常见/检测到的 ComfyUI 位置，并递归扫描嵌套子文件夹；扫描受文件数、字节、目录数、深度和时间预算限制，超过时界面会提示列表可能不完整。需要把含第三方节点的工作流改成核心节点适配版时，参考[给 AI 的工作流适配与优化指南](workflow-adaptation.md)。
 

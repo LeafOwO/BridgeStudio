@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .. import config, registry
+from .. import config, node_catalog, registry
 from ..output import (CliError, E_BAD_PARAM, E_COMFY_DOWN, E_NOT_FOUND,
                       E_WF_INVALID, emit_ok)
 
@@ -76,11 +76,12 @@ def validate_fields(raw) -> list[dict]:
             raise CliError(E_BAD_PARAM, f"{key} 的类型不支持：{typ}")
         node = str(item.get("node") or "").strip()
         inp = str(item.get("input") or "").strip()
-        # loras 字段允许留空（chain 后端不需要节点），其它类型必须指定落点
-        if (typ != "loras" or node or inp) and (not node or not inp):
+        virtual = bool(item.get("virtual"))
+        # loras 字段允许留空（chain 后端不需要节点）；virtual 字段只参与本地选路
+        if not virtual and (typ != "loras" or node or inp) and (not node or not inp):
             raise CliError(E_BAD_PARAM, f"{key} 必须填 node 和 input")
         entry: dict = {"key": key, "type": typ}
-        for k in ("label", "hint"):
+        for k in ("label", "hint", "section"):
             v = str(item.get(k) or "").strip()
             if v:
                 entry[k] = v
@@ -98,6 +99,46 @@ def validate_fields(raw) -> list[dict]:
             entry["options"] = [str(x) for x in item["options"]]
         if isinstance(item.get("lookup"), list) and len(item["lookup"]) == 2:
             entry["lookup"] = [str(item["lookup"][0]), str(item["lookup"][1])]
+        if isinstance(item.get("choices"), list) and item["choices"]:
+            choices = []
+            for c in item["choices"]:
+                if not isinstance(c, dict):
+                    continue
+                value = c.get("value")
+                if isinstance(value, (dict, list, tuple)) or value is None:
+                    continue
+                label = str(c.get("label") if c.get("label") is not None else value)
+                choices.append({"value": value, "label": label})
+            if choices:
+                entry["choices"] = choices
+        if isinstance(item.get("variants"), list):
+            vs = [str(v).strip() for v in item["variants"] if str(v).strip()]
+            if vs:
+                entry["variants"] = vs
+        if isinstance(item.get("targets"), dict):
+            targets = {}
+            for vid, tgt in item["targets"].items():
+                if not isinstance(tgt, dict):
+                    continue
+                tn = str(tgt.get("node") or "").strip()
+                ti = str(tgt.get("input") or "").strip()
+                if tn and ti:
+                    targets[str(vid)] = {"node": tn, "input": ti}
+            if targets:
+                entry["targets"] = targets
+        if isinstance(item.get("variant_defaults"), dict):
+            vdef = {}
+            for vid, v in item["variant_defaults"].items():
+                if isinstance(v, (str, int, float, bool)) and not isinstance(v, complex):
+                    vdef[str(vid)] = v
+            if vdef:
+                entry["variant_defaults"] = vdef
+        if virtual:
+            entry["virtual"] = True
+        if item.get("hidden"):
+            entry["hidden"] = True
+        if item.get("advanced"):
+            entry["advanced"] = True
         out.append(entry)
     return out
 
@@ -469,6 +510,10 @@ def validate_graph(graph: dict, object_info: dict, max_errors: int = 50) -> dict
                 parent = name.rpartition(".")[0]
                 if parent and _is_autogrow(known.get(parent)):
                     continue
+                # 节点兼容目录登记的动态输入（Any Switch 的 any_N、Join 的
+                # string_N、LoraManager 的可选 clip 等）不当作未知输入。
+                if node_catalog.accepts_dynamic_input(cls, name):
+                    continue
                 add(
                     warnings,
                     node_id,
@@ -563,7 +608,8 @@ def run_validate(args) -> int:
 
     spec = registry.get(args.id)
     params = _load_params(args)
-    graph = registry.apply_values(registry.load_graph(spec), spec, params)
+    registry.validate_param_shape(spec, params)
+    graph = registry.apply_values(registry.load_graph(spec, params), spec, params)
 
     c = ComfyClient(timeout=10)
     if not c.alive():

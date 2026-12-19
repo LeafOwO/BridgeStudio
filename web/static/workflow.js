@@ -64,59 +64,111 @@ async function selectWf(id){
   finally{ if(request===selection){ state.loading=false; updateSubmit(); } }
 }
 
+// ---------- 参数区（字段 / 分组 / 变体 / 隐藏） ----------
+function currentVariant(d){
+  const vf = d && d.variant_field;
+  if(!vf) return '';
+  const el = [...document.querySelectorAll('#params [data-k]')].find(x=>x.dataset.k===vf);
+  if(el) return String(el.value ?? '');
+  const f = (d.fields||[]).find(x=>x.key===vf);
+  return String((f && f.default) ?? d.default_variant ?? '');
+}
+function fieldVisibleInVariant(f, variant){
+  if(!f) return false;
+  if(!Array.isArray(f.variants) || !f.variants.length) return true;
+  return f.variants.map(String).includes(String(variant||''));
+}
+function makeParamField(f, d){
+  const wrap=document.createElement('div');
+  wrap.dataset.fkey=f.key;
+  if(Array.isArray(f.variants) && f.variants.length){
+    wrap.dataset.variants=JSON.stringify(f.variants.map(String));
+  }
+  const label=`<label class="f">${esc(f.label||f.key)}</label>`;
+  const val = f.default!==undefined&&f.default!==null ? f.default : '';
+  const choices = Array.isArray(f.choices) ? f.choices.filter(c=>c && typeof c==='object') : [];
+  if(choices.length){
+    wrap.innerHTML = label + `<select data-k="${esc(f.key)}">` +
+      choices.map(c=>{
+        const v = String(c.value);
+        return `<option value="${esc(v)}" ${v===String(val)?'selected':''}>${esc(c.label ?? v)}</option>`;
+      }).join('') + '</select>';
+    const sel = wrap.querySelector('[data-k]');
+    const typeList = choices.map(c=>typeof c.value);
+    if(typeList.length && typeList.every(t=>t==='boolean')) sel.dataset.bool='1';
+    else if((typeList.length && typeList.every(t=>t==='number')) || ['int','float','seed'].includes(f.type)) sel.dataset.numeric='1';
+  }else if(f.type==='bool'){
+    wrap.innerHTML = label + `<input type="checkbox" data-k="${esc(f.key)}" ${['true','1','yes','on'].includes(String(val).toLowerCase())?'checked':''}>`;
+  }else if(f.type==='textarea'){
+    wrap.className='wide';
+    wrap.innerHTML=label+`<textarea data-k="${esc(f.key)}">${esc(val)}</textarea>`;
+  }else if(f.type==='seed'){
+    wrap.className='wide';
+    wrap.innerHTML=label+`<div class="seedRow"><input type="text" inputmode="numeric" data-seed data-k="${esc(f.key)}" value="${esc(val)}"><button title="换一个种子" aria-label="换一个种子">⤨</button></div>`;
+    wrap.querySelector('button').onclick=()=>{wrap.querySelector('input').value=randomSeed();};
+  }else if(f.type==='select' && Array.isArray(f.options) && f.options.length){
+    wrap.innerHTML = label + `<select data-k="${esc(f.key)}">` +
+      f.options.map(o=>`<option ${String(o)===String(val)?'selected':''}>${esc(o)}</option>`).join('') + '</select>';
+  }else if(['int','float'].includes(f.type)){
+    const num = v => (v!==undefined && v!==null && Number.isFinite(Number(v))) ? Number(v) : null;
+    const stepValue = num(f.step);
+    const step = stepValue===null ? (f.type==='float'?0.1:1) : stepValue;
+    const minValue = num(f.min), maxValue = num(f.max);
+    wrap.innerHTML = label + `<input type="number" data-k="${esc(f.key)}" value="${esc(val)}" step="${step}"
+      ${minValue!==null?`min="${minValue}"`:''} ${maxValue!==null?`max="${maxValue}"`:''}>`;
+  }else if(f.type==='image'){
+    wrap.className='wide';
+    wrap.innerHTML = label + `<div class="imgpick"><input data-k="${esc(f.key)}" value="${esc(val)}" placeholder="本地路径，或已上传的文件名">
+      <button type="button" class="pick">选图</button></div>`;
+    const input = wrap.querySelector('input[data-k]');
+    const btn = wrap.querySelector('.pick');
+    btn.onclick = async ()=>{
+      const file = await pickFile();
+      if(!file) return;
+      if(file.size > 10*1024*1024){ toast('图片太大（上限 10MB）'); return; }
+      btn.disabled = true; const old = btn.textContent; btn.textContent = '上传中';
+      try{
+        const b64 = await fileToBase64(file);
+        const r = await api('/api/upload', {method:'POST', body:JSON.stringify({filename:file.name, data:b64})});
+        input.value = r.ref;
+        btn.textContent = '已上传';
+      }catch(e){ btn.textContent = '失败'; toast('上传失败：'+e.message); }
+      finally{ btn.disabled = false; setTimeout(()=>{ btn.textContent = old; }, 1500); }
+    };
+  }else{
+    wrap.innerHTML = label + `<input data-k="${esc(f.key)}" value="${esc(val)}">`;
+  }
+  // 描述文件里的 hint 直接显示在控件下面，否则只有 agent 读得到，人用面板时全靠猜
+  if(f.hint) wrap.insertAdjacentHTML('beforeend', `<div class="hint">${esc(f.hint)}</div>`);
+  wrap.querySelector('[data-k]').setAttribute('aria-label',f.label||f.key);
+  return wrap;
+}
+
 function renderParams(d){
   const host=$('#params'); host.innerHTML='';
-  const fields=(d.fields||[]).filter(f=>f.type!=='loras');
-  for(const f of fields){
-    if(f.key===d.prompt_slot || f.key==='negative') continue;
-    const wrap=document.createElement('div');
-    const label=`<label class="f">${esc(f.label||f.key)}</label>`;
-    const val = f.default!==undefined&&f.default!==null ? f.default : '';
-    if(f.type==='bool'){
-      wrap.innerHTML = label + `<input type="checkbox" data-k="${esc(f.key)}" ${['true','1','yes','on'].includes(String(val).toLowerCase())?'checked':''}>`;
-    }else if(f.type==='textarea'){
-      wrap.className='wide';
-      wrap.innerHTML=label+`<textarea data-k="${esc(f.key)}">${esc(val)}</textarea>`;
-    }else if(f.type==='seed'){
-      wrap.className='wide';
-      wrap.innerHTML=label+`<div class="seedRow"><input type="text" inputmode="numeric" data-seed data-k="${esc(f.key)}" value="${esc(val)}"><button title="换一个种子" aria-label="换一个种子">⤨</button></div>`;
-      wrap.querySelector('button').onclick=()=>{wrap.querySelector('input').value=randomSeed();};
-    }else if(f.type==='select' && Array.isArray(f.options) && f.options.length){
-      wrap.innerHTML = label + `<select data-k="${esc(f.key)}">` +
-        f.options.map(o=>`<option ${String(o)===String(val)?'selected':''}>${esc(o)}</option>`).join('') + '</select>';
-    }else if(['int','float'].includes(f.type)){
-      const num = v => (v!==undefined && v!==null && Number.isFinite(Number(v))) ? Number(v) : null;
-      const stepValue = num(f.step);
-      const step = stepValue===null ? (f.type==='float'?0.1:1) : stepValue;
-      const minValue = num(f.min), maxValue = num(f.max);
-      wrap.innerHTML = label + `<input type="number" data-k="${esc(f.key)}" value="${esc(val)}" step="${step}"
-        ${minValue!==null?`min="${minValue}"`:''} ${maxValue!==null?`max="${maxValue}"`:''}>`;
-    }else if(f.type==='image'){
-      wrap.innerHTML = label + `<div class="imgpick"><input data-k="${esc(f.key)}" value="${esc(val)}" placeholder="本地路径，或已上传的文件名">
-        <button type="button" class="pick">选图</button></div>`;
-      const input = wrap.querySelector('input[data-k]');
-      const btn = wrap.querySelector('.pick');
-      btn.onclick = async ()=>{
-        const file = await pickFile();
-        if(!file) return;
-        if(file.size > 10*1024*1024){ toast('图片太大（上限 10MB）'); return; }
-        btn.disabled = true; const old = btn.textContent; btn.textContent = '上传中';
-        try{
-          const b64 = await fileToBase64(file);
-          const r = await api('/api/upload', {method:'POST', body:JSON.stringify({filename:file.name, data:b64})});
-          input.value = r.ref;
-          btn.textContent = '已上传';
-        }catch(e){ btn.textContent = '失败'; toast('上传失败：'+e.message); }
-        finally{ btn.disabled = false; setTimeout(()=>{ btn.textContent = old; }, 1500); }
-      };
-    }else{
-      wrap.innerHTML = label + `<input data-k="${esc(f.key)}" value="${esc(val)}">`;
+  const fields=(d.fields||[]).filter(f=>f.type!=='loras' && !f.hidden);
+  const normal=fields.filter(f=>f.key!==d.prompt_slot && f.key!=='negative' && !f.advanced);
+  const advanced=fields.filter(f=>f.key!==d.prompt_slot && f.key!=='negative' && f.advanced);
+  let curSec=null, group=null;
+  for(const f of normal){
+    const sec=f.section||'';
+    if(!group || sec!==curSec){
+      curSec=sec; group=document.createElement('div'); group.className='fsecGroup';
+      if(sec){ const h=document.createElement('div'); h.className='fsec'; h.textContent=sec; group.appendChild(h); }
+      host.appendChild(group);
     }
-    // 描述文件里的 hint 直接显示在控件下面，否则只有 agent 读得到，人用面板时全靠猜
-    if(f.hint) wrap.insertAdjacentHTML('beforeend', `<div class="hint">${esc(f.hint)}</div>`);
-    wrap.querySelector('[data-k]').setAttribute('aria-label',f.label||f.key);
-    if(f.type==='image') wrap.className='wide';
-    host.appendChild(wrap);
+    group.appendChild(makeParamField(f, d));
+  }
+  if(advanced.length){
+    const det=document.createElement('details'); det.className='fadv';
+    const sum=document.createElement('summary'); sum.textContent='高级参数（显存清理等）'; det.appendChild(sum);
+    const g=document.createElement('div'); g.className='grid2';
+    for(const f of advanced) g.appendChild(makeParamField(f, d));
+    det.appendChild(g); host.appendChild(det);
+  }
+  if(d.variant_field){
+    const vf=[...host.querySelectorAll('[data-k]')].find(el=>el.dataset.k===d.variant_field);
+    if(vf && typeof vf.addEventListener==='function') vf.addEventListener('change', ()=>applyVariantVisibility(d));
   }
   // 提示词默认值：正向填上，反向留空（留空=用工作流默认）
   const pos = (d.fields||[]).find(f=>f.key===d.prompt_slot);
@@ -124,13 +176,53 @@ function renderParams(d){
   const neg = (d.fields||[]).find(f=>f.key==='negative');
   $('#positive').disabled=!d.prompt_slot;
   $('#positive').placeholder=d.prompt_slot?'描述画面、光线与构图…':'该工作流未绑定正向输入';
-  $('#negative').hidden=$('#negativeLabel').hidden=!neg;
   $('#negative').value='';
-  $('#dimensions').hidden=!(fieldFor('width')&&fieldFor('height'));
-  $('#seedPlan').disabled=!document.querySelector('[data-seed]');
   $('#negative').placeholder = neg && neg.default
-    ? `留空则用工作流默认（${String(neg.default).length} chars)`
+    ? `留空则用工作流默认（${String(neg.default).length} chars）`
     : '留空则用默认';
+  applyVariantVisibility(d);
+}
+
+function applyVariantVisibility(d){
+  const variant=currentVariant(d);
+  const fmap={};
+  for(const f of d.fields||[]) fmap[f.key]=f;
+  document.querySelectorAll('#params [data-fkey]').forEach(el=>{
+    const f=fmap[el.dataset.fkey];
+    el.hidden=!f || !!f.hidden || !fieldVisibleInVariant(f, variant);
+    if(f && f.variant_defaults && typeof f.variant_defaults==='object'){
+      const input=typeof el.querySelector==='function' ? el.querySelector('[data-k]') : null;
+      const want=f.variant_defaults[variant];
+      if(input){
+        if(input.dataset.vdefault===undefined) input.dataset.vdefault=String(input.value ?? '');
+        if(want!==undefined){
+          if(String(input.value ?? '')===input.dataset.vdefault) input.value=String(want);
+          input.dataset.vdefault=String(want);
+        }
+      }
+    }
+  });
+  document.querySelectorAll('#params .fsecGroup').forEach(g=>{
+    if(!g || typeof g.querySelectorAll!=='function') return;
+    const any=[...g.querySelectorAll('[data-fkey]')].some(el=>!el.hidden);
+    g.hidden=!any;
+  });
+  document.querySelectorAll('#params .fadv').forEach(det=>{
+    if(!det || typeof det.querySelectorAll!=='function') return;
+    const any=[...det.querySelectorAll('[data-fkey]')].some(el=>!el.hidden);
+    det.hidden=!any;
+  });
+  const neg=fmap['negative'];
+  const negShow=!!(neg && !neg.hidden && fieldVisibleInVariant(neg, variant));
+  $('#negative').hidden=$('#negativeLabel').hidden=!negShow;
+  const dims=$('#dimensions');
+  if(dims){
+    const w=fmap['width'], h=fmap['height'];
+    dims.hidden=!(w && h && !w.hidden && !h.hidden &&
+      fieldVisibleInVariant(w, variant) && fieldVisibleInVariant(h, variant));
+  }
+  $('#seedPlan').disabled=!document.querySelector('[data-seed]');
+  if(typeof refreshLoraForVariant==='function') refreshLoraForVariant(d);
 }
 
 function collectParams(){
@@ -140,33 +232,69 @@ function collectParams(){
   const negEl = $('#negative');
   if(!negEl.hidden && negEl.value.trim()) p['negative'] = negEl.value.trim();
   document.querySelectorAll('#params [data-k]').forEach(el=>{
+    if(el.hidden) return;
+    if(el.closest && el.closest('[hidden]')) return;
     const k=el.dataset.k;
     let v=el.type==='checkbox' ? el.checked : el.value;
-    if(el.type==='number' && v!=='') v = Number(v);
+    if(el.dataset.bool==='1' && v!=='') v = String(v)==='true';
+    else if((el.type==='number' || el.dataset.numeric==='1') && v!=='') v = Number(v);
     if(v!=='' && !Number.isNaN(v)) p[k]=v;
   });
-  // 出图页改过 LoRA 才把整栈带上；没动就保持图里的原样（内部图默认值不被重写）
-  if(state.loraDirty){
-    const field = draftLoraField(state.detail);
-    if(!field || state.loraTarget!==loraTarget(field)) throw Error('LoRA 映射已改变，请重新选择工作流');
-    p[field.key] = checkedLoraStack(state.loraStack);
+  // 出图页改过的 LoRA 栈才把整栈带上；没动就保持图里的原样（内部图默认值不被重写）
+  const d=state.detail;
+  if(d){
+    const variant=currentVariant(d);
+    for(const f of visibleLoraFields(d)){
+      let dirty=false, stack=null;
+      if(f.key===state.loraActiveKey && state.loraDirty){ dirty=true; stack=state.loraStack; }
+      else {
+        const dr=state.loraDrafts && state.loraDrafts[f.key];
+        if(dr && dr.dirty){ dirty=true; stack=dr.stack; }
+      }
+      if(!dirty) continue;
+      if(f.key===state.loraActiveKey && state.loraTarget!==loraTarget(f, variant)){
+        throw Error('LoRA 映射已改变，请重新选择工作流');
+      }
+      p[f.key] = checkedLoraStack(stack);
+    }
   }
   return p;
 }
 
-// 只支持唯一的 LoRA 落点；不能按字段名猜测或把同一栈发送到多个节点。
-function draftLoraField(d){
-  const fields=d?.fields || [];
-  const candidates=fields.filter(f=>f.type==='loras');
-  if(candidates.length!==1) return null;
-  const [f]=candidates;
-  if(f.lora_draft_error || typeof f.key!=='string' || !f.key.trim() ||
+// 字段表里的 LoRA 落点必须逐个有效且互不重复；多栈工作流（如 MIMI）按组分别编辑。
+function loraFieldError(d, f){
+  if(!f || f.lora_draft_error || typeof f.key!=='string' || !f.key.trim() ||
      ['__proto__','prototype','constructor','negative',d.prompt_slot].includes(f.key) ||
-     !String(f.node??'').trim() || !['loras','lora_name'].includes(f.input)) return null;
-  if(fields.some(x=>x!==f && (x.key===f.key || (String(x.node)===String(f.node) && x.input===f.input)))) return null;
-  return f;
+     !String(f.node??'').trim() || !['loras','lora_name'].includes(f.input)) return 'invalid';
+  return '';
 }
-function loraTarget(f){return JSON.stringify([f.key, String(f.node), f.input]);}
+function loraFields(d){
+  const fields=(d && d.fields) || [];
+  const arr=fields.filter(f=>f.type==='loras');
+  if(!arr.length) return [];
+  for(const f of arr){ if(loraFieldError(d, f)) return []; }
+  for(let i=0;i<arr.length;i++){
+    for(let j=i+1;j<arr.length;j++){
+      const a=arr[i], b=arr[j];
+      if(a.key===b.key || (String(a.node)===String(b.node) && a.input===b.input)) return [];
+    }
+  }
+  return arr;
+}
+function draftLoraField(d){
+  const arr=loraFields(d);
+  if(arr.length===1) return arr[0];
+  if(arr.length>1 && state.loraActiveKey){
+    return arr.find(f=>f.key===state.loraActiveKey) || null;
+  }
+  return null;
+}
+function loraTarget(f, variant){
+  const t=f && f.targets && variant ? f.targets[variant] : null;
+  const node=(t && t.node) || (f && f.node);
+  const input=(t && t.input) || (f && f.input);
+  return JSON.stringify([f.key, String(node), input]);
+}
 
 function validLoraName(name){
   if(typeof name!=='string' || !name || name.length>512 || /[\x00-\x1f\x7f-\x9f<>:"|?*]/.test(name)) return false;
@@ -189,14 +317,9 @@ function checkedLoraStack(items, fromHub=false){
   return result;
 }
 
-function renderLoraMini(d){
-  const f=draftLoraField(d);
-  state.loraTarget=f ? loraTarget(f) : null;
-  const host=$('#loraCard');
-  if(!f){ host.style.display='none'; state.loraStack=null; state.loraDirty=false; return; }
-  host.style.display='';
+function parseLoraDefault(f){
   const arr = f.default_items ?? (Array.isArray(f.default) ? f.default : String(f.default??'').split(',').filter(Boolean));
-  state.loraStack = arr.map(x => {
+  return arr.map(x => {
     if (typeof x === 'string') {
       const i = x.lastIndexOf(':');
       const n = i > 0 ? x.slice(0, i) : x;
@@ -206,8 +329,99 @@ function renderLoraMini(d){
     const strength = Number(x?.strength ?? 1);
     return {name:x?.name || '', strength, clipStrength:Number(x?.clipStrength ?? strength), active:x?.active!==false};
   });
-  state.loraDirty = false;      // 换了工作流就回到「跟随默认」
+}
+function visibleLoraFields(d){
+  const v=currentVariant(d);
+  return loraFields(d).filter(f=>fieldVisibleInVariant(f, v));
+}
+function syncActiveLoraDraft(){
+  if(!state.loraActiveKey || !state.loraDrafts) return;
+  const dr=state.loraDrafts[state.loraActiveKey];
+  if(!dr) return;
+  dr.stack=state.loraStack; dr.dirty=state.loraDirty; dr.target=state.loraTarget;
+}
+function renderLoraSelector(d){
+  const bar=$('#loraStackBar'), sel=$('#loraStackSelect'), nameEl=$('#loraStackName');
+  const visible=visibleLoraFields(d);
+  const active=visible.find(f=>f.key===state.loraActiveKey) || visible[0];
+  if(bar){
+    bar.hidden=!visible.length;
+    if(nameEl){
+      nameEl.hidden=!active;
+      if(active) nameEl.textContent=visible.length>1 ? 'LoRA 组' : (active.label||active.key);
+    }
+  }
+  if(sel){
+    sel.hidden=visible.length<=1;
+    sel.innerHTML=visible.map(f=>{
+      const v=String(f.key);
+      return `<option value="${esc(v)}" ${active && active.key===f.key?'selected':''}>${esc(f.label||f.key)}</option>`;
+    }).join('');
+    sel.onchange=()=>activateLoraField(sel.value, d);
+  }
+}
+function activateLoraField(key, d){
+  const visible=visibleLoraFields(d);
+  const f=visible.find(x=>x.key===key) || visible[0];
+  if(!f){
+    state.loraActiveKey=null; state.loraStack=null; state.loraDirty=false; state.loraTarget=null;
+    const host=$('#loraCard'); if(host) host.style.display='none';
+    return;
+  }
+  if(state.loraActiveKey!==f.key){
+    syncActiveLoraDraft();
+    state.loraActiveKey=f.key;
+    const dr=state.loraDrafts && state.loraDrafts[f.key];
+    state.loraStack=structuredClone((dr && dr.stack) || parseLoraDefault(f));
+    state.loraDirty=!!(dr && dr.dirty);
+  }
+  state.loraTarget=loraTarget(f, currentVariant(d));
+  renderLoraSelector(d);
   renderLoraEditor();
+}
+function renderLoraMini(d){
+  const host=$('#loraCard');
+  if(!host) return;
+  const arr=loraFields(d);
+  if(!arr.length){
+    host.style.display='none'; state.loraFields=[]; state.loraDrafts={}; state.loraDetail=null;
+    state.loraActiveKey=null; state.loraStack=null; state.loraDirty=false; state.loraTarget=null;
+    return;
+  }
+  const variant=currentVariant(d);
+  const drafts={};
+  for(const f of arr){
+    drafts[f.key]={target:loraTarget(f, variant), stack:parseLoraDefault(f), dirty:false};
+  }
+  state.loraDrafts=drafts;
+  state.loraFields=arr;
+  state.loraDetail=d;
+  state.loraActiveKey=null;
+  const visible=visibleLoraFields(d);
+  if(!visible.length){ host.style.display='none'; state.loraStack=null; state.loraDirty=false; state.loraTarget=null; return; }
+  host.style.display='';
+  activateLoraField(visible[0].key, d);
+}
+function refreshLoraForVariant(d){
+  if(state.loraDetail!==d || !state.loraDrafts || !state.loraFields || !state.loraFields.length) return;
+  const host=$('#loraCard');
+  const visible=visibleLoraFields(d);
+  if(!visible.length){
+    syncActiveLoraDraft();
+    if(host) host.style.display='none';
+    state.loraActiveKey=null; state.loraStack=null; state.loraDirty=false; state.loraTarget=null;
+    return;
+  }
+  if(host) host.style.display='';
+  const keep=visible.find(f=>f.key===state.loraActiveKey);
+  if(!keep){
+    syncActiveLoraDraft();
+    state.loraActiveKey=null;
+    activateLoraField(visible[0].key, d);
+  }else{
+    state.loraTarget=loraTarget(keep, currentVariant(d));
+    renderLoraSelector(d);
+  }
 }
 
 function renderLoraEditor(){
@@ -239,6 +453,7 @@ function renderLoraEditor(){
       state.loraStack.splice(i,1); state.loraDirty = true; renderLoraEditor();
     };
   });
+  syncActiveLoraDraft();
 }
 
 let loraAddSearchSeq = 0;
@@ -266,4 +481,3 @@ async function searchLoraToAdd(){
     });
   }catch(e){ if(seq === loraAddSearchSeq) box.innerHTML = `<div class="hint">${esc(e.message)}</div>`; }
 }
-

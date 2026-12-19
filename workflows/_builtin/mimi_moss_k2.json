@@ -1,0 +1,858 @@
+{
+  "id": "mimi_moss_k2",
+  "name": "MIMI · MOSS+K2 日用整理版",
+  "description": "MIMI 日用整理版工作流内置副本（不含任何个人加权补丁配置）：支持双采（MOSS 首采 → K2 精修）、MOSS 单采、K2 单采三种模式，以及画幅比例/百万像素、MOSS/K2 模型与采样参数、SLG 跳层引导、保存开关与前缀、显存清理节点。便签、内部编号、前端分组节点与个人风格补丁节点不进入内置图。需要自定义节点（请从下列地址安装）：ComfyUI-KJNodes https://github.com/kijai/ComfyUI-KJNodes ；ComfyUI-Easy-Use https://github.com/yolain/ComfyUI-Easy-Use 。",
+  "api_file": "mimi_moss_k2.api.json",
+  "api_variants": {
+    "dual": "mimi_moss_k2.api.json",
+    "moss": "mimi_moss_k2.moss.api.json",
+    "k2": "mimi_moss_k2.k2.api.json"
+  },
+  "variant_field": "run_mode",
+  "default_variant": "dual",
+  "prompt_slot": "positive",
+  "checkpoint_hint": "默认模型名沿用原工作流；在创作台对应下拉里选择本机实际文件即可。模型文件未改名时可直接预检生成。",
+  "custom_nodes": [
+    {
+      "name": "ComfyUI-KJNodes",
+      "url": "https://github.com/kijai/ComfyUI-KJNodes",
+      "used_by": "JoinStringMulti（质量前缀与主提示词拼接）"
+    },
+    {
+      "name": "ComfyUI-Easy-Use",
+      "url": "https://github.com/yolain/ComfyUI-Easy-Use",
+      "used_by": "easy cleanGpuUsed / easy blocker 保存门"
+    }
+  ],
+  "fields": [
+    {
+      "key": "positive",
+      "label": "正向提示词",
+      "type": "textarea",
+      "node": "76",
+      "input": "value",
+      "section": "提示词",
+      "hint": "主提示词，MOSS 与 K2 共用；会与质量前缀拼接后送入正向编码器。"
+    },
+    {
+      "key": "quality_prefix",
+      "label": "质量前缀（两段共用）",
+      "type": "textarea",
+      "node": "293",
+      "input": "value",
+      "section": "提示词",
+      "hint": "MOSS 与 K2 共用；放在主提示词前面，默认留空。"
+    },
+    {
+      "key": "run_mode",
+      "label": "运行模式",
+      "type": "select",
+      "section": "运行模式",
+      "virtual": true,
+      "choices": [
+        {
+          "value": "dual",
+          "label": "双采 · MOSS 首采 → K2 精修"
+        },
+        {
+          "value": "moss",
+          "label": "MOSS 单采"
+        },
+        {
+          "value": "k2",
+          "label": "K2 单采"
+        }
+      ],
+      "hint": "原工作流由「出图方式 三选一」前端分组开关控制；这里切换对应的执行图。"
+    },
+    {
+      "key": "aspect_ratio",
+      "label": "画幅比例",
+      "type": "select",
+      "node": "19",
+      "input": "aspect_ratio",
+      "section": "画幅与尺寸",
+      "lookup": [
+        "19",
+        "aspect_ratio"
+      ],
+      "options": [
+        "1:1 (Square)",
+        "2:3 (Portrait Photo)",
+        "3:2 (Photo)",
+        "3:4 (Portrait Standard)",
+        "4:3 (Standard)",
+        "9:16 (Portrait Widescreen)",
+        "16:9 (Widescreen)",
+        "21:9 (Ultrawide)"
+      ],
+      "hint": "ResolutionSelector 按画幅 + 百万像素自动换算宽高（自动对齐倍数）。"
+    },
+    {
+      "key": "megapixels",
+      "label": "百万像素",
+      "type": "float",
+      "node": "19",
+      "input": "megapixels",
+      "section": "画幅与尺寸",
+      "min": 0.1,
+      "max": 16,
+      "step": 0.1
+    },
+    {
+      "key": "multiple",
+      "label": "尺寸倍数",
+      "type": "int",
+      "node": "19",
+      "input": "multiple",
+      "section": "画幅与尺寸",
+      "min": 8,
+      "max": 128,
+      "step": 4
+    },
+    {
+      "key": "batch",
+      "label": "每批张数",
+      "type": "int",
+      "node": "22",
+      "input": "batch_size",
+      "section": "画幅与尺寸",
+      "min": 1,
+      "max": 8,
+      "step": 1
+    },
+    {
+      "key": "moss_unet",
+      "label": "MOSS 主模型（UNet）",
+      "type": "select",
+      "node": "28",
+      "input": "unet_name",
+      "section": "模型",
+      "variants": [
+        "dual",
+        "moss"
+      ],
+      "lookup": [
+        "28",
+        "unet_name"
+      ]
+    },
+    {
+      "key": "moss_unet_dtype",
+      "label": "MOSS UNet 权重类型",
+      "type": "select",
+      "node": "28",
+      "input": "weight_dtype",
+      "section": "模型",
+      "variants": [
+        "dual",
+        "moss"
+      ],
+      "lookup": [
+        "28",
+        "weight_dtype"
+      ]
+    },
+    {
+      "key": "moss_clip",
+      "label": "MOSS 文本编码器",
+      "type": "select",
+      "node": "29",
+      "input": "clip_name",
+      "section": "模型",
+      "variants": [
+        "dual",
+        "moss"
+      ],
+      "lookup": [
+        "29",
+        "clip_name"
+      ]
+    },
+    {
+      "key": "moss_clip_type",
+      "label": "MOSS 编码器类型",
+      "type": "select",
+      "node": "29",
+      "input": "type",
+      "section": "模型",
+      "variants": [
+        "dual",
+        "moss"
+      ],
+      "lookup": [
+        "29",
+        "type"
+      ]
+    },
+    {
+      "key": "moss_clip_device",
+      "label": "MOSS 编码器设备",
+      "type": "select",
+      "node": "29",
+      "input": "device",
+      "section": "模型",
+      "variants": [
+        "dual",
+        "moss"
+      ],
+      "lookup": [
+        "29",
+        "device"
+      ]
+    },
+    {
+      "key": "moss_vae",
+      "label": "MOSS VAE",
+      "type": "select",
+      "node": "27",
+      "input": "vae_name",
+      "section": "模型",
+      "variants": [
+        "dual",
+        "moss"
+      ],
+      "lookup": [
+        "27",
+        "vae_name"
+      ]
+    },
+    {
+      "key": "k2_unet",
+      "label": "K2 主模型（UNet）",
+      "type": "select",
+      "node": "269",
+      "input": "unet_name",
+      "section": "模型",
+      "variants": [
+        "dual",
+        "k2"
+      ],
+      "lookup": [
+        "269",
+        "unet_name"
+      ]
+    },
+    {
+      "key": "k2_unet_dtype",
+      "label": "K2 UNet 权重类型",
+      "type": "select",
+      "node": "269",
+      "input": "weight_dtype",
+      "section": "模型",
+      "variants": [
+        "dual",
+        "k2"
+      ],
+      "lookup": [
+        "269",
+        "weight_dtype"
+      ]
+    },
+    {
+      "key": "k2_clip",
+      "label": "K2 文本编码器",
+      "type": "select",
+      "node": "270",
+      "input": "clip_name",
+      "section": "模型",
+      "variants": [
+        "dual",
+        "k2"
+      ],
+      "lookup": [
+        "270",
+        "clip_name"
+      ]
+    },
+    {
+      "key": "k2_clip_type",
+      "label": "K2 编码器类型",
+      "type": "select",
+      "node": "270",
+      "input": "type",
+      "section": "模型",
+      "variants": [
+        "dual",
+        "k2"
+      ],
+      "lookup": [
+        "270",
+        "type"
+      ]
+    },
+    {
+      "key": "k2_clip_device",
+      "label": "K2 编码器设备",
+      "type": "select",
+      "node": "270",
+      "input": "device",
+      "section": "模型",
+      "variants": [
+        "dual",
+        "k2"
+      ],
+      "lookup": [
+        "270",
+        "device"
+      ]
+    },
+    {
+      "key": "k2_vae",
+      "label": "K2 VAE",
+      "type": "select",
+      "node": "271",
+      "input": "vae_name",
+      "section": "模型",
+      "variants": [
+        "dual",
+        "k2"
+      ],
+      "lookup": [
+        "271",
+        "vae_name"
+      ]
+    },
+    {
+      "key": "moss_seed",
+      "label": "MOSS 随机种子",
+      "type": "seed",
+      "node": "16",
+      "input": "seed",
+      "section": "MOSS 采样",
+      "variants": [
+        "dual",
+        "moss"
+      ],
+      "targets": {
+        "dual": {
+          "node": "16",
+          "input": "seed"
+        },
+        "moss": {
+          "node": "555",
+          "input": "seed"
+        }
+      },
+      "hint": "双采用于首采，MOSS 单采用于单采采样器。",
+      "variant_defaults": {
+        "dual": 795073221152557,
+        "moss": 204783239721160
+      }
+    },
+    {
+      "key": "moss_steps",
+      "label": "MOSS 步数",
+      "type": "int",
+      "node": "16",
+      "input": "steps",
+      "section": "MOSS 采样",
+      "variants": [
+        "dual",
+        "moss"
+      ],
+      "targets": {
+        "dual": {
+          "node": "16",
+          "input": "steps"
+        },
+        "moss": {
+          "node": "555",
+          "input": "steps"
+        }
+      },
+      "min": 1,
+      "max": 200
+    },
+    {
+      "key": "moss_cfg",
+      "label": "MOSS CFG",
+      "type": "float",
+      "node": "16",
+      "input": "cfg",
+      "section": "MOSS 采样",
+      "variants": [
+        "dual",
+        "moss"
+      ],
+      "targets": {
+        "dual": {
+          "node": "16",
+          "input": "cfg"
+        },
+        "moss": {
+          "node": "555",
+          "input": "cfg"
+        }
+      },
+      "min": 0,
+      "max": 40,
+      "step": 0.1
+    },
+    {
+      "key": "moss_sampler",
+      "label": "MOSS 采样器",
+      "type": "select",
+      "node": "16",
+      "input": "sampler_name",
+      "section": "MOSS 采样",
+      "variants": [
+        "dual",
+        "moss"
+      ],
+      "targets": {
+        "dual": {
+          "node": "16",
+          "input": "sampler_name"
+        },
+        "moss": {
+          "node": "555",
+          "input": "sampler_name"
+        }
+      },
+      "lookup": [
+        "16",
+        "sampler_name"
+      ]
+    },
+    {
+      "key": "moss_scheduler",
+      "label": "MOSS 调度器",
+      "type": "select",
+      "node": "16",
+      "input": "scheduler",
+      "section": "MOSS 采样",
+      "variants": [
+        "dual",
+        "moss"
+      ],
+      "targets": {
+        "dual": {
+          "node": "16",
+          "input": "scheduler"
+        },
+        "moss": {
+          "node": "555",
+          "input": "scheduler"
+        }
+      },
+      "lookup": [
+        "16",
+        "scheduler"
+      ]
+    },
+    {
+      "key": "moss_denoise",
+      "label": "MOSS 降噪",
+      "type": "float",
+      "node": "16",
+      "input": "denoise",
+      "section": "MOSS 采样",
+      "variants": [
+        "dual",
+        "moss"
+      ],
+      "targets": {
+        "dual": {
+          "node": "16",
+          "input": "denoise"
+        },
+        "moss": {
+          "node": "555",
+          "input": "denoise"
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "step": 0.01
+    },
+    {
+      "key": "slg_double_layers",
+      "label": "SLG 双流层",
+      "type": "text",
+      "node": "450",
+      "input": "double_layers",
+      "section": "SLG 跳层引导",
+      "variants": [
+        "dual",
+        "moss"
+      ],
+      "hint": "默认留空；单流层填 22。"
+    },
+    {
+      "key": "slg_single_layers",
+      "label": "SLG 单流层",
+      "type": "text",
+      "node": "450",
+      "input": "single_layers",
+      "section": "SLG 跳层引导",
+      "variants": [
+        "dual",
+        "moss"
+      ]
+    },
+    {
+      "key": "slg_start_percent",
+      "label": "SLG 起始百分比",
+      "type": "float",
+      "node": "450",
+      "input": "start_percent",
+      "section": "SLG 跳层引导",
+      "variants": [
+        "dual",
+        "moss"
+      ],
+      "min": 0,
+      "max": 1,
+      "step": 0.01
+    },
+    {
+      "key": "slg_end_percent",
+      "label": "SLG 结束百分比",
+      "type": "float",
+      "node": "450",
+      "input": "end_percent",
+      "section": "SLG 跳层引导",
+      "variants": [
+        "dual",
+        "moss"
+      ],
+      "min": 0,
+      "max": 1,
+      "step": 0.01
+    },
+    {
+      "key": "k2_seed",
+      "label": "K2 随机种子",
+      "type": "seed",
+      "node": "276",
+      "input": "noise_seed",
+      "section": "K2 采样",
+      "variants": [
+        "dual",
+        "k2"
+      ],
+      "targets": {
+        "dual": {
+          "node": "276",
+          "input": "noise_seed"
+        },
+        "k2": {
+          "node": "563",
+          "input": "seed"
+        }
+      },
+      "hint": "双采用于 K2 精修；K2 单采用于单采采样器。",
+      "variant_defaults": {
+        "dual": 945871504766238,
+        "k2": 531892625379992
+      }
+    },
+    {
+      "key": "k2_steps",
+      "label": "K2 步数",
+      "type": "int",
+      "node": "276",
+      "input": "steps",
+      "section": "K2 采样",
+      "variants": [
+        "dual",
+        "k2"
+      ],
+      "targets": {
+        "dual": {
+          "node": "276",
+          "input": "steps"
+        },
+        "k2": {
+          "node": "563",
+          "input": "steps"
+        }
+      },
+      "min": 1,
+      "max": 200
+    },
+    {
+      "key": "k2_cfg",
+      "label": "K2 CFG",
+      "type": "float",
+      "node": "276",
+      "input": "cfg",
+      "section": "K2 采样",
+      "variants": [
+        "dual",
+        "k2"
+      ],
+      "targets": {
+        "dual": {
+          "node": "276",
+          "input": "cfg"
+        },
+        "k2": {
+          "node": "563",
+          "input": "cfg"
+        }
+      },
+      "min": 0,
+      "max": 40,
+      "step": 0.1
+    },
+    {
+      "key": "k2_sampler",
+      "label": "K2 采样器",
+      "type": "select",
+      "node": "276",
+      "input": "sampler_name",
+      "section": "K2 采样",
+      "variants": [
+        "dual",
+        "k2"
+      ],
+      "targets": {
+        "dual": {
+          "node": "276",
+          "input": "sampler_name"
+        },
+        "k2": {
+          "node": "563",
+          "input": "sampler_name"
+        }
+      },
+      "lookup": [
+        "276",
+        "sampler_name"
+      ]
+    },
+    {
+      "key": "k2_scheduler",
+      "label": "K2 调度器",
+      "type": "select",
+      "node": "276",
+      "input": "scheduler",
+      "section": "K2 采样",
+      "variants": [
+        "dual",
+        "k2"
+      ],
+      "targets": {
+        "dual": {
+          "node": "276",
+          "input": "scheduler"
+        },
+        "k2": {
+          "node": "563",
+          "input": "scheduler"
+        }
+      },
+      "lookup": [
+        "276",
+        "scheduler"
+      ]
+    },
+    {
+      "key": "k2_denoise",
+      "label": "K2 降噪",
+      "type": "float",
+      "node": "563",
+      "input": "denoise",
+      "section": "K2 采样",
+      "variants": [
+        "k2"
+      ],
+      "min": 0,
+      "max": 1,
+      "step": 0.01
+    },
+    {
+      "key": "k2_start_step",
+      "label": "K2 起始步",
+      "type": "int",
+      "node": "276",
+      "input": "start_at_step",
+      "section": "K2 采样",
+      "variants": [
+        "dual"
+      ],
+      "min": 0,
+      "max": 10000
+    },
+    {
+      "key": "k2_end_step",
+      "label": "K2 结束步",
+      "type": "int",
+      "node": "276",
+      "input": "end_at_step",
+      "section": "K2 采样",
+      "variants": [
+        "dual"
+      ],
+      "min": 0,
+      "max": 10000
+    },
+    {
+      "key": "k2_add_noise",
+      "label": "K2 添加噪波",
+      "type": "select",
+      "node": "276",
+      "input": "add_noise",
+      "section": "K2 采样",
+      "variants": [
+        "dual"
+      ],
+      "lookup": [
+        "276",
+        "add_noise"
+      ]
+    },
+    {
+      "key": "k2_leftover_noise",
+      "label": "K2 返回剩余噪波",
+      "type": "select",
+      "node": "276",
+      "input": "return_with_leftover_noise",
+      "section": "K2 采样",
+      "variants": [
+        "dual"
+      ],
+      "lookup": [
+        "276",
+        "return_with_leftover_noise"
+      ]
+    },
+    {
+      "key": "save_k2",
+      "label": "双采：保存 K2 成片",
+      "type": "bool",
+      "node": "549",
+      "input": "value",
+      "section": "保存",
+      "variants": [
+        "dual"
+      ]
+    },
+    {
+      "key": "save_moss_extra",
+      "label": "双采：另存 MOSS",
+      "type": "bool",
+      "node": "550",
+      "input": "value",
+      "section": "保存",
+      "variants": [
+        "dual"
+      ]
+    },
+    {
+      "key": "save_k2_prefix",
+      "label": "双采 K2 文件名前缀",
+      "type": "text",
+      "node": "54",
+      "input": "filename_prefix",
+      "section": "保存",
+      "variants": [
+        "dual"
+      ]
+    },
+    {
+      "key": "save_moss_prefix",
+      "label": "双采另存 MOSS 文件名前缀",
+      "type": "text",
+      "node": "302",
+      "input": "filename_prefix",
+      "section": "保存",
+      "variants": [
+        "dual"
+      ]
+    },
+    {
+      "key": "moss_save",
+      "label": "MOSS 单采：保存图片",
+      "type": "bool",
+      "node": "547",
+      "input": "value",
+      "section": "保存",
+      "variants": [
+        "moss"
+      ]
+    },
+    {
+      "key": "moss_save_prefix",
+      "label": "MOSS 单采文件名前缀",
+      "type": "text",
+      "node": "559",
+      "input": "filename_prefix",
+      "section": "保存",
+      "variants": [
+        "moss"
+      ]
+    },
+    {
+      "key": "k2_save",
+      "label": "K2 单采：保存图片",
+      "type": "bool",
+      "node": "548",
+      "input": "value",
+      "section": "保存",
+      "variants": [
+        "k2"
+      ]
+    },
+    {
+      "key": "k2_save_prefix",
+      "label": "K2 单采文件名前缀",
+      "type": "text",
+      "node": "567",
+      "input": "filename_prefix",
+      "section": "保存",
+      "variants": [
+        "k2"
+      ]
+    }
+  ],
+  "defaults": {
+    "positive": "",
+    "quality_prefix": "",
+    "run_mode": "dual",
+    "aspect_ratio": "9:16 (Portrait Widescreen)",
+    "megapixels": 2,
+    "multiple": 16,
+    "batch": 1,
+    "moss_unet": "moss\\moss_image_sft_int8_convrot.safetensors",
+    "moss_unet_dtype": "default",
+    "moss_clip": "qwen3.5_9b_int8_convrot.safetensors",
+    "moss_clip_type": "moss_image",
+    "moss_clip_device": "default",
+    "moss_vae": "MOSS-Image\\flux2-vae_small.safetensors",
+    "k2_unet": "Krea2\\RedCraft2-Krea2RedMix2.1-Int8-Convrot.safetensors",
+    "k2_unet_dtype": "default",
+    "k2_clip": "qwen3vl_4b_int8_convrot.safetensors",
+    "k2_clip_type": "krea2",
+    "k2_clip_device": "default",
+    "k2_vae": "qwen_image_vae.safetensors",
+    "moss_steps": 12,
+    "moss_cfg": 1,
+    "moss_sampler": "euler",
+    "moss_scheduler": "simple",
+    "moss_denoise": 1,
+    "slg_double_layers": "",
+    "slg_single_layers": "22",
+    "slg_start_percent": 0,
+    "slg_end_percent": 0.5,
+    "k2_steps": 8,
+    "k2_cfg": 1,
+    "k2_sampler": "euler",
+    "k2_scheduler": "sgm_uniform",
+    "k2_denoise": 1,
+    "k2_start_step": 5,
+    "k2_end_step": 10,
+    "k2_add_noise": "enable",
+    "k2_leftover_noise": "disable",
+    "save_k2": true,
+    "save_moss_extra": false,
+    "save_k2_prefix": "MIMI!-双采-K2-%date:yyyyMMddhhmmss%",
+    "save_moss_prefix": "MIMI!-双采-MOSS-%date:yyyyMMddhhmmss%",
+    "moss_save": true,
+    "moss_save_prefix": "MIMI!-单采-MOSS-%date:yyyyMMddhhmmss%",
+    "k2_save": true,
+    "k2_save_prefix": "MIMI!-单采-K2-%date:yyyyMMddhhmmss%"
+  }
+}

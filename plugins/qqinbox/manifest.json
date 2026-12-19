@@ -1,6 +1,6 @@
 {
   "id": "qqinbox",
-  "name": "群聊采集箱",
+  "name": "群聊采集箱（AstrBot 版）",
   "version": "1.0.0",
   "api": 2,
   "description": "按需接收 AstrBot 指定群新素材，逐项复核、添加例图、选择资源库。",

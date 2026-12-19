@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-src 'self'; font-src 'self' data:; base-uri 'none'; form-action 'self'; object-src 'none'">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>群聊采集器 · 独立版 · Bridge Studio</title>
+<link rel="stylesheet" href="./app.css">
+<script defer src="/static/bridge-sdk.js"></script>
+<script defer src="./logic.js"></script>
+<script defer src="./app.js"></script>
+</head><body>
+<main id="app">
+  <header class="top">
+    <div class="title">
+      <h1>群聊采集器 <span class="badge">试验版</span></h1>
+      <p class="muted">独立版 · 本机 QCE / OneBot 只读采集 · 与画风档案库、收藏与标记、出图联动</p>
+    </div>
+    <div class="actions">
+      <span id="statusPill" class="pill">检查中</span>
+      <button id="refreshBtn" type="button">刷新</button>
+      <button id="settingsBtn" type="button">设置</button>
+      <select id="startMode" aria-label="采集范围">
+        <option value="incremental">增量</option>
+        <option value="days:3">最近 3 天</option>
+        <option value="days:7">最近 7 天</option>
+        <option value="days:30">最近 30 天</option>
+        <option value="month">本月全量</option>
+        <option value="recheck">重查已有元数据</option>
+      </select>
+      <button id="startBtn" type="button" class="accent">开始采集</button>
+      <button id="cancelBtn" type="button" hidden>取消任务</button>
+    </div>
+  </header>
+  <div id="notices" role="status" aria-live="polite"></div>
+  <section id="capNotice" class="panel warn" hidden></section>
+  <section id="jobBox" class="panel" hidden>
+    <div class="row"><strong id="jobPhase"></strong><span id="jobCounts" class="muted"></span></div>
+    <details><summary>采集日志</summary><pre id="jobLogs"></pre></details>
+  </section>
+  <nav class="tabs" role="tablist" aria-label="视图">
+    <button type="button" data-tab="gallery" class="on">图库</button>
+    <button type="button" data-tab="favorites">收藏</button>
+    <button type="button" data-tab="bookmarks">书签</button>
+    <button type="button" data-tab="prompts">提示词</button>
+    <button type="button" data-tab="workflows">工作流</button>
+    <button type="button" data-tab="recipes">配方</button>
+    <button type="button" data-tab="stats">统计</button>
+    <button type="button" data-tab="trash">待删 <span id="trashCount" class="muted"></span></button>
+  </nav>
+
+  <section id="viewGallery" class="view">
+    <div class="toolbar">
+      <select id="groupFilter" aria-label="按群筛选"><option value="">全部群</option></select>
+      <input id="searchInput" type="search" placeholder="搜索提示词 / 发送者 / LoRA / 文件名" aria-label="搜索">
+      <select id="sourceFilter" aria-label="来源"><option value="">全部来源</option></select>
+      <select id="modelFilter" aria-label="底模"><option value="">全部底模</option></select>
+      <select id="loraFilter" aria-label="LoRA"><option value="">全部 LoRA</option></select>
+      <select id="sortSelect" aria-label="排序">
+        <option value="latest">最新优先</option><option value="oldest">最早优先</option>
+        <option value="size">大小优先</option><option value="random">随机</option>
+      </select>
+      <label>从 <input id="fromInput" type="date"></label>
+      <label>到 <input id="toInput" type="date"></label>
+      <label class="check"><input id="maskToggle" type="checkbox"> 遮罩敏感图</label>
+      <label class="check"><input id="badgeToggle" type="checkbox"> 常显徽标</label>
+      <button id="clearFilters" type="button">清空筛选</button>
+      <button id="batchToggle" type="button">批量</button>
+    </div>
+    <div id="batchBar" class="batchbar" hidden>
+      <span id="batchCount">已选 0 张</span>
+      <button id="batchFavOn" type="button">收藏</button>
+      <button id="batchFavOff" type="button">取消收藏</button>
+      <button id="batchBmOn" type="button">加书签</button>
+      <button id="batchBmOff" type="button">取消书签</button>
+      <button id="batchCopy" type="button">复制配方</button>
+      <button id="batchDelete" type="button" class="danger">移入待删</button>
+      <button id="batchExit" type="button">退出批量</button>
+    </div>
+    <div id="galleryInfo" class="muted"></div>
+    <div id="grid" class="grid"></div>
+    <div class="pager" id="galleryPager">
+      <button id="prevBtn" type="button">上一页</button>
+      <span id="pageInfo" class="muted"></span>
+      <button id="nextBtn" type="button">下一页</button>
+    </div>
+  </section>
+
+  <section id="viewPrompts" class="view" hidden>
+    <div class="toolbar">
+      <input id="promptSearch" type="search" placeholder="搜索提示词正文 / 发送者 / 群号" aria-label="搜索提示词">
+      <button id="promptSearchBtn" type="button">搜索</button>
+      <button id="importBtn" type="button">手动导入</button>
+    </div>
+    <div id="promptList" class="cards"></div>
+    <div class="pager"><button id="promptPrev" type="button">上一页</button><span id="promptPage" class="muted"></span><button id="promptNext" type="button">下一页</button></div>
+  </section>
+
+  <section id="viewWorkflows" class="view" hidden>
+    <div class="toolbar">
+      <input id="workflowSearch" type="search" placeholder="搜索工作流标题 / 正文 / 发送者" aria-label="搜索工作流">
+      <button id="workflowSearchBtn" type="button">搜索</button>
+      <button id="importWorkflowBtn" type="button">手动导入</button>
+    </div>
+    <div id="workflowList" class="cards"></div>
+    <div class="pager"><button id="workflowPrev" type="button">上一页</button><span id="workflowPage" class="muted"></span><button id="workflowNext" type="button">下一页</button></div>
+  </section>
+
+  <section id="viewRecipes" class="view" hidden>
+    <div class="toolbar">
+      <span class="muted">按底模 + LoRA 组合聚合当前图库</span>
+      <button id="recipesRefresh" type="button">刷新</button>
+    </div>
+    <div id="recipesList" class="cards"></div>
+  </section>
+
+  <section id="viewStats" class="view" hidden>
+    <div id="statsBox" class="cards"></div>
+  </section>
+
+  <section id="viewTrash" class="view" hidden>
+    <div class="toolbar"><span class="muted">移入待删箱的图片可恢复；原图文件保存在状态目录的 trash 下。</span><button id="trashRefresh" type="button">刷新</button></div>
+    <div id="trashList" class="cards"></div>
+  </section>
+</main>
+
+<dialog id="lightbox" class="lb">
+  <div class="lb-head">
+    <button id="lbPrev" type="button">← 上一张</button>
+    <strong id="lbCaption"></strong>
+    <button id="lbNext" type="button">下一张 →</button>
+    <button id="lbClose" type="button">关闭</button>
+  </div>
+  <div class="lb-body">
+    <div class="lb-image"><img id="lbImg" alt="原图预览"><div id="lbMask" class="lb-mask" hidden>敏感群图片 · 点击显示</div></div>
+    <aside class="lb-side">
+      <div id="lbActions" class="actions wrap"></div>
+      <div id="lbMeta"></div>
+      <details id="lbSimilarBox" hidden><summary>相似配方</summary><div id="lbSimilar"></div></details>
+    </aside>
+  </div>
+</dialog>
+
+<dialog id="settingsDialog" class="dlg">
+  <h2>采集器设置</h2>
+  <div class="form-grid">
+    <label>QCE 地址 <input id="cfgQceUrl" type="url" placeholder="http://127.0.0.1:40653"></label>
+    <label>OneBot 地址 <input id="cfgOnebotUrl" type="url" placeholder="http://127.0.0.1:3000"></label>
+    <label class="wide">QCE token 文件路径 <input id="cfgTokenFile" type="text" placeholder="~/.qq-chat-exporter/security.json"></label>
+    <label class="check"><input id="cfgAuto" type="checkbox"> 自动增量</label>
+    <label>自动间隔（分钟） <input id="cfgInterval" type="number" min="5" max="1440" value="30"></label>
+    <label class="check"><input id="cfgCollectWorkflows" type="checkbox"> 收集工作流（图片内嵌 + 文本 JSON）</label>
+    <label class="check"><input id="cfgCollectPrompts" type="checkbox"> 收集零散提示词（调用 intake 文本识别）</label>
+    <label class="wide">提示词关键词（逗号分隔，文本以「关键词:」开头时强制收录） <input id="cfgKeywords" type="text"></label>
+    <label class="wide">一键跑图默认工作流 <select id="cfgRunWorkflow"><option value="">（未选择）</option></select></label>
+  </div>
+  <div class="row"><strong>QQ 群</strong><button id="addGroupBtn" type="button">＋ 添加群</button></div>
+  <div id="cfgGroups" class="groups"></div>
+  <p class="muted">只保存 token 文件路径，不保存 token 内容；QCE / OneBot 地址只允许本机回环。群号只填数字。</p>
+  <p id="settingsStatus" class="muted" role="status"></p>
+  <div class="dlg-actions"><button id="saveConfigBtn" type="button" class="accent">保存设置</button><button id="settingsCloseBtn" type="button">关闭</button></div>
+</dialog>
+
+<dialog id="ingestDialog" class="dlg">
+  <h2 id="ingestTitle">快捷入库</h2>
+  <div class="form-grid">
+    <label class="wide">正向提示词 <textarea id="ingestPositive" rows="4"></textarea></label>
+    <label class="wide">负向提示词 <textarea id="ingestNegative" rows="2"></textarea></label>
+    <label>模型 <input id="ingestModel" type="text"></label>
+    <label>画风名（slug） <input id="ingestSlug" type="text"></label>
+    <label class="wide">标签（逗号分隔） <input id="ingestTags" type="text"></label>
+    <div class="wide muted" id="ingestLoraInfo"></div>
+    <div class="wide" id="ingestTargets"></div>
+    <label class="check"><input id="ingestKeep" type="checkbox" checked> 同时保存原图（intake 复核有生成数据时）</label>
+  </div>
+  <p id="ingestStatus" class="muted" role="status"></p>
+  <div class="dlg-actions"><button id="ingestConfirm" type="button" class="accent">确认入库</button><button id="ingestClose" type="button">取消</button></div>
+</dialog>
+
+<dialog id="runDialog" class="dlg">
+  <h2>一键跑图</h2>
+  <div class="form-grid">
+    <label class="wide">目标工作流 <select id="runWorkflow"></select></label>
+    <p class="wide muted" id="runNote"></p>
+    <label class="wide">正向提示词 <textarea id="runPositive" rows="3"></textarea></label>
+    <label class="wide">负向提示词 <textarea id="runNegative" rows="2"></textarea></label>
+    <label>种子 <select id="runSeed"><option value="keep">沿用原图种子</option><option value="random">随机种子</option><option value="none">不覆盖（用工作流默认）</option></select></label>
+  </div>
+  <p class="muted">只向目标工作流可映射的字段填值；不还原原图底模、LoRA 栈和采样参数。需要 ComfyUI 正在运行。</p>
+  <p id="runStatus" class="muted" role="status"></p>
+  <div class="dlg-actions"><button id="runConfirm" type="button" class="accent">提交到 ComfyUI</button><button id="runClose" type="button">取消</button></div>
+</dialog>
+
+<dialog id="importDialog" class="dlg">
+  <h2>手动导入</h2>
+  <div class="form-grid">
+    <label>类型 <select id="importKind"><option value="prompt">提示词</option><option value="workflow">ComfyUI 工作流 JSON</option></select></label>
+    <label class="wide">内容 <textarea id="importText" rows="8" placeholder="粘贴提示词正文，或完整的 ComfyUI workflow / prompt JSON"></textarea></label>
+  </div>
+  <p id="importStatus" class="muted" role="status"></p>
+  <div class="dlg-actions"><button id="importConfirm" type="button" class="accent">导入</button><button id="importClose" type="button">取消</button></div>
+</dialog>
+
+<dialog id="extractorDialog" class="dlg">
+  <h2>保存到抽取器</h2>
+  <div class="form-grid">
+    <label class="wide">目标提示词库 <select id="extractorLib"></select></label>
+  </div>
+  <p class="muted">只保存正向提示词正文到所选抽取器库。</p>
+  <p id="extractorStatus" class="muted" role="status"></p>
+  <div class="dlg-actions"><button id="extractorConfirm" type="button" class="accent">保存</button><button id="extractorClose" type="button">取消</button></div>
+</dialog>
+
+<dialog id="textDialog" class="dlg wide">
+  <h2 id="textTitle">详情</h2>
+  <pre id="textPre" class="textpre"></pre>
+  <p id="textStatus" class="muted" role="status"></p>
+  <div class="dlg-actions" id="textActions">
+    <button id="textCopy" type="button">复制正文</button>
+    <button id="textDownload" type="button" hidden>下载 JSON</button>
+    <button id="textIngest" type="button" class="accent" hidden>快捷入库</button>
+    <button id="textExtractor" type="button" hidden>保存到抽取器</button>
+    <button id="textDelete" type="button" class="danger">删除候选</button>
+    <button id="textClose" type="button">关闭</button>
+  </div>
+</dialog>
+</body></html>

@@ -6,16 +6,34 @@ function setField(el,value){
   else el.value = value ?? '';
 }
 function draft(){
+  if(typeof syncActiveLoraDraft==='function') syncActiveLoraDraft();
   return {positive:$('#positive').value, negative:$('#negative').value,
     fields:[...document.querySelectorAll('#params [data-k]')].map(el=>[el.dataset.k, el.type==='checkbox'?el.checked:el.value]),
-    target:state.loraTarget, stack:state.loraDirty ? structuredClone(state.loraStack) : null};
+    target:state.loraTarget, stack:state.loraDirty ? structuredClone(state.loraStack) : null,
+    loraActiveKey:state.loraActiveKey || null,
+    loraDrafts:state.loraDrafts ? structuredClone(state.loraDrafts) : null};
 }
 function keepDraft(){ if(state.wf && state.detail) drafts.set(state.wf,draft()); }
 function applyDraft(data){
   $('#positive').value=data.positive;
   $('#negative').value=data.negative;
   for(const [key,val] of data.fields){ const el=fieldFor(key); if(el) setField(el,val); }
-  if(data.stack && data.target===state.loraTarget && state.loraStack){state.loraStack=structuredClone(data.stack);state.loraDirty=true;renderLoraEditor();}
+  if(typeof applyVariantVisibility==='function' && state.detail) applyVariantVisibility(state.detail);
+  if(data.loraDrafts && state.loraDrafts && state.loraDetail===state.detail){
+    for(const [key,dr] of Object.entries(data.loraDrafts)){
+      if(!state.loraDrafts[key] || !dr || !Array.isArray(dr.stack)) continue;
+      state.loraDrafts[key].stack=structuredClone(dr.stack);
+      state.loraDrafts[key].dirty=!!dr.dirty;
+    }
+    const visible=typeof visibleLoraFields==='function' ? visibleLoraFields(state.detail) : [];
+    const want=visible.find(f=>f.key===data.loraActiveKey) || visible[0];
+    if(want && typeof activateLoraField==='function'){
+      state.loraActiveKey=null; state.loraStack=null; state.loraDirty=false; state.loraTarget=null;
+      activateLoraField(want.key, state.detail);
+    }
+  }else if(data.stack && data.target===state.loraTarget && state.loraStack){
+    state.loraStack=structuredClone(data.stack);state.loraDirty=true;renderLoraEditor();
+  }
 }
 function restoreDraft(id){
   if(drafts.has(id)) applyDraft(drafts.get(id));
@@ -145,10 +163,11 @@ function receiveLora(source,data){
      !frame.contentDocument || frame.contentDocument.URL!==location.origin+path) return;
   const generation=panels.generation(), workflow=state.wf;
   const field=draftLoraField(state.detail);
+  const variant=typeof currentVariant==='function' ? currentVariant(state.detail) : undefined;
   const reply=message=>source.postMessage(message,location.origin);
   let error='';
   if(!workflow || state.loading || state.sending || state.detail?.id!==workflow) error='请先在创作台选定工作流';
-  else if(!field || !Array.isArray(state.loraStack) || state.loraTarget!==loraTarget(field)) error='当前工作流缺少唯一可用的 LoRA 映射';
+  else if(!field || !Array.isArray(state.loraStack) || state.loraTarget!==loraTarget(field, variant)) error='当前工作流缺少唯一可用的 LoRA 映射';
   else if(field.lora_model_only) error='原生节点不支持 CLIP 权重，请使用双路加载器';
   if(data.type==='bridge.lora.request'){
     loraTicket=null;

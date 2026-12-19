@@ -283,33 +283,26 @@ def _resolve(args) -> int:
     # 复用 API 的 resolve 逻辑
     from agentbridge import registry, workflow_store
     spec = registry.get(args.id)
-    graph = registry.load_graph(spec)
-    importer._apply_remaps(graph, data)
+    graphs, default_variant = importer.resolved_graphs(spec, data)
+    if args.filter_missing_lora:
+        for g in graphs.values():
+            importer.filter_missing_lora_graph(g, data)
+    default_graph = graphs.get(default_variant) or next(iter(graphs.values()))
 
-    def mutate(g):
-        g.clear()
-        g.update(graph)
-        if args.filter_missing_lora:
-            for st in (data.get("lora") or {}).get("stacks") or []:
-                if st.get("bypassed") or st.get("format") == "power":
-                    continue
-                node = g.get(str(st.get("node")) or "")
-                if not node:
-                    continue
-                ins = node.get("inputs") or {}
-                raw = ins.get("loras")
-                entries = raw.get("__value__") if isinstance(raw, dict) else raw
-                if not isinstance(entries, list):
-                    continue
-                keep = []
-                for idx, e in enumerate(entries):
-                    item = (st.get("items") or [])[idx] if idx < len(st.get("items") or []) else {}
-                    if item.get("active", True) and item.get("status") == "missing":
-                        continue
-                    keep.append(e)
-                ins["loras"] = {"__value__": keep} if isinstance(raw, dict) else keep
+    def make_mutator(source):
+        def mutate(g):
+            g.clear()
+            g.update(source)
+        return mutate
 
-    res = workflow_store.mutate(args.id, "resolve_assets", mutate_graph=mutate)
+    variant_mutators = {
+        str(vid): make_mutator(g) for vid, g in graphs.items()
+        if vid is not None and vid != default_variant
+    } or None
+    res = workflow_store.mutate(
+        args.id, "resolve_assets", mutate_graph=make_mutator(default_graph),
+        mutate_variant_graphs=variant_mutators,
+    )
     return _emit(args, {"applied": True, "backup": res.get("backup")})
 
 

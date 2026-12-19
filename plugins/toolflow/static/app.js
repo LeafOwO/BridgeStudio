@@ -127,9 +127,9 @@
     const p = a.prompts || {};
     const rows = [];
     ["positive", "negative"].forEach((role) => {
-      ((p[role] || {}).sources || []).forEach((s) => rows.push({ role, ...s }));
+      ((p[role] || {}).sources || []).forEach((s) => { if (!s.zeroed) rows.push({ role, ...s }); });
     });
-    (p.others || []).forEach((s) => rows.push({ role: "other", ...s }));
+    (p.others || []).forEach((s) => { if (!s.zeroed) rows.push({ role: "other", ...s }); });
     (p.bypassed_sources || []).forEach((s) => rows.push({ role: "bypassed", ...s }));
     const table = el("table");
     table.innerHTML = "<thead><tr><th>角色</th><th>节点</th><th>标题</th><th>长度</th><th></th></tr></thead>";
@@ -176,6 +176,38 @@
       row.appendChild(pill("composed " + p.composed_text.length + " 字"));
       row.appendChild(b);
       host.appendChild(row);
+    }
+  }
+
+  function renderFields(a) {
+    const host = $("field-table");
+    host.innerHTML = "";
+    if (!a) return;
+    const p = a.prompts || {};
+    const fields = (p.fields || []).filter((f) => f && f.key && !f.hidden);
+    const hidden = p.hidden || [];
+    if (!fields.length) {
+      host.appendChild(el("div", "hint", "没有可推断的字段" + (hidden.length ? "（已隐藏 " + hidden.length + " 个不可调项）" : "")));
+      return;
+    }
+    const table = el("table");
+    table.innerHTML = "<thead><tr><th>字段</th><th>类型</th><th>节点/输入</th><th>标签</th></tr></thead>";
+    const tb = el("tbody");
+    fields.forEach((f) => {
+      const tr = el("tr");
+      tr.appendChild(el("td", "", String(f.key)));
+      tr.appendChild(el("td", "", String(f.type || "text")));
+      tr.appendChild(el("td", "", String(f.node ?? "") + "." + String(f.input ?? "")));
+      tr.appendChild(el("td", "", String(f.label || "")));
+      tb.appendChild(tr);
+    });
+    table.appendChild(tb);
+    host.appendChild(table);
+    if (hidden.length) {
+      const note = el("div", "hint", "已隐藏 " + hidden.length + " 个不可调项：" +
+        hidden.slice(0, 6).map((h) => (h.title || h.class_type || h.node || "") + "（" + (h.reason || "hidden") + "）").join("、") +
+        (hidden.length > 6 ? " 等" : ""));
+      host.appendChild(note);
     }
   }
 
@@ -235,8 +267,11 @@
     $("imp-summary").textContent =
       "格式 " + (a.source_format || "?") + " · 节点 " + ((a.source || {}).nodes || "?") +
       " · 采样器 " + ((a.samplers || []).join(",") || "无") +
+      " · 可调字段 " + ((p.fields || []).length) +
+      " · 已隐藏不可调项 " + ((p.hidden || []).length) +
       " · LoRA 栈 " + ((a.lora || {}).stacks || []).length +
       " · 资产缺失 " + (a.assets || []).filter((x) => x.status === "missing").length;
+    renderFields(a);
     renderPromptTable(a);
     renderLora(a);
     renderAssets(a);
@@ -263,7 +298,7 @@
         " · 提示词片段 " + n(a.prompt_count, 0) +
         (state.readOnly ? " · 写权限未解锁，不展示明细" : "");
     }
-    ["prompt-table", "lora-table", "asset-table", "recipes"].forEach((id) => {
+    ["field-table", "prompt-table", "lora-table", "asset-table", "recipes"].forEach((id) => {
       const node = $(id);
       if (node) node.innerHTML = "";
     });

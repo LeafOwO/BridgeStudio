@@ -366,3 +366,20 @@ test('inspector never replaces unknown existing tags after a failed detail read'
   assert.deepEqual(h.sent.map(x=>x.action),['scan','import','asset']);
   assert.equal(h.st.receipt.tags_ready,false);
 });
+
+test('draft restores variant visibility and untouched variant defaults',()=>{
+  const h=editHarness();
+  const mk=key=>{const el=h.el('f_'+key);el.dataset={k:key,fkey:key};el.type='text';el.hidden=false;el.value='';el.querySelector=()=>el;h.fields.push(el);return el;};
+  const mode=mk('run_mode'), seed=mk('seed'), moss=mk('moss_only'), dual=mk('dual_only');
+  mode.value='dual';seed.value='10';moss.value='m';dual.value='d';
+  h.context.state.detail={id:'demo',prompt_slot:'positive',variant_field:'run_mode',fields:[
+    {key:'run_mode',type:'select',choices:[{value:'dual',label:'D'},{value:'moss',label:'M'}]},
+    {key:'seed',type:'int',default:10,variant_defaults:{dual:10,moss:20}},
+    {key:'moss_only',type:'text',variants:['moss'],default:'m'},
+    {key:'dual_only',type:'text',variants:['dual'],default:'d'},
+  ]};
+  h.run("applyDraft({positive:'p',negative:'',fields:[['run_mode','moss']],stack:null,target:null,loraDrafts:null})");
+  assert.equal(moss.hidden,false);assert.equal(dual.hidden,true);assert.equal(seed.value,'20');
+  const p=h.run('collectParams()');
+  assert.equal(p.run_mode,'moss');assert.equal(p.seed,'20');assert.equal(p.moss_only,'m');assert.equal(p.dual_only,undefined);
+});

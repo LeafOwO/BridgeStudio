@@ -145,6 +145,19 @@ class Annotations(unittest.TestCase):
         with self.assertRaises(self.error):
             self.cap('query', keys=[ITEM]*101)
 
+    def test_qqcollect_source_type(self):
+        key = {'type': 'qqcollect', 'id': '["12345678","' + 'a' * 32 + '"]'}
+        row = self.cap('update', **key, favorite=True, color='green', tags=['群聊'])
+        self.assertEqual(row['type'], 'qqcollect')
+        self.assertTrue(row['favorite'])
+        rows = self.cap('query', type='qqcollect', favorite=True)
+        self.assertEqual((rows['total'], rows['items'][0]['id']), (1, key['id']))
+        for bad in ({'type': 'qqcollect', 'id': '["only-one"]'}, {'type': 'qqcollect', 'id': 'bad'}):
+            with self.assertRaises(self.error):
+                self.cap('update', favorite=True, **bad)
+        self.cap('update', **key, favorite=False, color='', tags=[])
+        self.assertEqual(self.cap('query', type='qqcollect')['total'], 0)
+
     def test_one_shot_redaction_and_revision(self):
         with loopback() as (base, calls):
             first = self.save(base+'/v1/', key=SECRET)

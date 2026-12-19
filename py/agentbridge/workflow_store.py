@@ -353,6 +353,48 @@ def resolve_graph(spec: dict) -> Path:
     return p
 
 
+def _variant_relative_names(spec: dict, spec_path: Path, default_graph: Path,
+                            new_id: str | None = None) -> dict[str, str]:
+    """返回每个变体相对 spec 目录的文件名；new_id 用于重命名/复制时生成新前缀。"""
+    out: dict[str, str] = {}
+    old_id = str(spec.get("id") or "")
+    for vid, vp in _variant_graph_paths(spec, spec_path).items():
+        if vp == default_graph:
+            name = f"{new_id}.api.json" if new_id else vp.name
+        elif new_id:
+            old_name = vp.name
+            prefix = f"{old_id}."
+            if old_id and old_name.startswith(prefix) and old_name.endswith(".api.json"):
+                name = f"{new_id}." + old_name[len(prefix):]
+            else:
+                safe = re.sub(r"[^A-Za-z0-9_-]+", "_", str(vid))[:32] or "variant"
+                name = f"{new_id}.{safe}.api.json"
+        else:
+            name = vp.name
+        out[str(vid)] = name
+    return out
+
+
+def _variant_graph_paths(spec: dict, spec_path: Path) -> dict[str, Path]:
+    raw = spec.get("api_variants")
+    if not isinstance(raw, dict) or not raw:
+        return {}
+    base = _real(spec_path.parent)
+    root = _real(_wf_root())
+    out: dict[str, Path] = {}
+    for vid, rel in raw.items():
+        if not isinstance(rel, str) or not rel.strip():
+            continue
+        p = Path(rel)
+        if not p.is_absolute():
+            p = base / p
+        rp = _real(p)
+        if not (rp == base or rp.is_relative_to(base) or rp == root or rp.is_relative_to(root)):
+            raise CliError("path_denied", f"变体图形越出 workflows：{rp}")
+        out[str(vid)] = rp
+    return out
+
+
 # ------------------------------------------------------------------ 快照
 def _snapshot_locked(wf_id: str, reason: str, created_by: str = "",
                      created_paths: list[Path] | None = None,
@@ -378,6 +420,7 @@ def _snapshot_locked(wf_id: str, reason: str, created_by: str = "",
         "analysis_sha256": "",
         "src_paths": [],
         "src_entries": [],
+        "variant_entries": [],
     }
     if not layers and created_paths:
         manifest["spec_path"] = str(created_paths[0]) if len(created_paths) > 0 else ""
@@ -400,6 +443,21 @@ def _snapshot_locked(wf_id: str, reason: str, created_by: str = "",
         if graph_path and graph_path.is_file():
             manifest.update(api_path=str(graph_path), api_sha256=_sha256(graph_path))
             shutil.copy2(graph_path, bdir / "api.json")
+        try:
+            vpaths = _variant_graph_paths(spec, spec_path)
+        except CliError:
+            vpaths = {}
+        for vid, vp in vpaths.items():
+            if not vp.is_file() or (graph_path and vp == graph_path):
+                continue
+            vdir = bdir / "variants"
+            vdir.mkdir(parents=True, exist_ok=True)
+            backup_name = f"{len(manifest['variant_entries']):02d}__{vp.name}"
+            shutil.copy2(vp, vdir / backup_name)
+            manifest["variant_entries"].append({
+                "variant": vid, "target": str(vp),
+                "backup": f"variants/{backup_name}", "sha256": _sha256(vp),
+            })
         # _src / raw 旁路：custom 与根目录都以各自目录归属收集。同名文件不能互相覆盖，
         # 备份里用 `srcs/<序号>__<名字>` 存，manifest 记录原始目标路径。
         bases: list[Path] = []
@@ -439,7 +497,8 @@ def _snapshot_locked(wf_id: str, reason: str, created_by: str = "",
     return {"dir": str(bdir), "ts": bdir.name, **manifest}
 
 
-def _capture_paths_locked(wf_id: str, reason: str, paths: list[Path]) -> dict:
+def _capture_paths_locked(wf_id: str, reason: str, paths: list[Path],
+                          variant_targets: set[str] | None = None) -> dict:
     """给“即将被改写的具体文件”拍快照（restore 的 pre_restore）。
 
     跟 `_snapshot_locked` 的区别：这里按调用方给的目标路径记录，不假设
@@ -466,6 +525,7 @@ def _capture_paths_locked(wf_id: str, reason: str, paths: list[Path]) -> dict:
         "src_paths": [],
         "src_entries": [],
         "entries": [],
+        "variant_entries": [],
     }
     files_dir = bdir / "files"
     seen: set[str] = set()
@@ -487,6 +547,11 @@ def _capture_paths_locked(wf_id: str, reason: str, paths: list[Path]) -> dict:
             elif idx == 1:
                 manifest["api_sha256"] = entry["sha256"]
         manifest["entries"].append(entry)
+        if variant_targets and str(target) in variant_targets:
+            manifest["variant_entries"].append({
+                "variant": "", "target": str(target), "backup": entry.get("backup", ""),
+                "existed": entry.get("existed", True), "sha256": entry.get("sha256", ""),
+            })
     if len(paths) >= 1:
         manifest["spec_path"] = str(Path(paths[0]))
     if len(paths) >= 2:
@@ -564,6 +629,11 @@ def _restore_files_from_snapshot(snap: dict) -> None:
         target = Path(snap["api_path"])
         if target.parent.name != "_builtin":
             restore_one(api, target)
+    for entry in snap.get("variant_entries") or []:
+        src = bdir / str(entry.get("backup") or "")
+        target = Path(str(entry.get("target") or ""))
+        if entry.get("backup") and src.is_file() and target.parent.name != "_builtin":
+            restore_one(src, target)
     entries = snap.get("src_entries") or []
     if entries:
         for entry in entries:
@@ -607,8 +677,8 @@ def _validate_graph_shape(graph: Any) -> None:
 
 
 def mutate(wf_id: str, reason: str, *, mutate_spec: Callable | None = None,
-           mutate_graph: Callable | None = None, create: bool = False,
-           force: bool = False, api_filename: str | None = None,
+           mutate_graph: Callable | None = None, mutate_variant_graphs: dict[str, Callable] | None = None,
+           create: bool = False, force: bool = False, api_filename: str | None = None,
            backup: bool = True) -> dict:
     from . import registry
 
@@ -640,6 +710,25 @@ def mutate(wf_id: str, reason: str, *, mutate_spec: Callable | None = None,
                 if graph_path.is_file() and not new_graph.exists():
                     shutil.copy2(graph_path, new_graph)
                     created_paths.append(new_graph)
+                raw_variants = spec_data.get("api_variants")
+                if isinstance(raw_variants, dict) and raw_variants:
+                    src_dir = Path(spec_path).parent
+                    copied_variants = {}
+                    for vid, rel in raw_variants.items():
+                        if not isinstance(rel, str) or not rel.strip():
+                            continue
+                        rel_p = Path(rel)
+                        src_vp = (rel_p if rel_p.is_absolute() else src_dir / rel_p)
+                        dst_vp = custom / rel_p.name
+                        if src_vp.is_file() and not dst_vp.exists():
+                            shutil.copy2(src_vp, dst_vp)
+                            created_paths.append(dst_vp)
+                        copied_variants[str(vid)] = os.path.relpath(dst_vp, custom).replace("\\", "/")
+                    spec_data["api_variants"] = copied_variants
+                    if new_spec.is_file():
+                        disk_spec = _read_json(new_spec)
+                        disk_spec["api_variants"] = copied_variants
+                        _write_json(new_spec, disk_spec)
                 for base in (spec_path.parent, _wf_root()):
                     for src in sorted(Path(base).glob(f"_src_{wf_id}.*")):
                         if src.is_file() and not (custom / src.name).exists():
@@ -674,7 +763,22 @@ def mutate(wf_id: str, reason: str, *, mutate_spec: Callable | None = None,
             _validate_graph_shape(graph_data)
             spec_data["id"] = wf_id
             spec_data["api_file"] = os.path.relpath(graph_path, spec_path.parent).replace("\\", "/")
+            variant_writes: dict[Path, Any] = {}
+            if mutate_variant_graphs and isinstance(spec_data.get("api_variants"), dict):
+                vpaths = _variant_graph_paths(spec_data, spec_path)
+                for vid, fn in mutate_variant_graphs.items():
+                    vp = vpaths.get(str(vid))
+                    if vp is None:
+                        raise CliError(E_BAD_PARAM, f"工作流没有变体：{vid!r}")
+                    if vp == graph_path:
+                        continue
+                    vdata = _read_json(vp)
+                    fn(vdata)
+                    _validate_graph_shape(vdata)
+                    variant_writes[vp] = vdata
             _write_json(graph_path, graph_data)
+            for vp, vdata in variant_writes.items():
+                _write_json(vp, vdata)
             _write_json(spec_path, spec_data)
         except Exception:
             if created_paths:
@@ -798,6 +902,10 @@ def restore(wf_id: str, ts: str, *, target_layer: str = "auto") -> dict:
                     retarget[str(m["spec_path"])] = target_folder / f"{wf_id}.json"
                 if m.get("api_path"):
                     retarget[str(m["api_path"])] = target_folder / Path(str(m["api_path"])).name
+                for entry in m.get("variant_entries") or []:
+                    raw_target = str(entry.get("target") or "")
+                    if raw_target:
+                        retarget[raw_target] = target_folder / Path(raw_target).name
                 layer = requested
             analysis_root = config.state_dir("toolflow") / "analysis"
             for entry in captured_entries:
@@ -828,6 +936,8 @@ def restore(wf_id: str, ts: str, *, target_layer: str = "auto") -> dict:
             # written_layer 仍表示本次 restore 选择的目标层（面板/P2 O34 口径），
             # 不代表实际删除的文件所在层；字段语义保持不变。
             created = [Path(p) for p in (m.get("spec_path"), m.get("api_path")) if p]
+            created += [Path(str(e.get("target"))) for e in (m.get("variant_entries") or [])
+                        if e.get("target")]
             if not created:
                 created = [spec_target, api_target]
             for target in created:
@@ -862,6 +972,17 @@ def restore(wf_id: str, ts: str, *, target_layer: str = "auto") -> dict:
                         if not _within_workflows(target) or _in_builtin(target):
                             raise CliError("path_denied", f"备份旁路目标越界：{target}")
                         writes.append((target, src, ""))
+            for entry in m.get("variant_entries") or []:
+                backup = str(entry.get("backup") or "")
+                src = bdir / backup if backup else None
+                target = folder / Path(str(entry.get("target") or "")).name
+                if src is None or not src.is_file() or not target.name:
+                    continue
+                if not _within_workflows(target) or _in_builtin(target):
+                    raise CliError("path_denied", f"备份变体目标越界：{target}")
+                if target in deletes or any(t == target for t, _s, _h in writes):
+                    continue
+                writes.append((target, src, str(entry.get("sha256") or "")))
             if m.get("analysis_path") and (bdir / "analysis.json").is_file():
                 # 备份可能因 rename 换了 id 目录；analysis 跟着当前 wf_id 落位
                 writes.append(
@@ -873,7 +994,14 @@ def restore(wf_id: str, ts: str, *, target_layer: str = "auto") -> dict:
                 )
 
         capture_targets = list(deletes) + [target for target, _src, _sha in writes]
-        pre = _capture_paths_locked(wf_id, "pre_restore", capture_targets)
+        variant_names = {Path(str(e.get("target") or "")).name for e in (m.get("variant_entries") or [])
+                         if e.get("target")}
+        variant_targets = {
+            str(t) for t in capture_targets
+            if t.name in variant_names and t != spec_target and t != api_target
+        }
+        pre = _capture_paths_locked(wf_id, "pre_restore", capture_targets,
+                                    variant_targets=variant_targets)
         try:
             for target in deletes:
                 try:
@@ -957,6 +1085,16 @@ def delete(wf_id: str, *, scope: str = "effective", force_refs: bool = False) ->
                 pairs = [(spec, layer_dir / spec.name)]
                 if graph and graph.is_file():
                     pairs.append((graph, layer_dir / graph.name))
+                if graph is not None:
+                    try:
+                        for vp in _variant_graph_paths({**spec_data, "_file": str(spec)}, spec).values():
+                            if not vp.is_file() or vp == graph or _in_builtin(vp):
+                                continue
+                            if not _within(spec.parent, vp):
+                                continue
+                            pairs.append((vp, layer_dir / vp.name))
+                    except CliError:
+                        pass
                 # 旁路只按目录归属清理：custom 层的 `_src_`/raw 只从 custom 移，
                 # 根层的从根移。同一文件名在两个层各有一份时落到不同 staging 子目录，
                 # 不会互相覆盖。
@@ -1038,6 +1176,20 @@ def rename(wf_id: str, new_id: str, *, scope: str = "effective", force_refs: boo
                 new_graph = spec.parent / f"{new_id}.api.json"
                 _atomic_replace(spec, new_spec)
                 moved.append((new_spec, spec))
+                old_variants = _variant_graph_paths({**data, "_file": str(spec)}, spec)
+                new_variant_names = _variant_relative_names({**data, "_file": str(spec)}, spec, graph, new_id) \
+                    if old_variants else {}
+                new_variant_paths: dict[str, Path] = {}
+                for vid, old_path in old_variants.items():
+                    dst = spec.parent / new_variant_names[vid]
+                    new_variant_paths[vid] = dst
+                    if old_path == graph:
+                        continue
+                    if old_path.is_file():
+                        if dst.exists() and dst != old_path:
+                            raise CliError(E_WF_INVALID, f"目标变体文件已存在：{dst.name}")
+                        _atomic_replace(old_path, dst)
+                        moved.append((dst, old_path))
                 if graph.is_file():
                     _atomic_replace(graph, new_graph)
                     moved.append((new_graph, graph))
@@ -1051,6 +1203,11 @@ def rename(wf_id: str, new_id: str, *, scope: str = "effective", force_refs: boo
                 # 带新 id 的 spec 搬回旧名字。
                 data["id"] = new_id
                 data["api_file"] = os.path.relpath(new_graph, spec.parent).replace("\\", "/")
+                if old_variants:
+                    data["api_variants"] = {
+                        vid: os.path.relpath(new_variant_paths[vid], spec.parent).replace("\\", "/")
+                        for vid in old_variants
+                    }
                 _write_json(new_spec, data)
             def _rename_default(cfg):
                 if str(cfg.get("default_workflow") or "") == wf_id:
@@ -1109,6 +1266,26 @@ def copy(wf_id: str, new_id: str, name: str | None = None, force: bool = False) 
     new_spec["id"] = new_id
     if name:
         new_spec["name"] = name
+    source_variants: dict[str, Path] = {}
+    variant_copies: list[tuple[Path, str]] = []
+    try:
+        source_variants = _variant_graph_paths({**spec, "_file": str(layers[0]["path"])}, layers[0]["path"])
+    except CliError:
+        source_variants = {}
+    if source_variants:
+        new_names = _variant_relative_names(
+            {**spec, "_file": str(layers[0]["path"])}, layers[0]["path"], graph_path, new_id)
+        new_spec["api_variants"] = new_names
+        seen_targets = set()
+        for vid, src_vp in source_variants.items():
+            dst_name = new_names[vid]
+            if src_vp == graph_path:
+                continue
+            if dst_name in seen_targets:
+                raise CliError(E_WF_INVALID, f"变体目标文件名冲突：{dst_name}")
+            seen_targets.add(dst_name)
+            if src_vp.is_file():
+                variant_copies.append((src_vp, dst_name))
     res = mutate(
         new_id,
         "copy",
@@ -1118,11 +1295,36 @@ def copy(wf_id: str, new_id: str, name: str | None = None, force: bool = False) 
         force=force,
         api_filename=f"{new_id}.api.json",
     )
-    # 源画布 / raw 旁路复制（只迁 effective 层目录；目标跟着 res.spec_path 所在层）。
-    # 失败只记 warning，不回滚已提交的 copy。
     warnings = list(res.get("warnings") or [])
     src_dir = Path(layers[0]["path"]).parent
     dst_dir = Path(res["spec_path"]).parent
+    copied_variant_paths: list[Path] = []
+    try:
+        for src_vp, dst_name in variant_copies:
+            dst_vp = dst_dir / dst_name
+            _copy_into_place(src_vp, dst_vp)
+            copied_variant_paths.append(dst_vp)
+    except Exception:
+        for p in copied_variant_paths + [Path(res["spec_path"]), Path(res["api_path"])]:
+            with contextlib.suppress(OSError):
+                p.unlink()
+        registry.load_all(refresh=True)
+        raise
+    if copied_variant_paths and isinstance(res.get("backup"), dict) and res["backup"].get("dir"):
+        mf = Path(str(res["backup"]["dir"])) / "manifest.json"
+        if mf.is_file():
+            try:
+                mdata = _read_json(mf)
+                ve = mdata.setdefault("variant_entries", [])
+                for vp in copied_variant_paths:
+                    ve.append({"variant": "", "target": str(vp), "backup": "",
+                               "existed": True, "sha256": _sha256(vp)})
+                _write_json(mf, mdata)
+                res["backup"]["variant_entries"] = ve
+            except (OSError, ValueError):
+                warnings.append("复制备份未记录变体文件")
+    # 源画布 / raw 旁路复制（只迁 effective 层目录；目标跟着 res.spec_path 所在层）。
+    # 失败只记 warning，不回滚已提交的 copy。
     for src in _sidecar_paths(src_dir, wf_id=wf_id):
         dst = dst_dir / _renamed_sidecar(src.name, wf_id, new_id)
         try:

@@ -13,10 +13,21 @@
 
 ## 工作流在 Bridge Studio 里由什么组成
 
-- **描述文件** `workflows/<id>.json`：`id`、`name`、`description`、`api_file`、`prompt_slot`、`fields`、`defaults`、`checkpoint_hint` 等。
-- **图形文件** `<id>.api.json`：ComfyUI **API 格式**，顶层是 `{"节点id": {"class_type": "...", "inputs": {...}}}`。
+- **描述文件** `workflows/<id>.json`：`id`、`name`、`description`、`api_file`、`prompt_slot`、`fields`、`defaults`、`checkpoint_hint` 等；可选 `api_variants` + `variant_field` + `default_variant` 表示多模式图，`api_file` 为默认图。
+- **图形文件** `<id>.api.json`：ComfyUI **API 格式**，顶层是 `{"节点id": {"class_type": "...", "inputs": {...}}}`；多模式时另有 `api_variants` 指向的图形文件（命名如 `<id>.moss.api.json`，`load_all` 会自动跳过 `.api.` 文件不当作工作流描述）。
+- **字段扩展属性（0.21.5+）**：`section` 面板分组、`choices: [{value,label}]` 带标签下拉、`hidden` 不显示、`advanced` 收进高级折叠、`variants: [...]` 只在对应模式生效、`targets: {模式: {node,input}}` 同一字段在不同模式写入不同节点、`virtual: true` 仅本地选路不写图（如 `run_mode`）。
 - **目录优先级**：`workflows/_builtin/`（随包发布，升级会覆盖） < `workflows/`（用户层） < `workflows/custom/`（自定义覆盖层，优先级最高）。想改内置工作流时复制到 `custom/` 并保持同名 `id`，不要直接改 `_builtin` 里的文件。
-- 内置工作流位于 `workflows/_builtin/`，当前随包提供 `moss`、`anima`、`krea2` 三个最小文生图工作流；设置向导和本机扫描会把它作为「框架基础工作流」一并列出。
+- 内置工作流位于 `workflows/_builtin/`，当前随包提供 `moss`、`anima`、`krea2` 三个核心节点最小文生图工作流，以及 `mimi_moss_k2`（MIMI · MOSS+K2 日用整理版，去除个人 LoRA 信息，依赖 ComfyUI-KJNodes / ComfyUI-Easy-Use 并留下载地址）与 `mimi_moss_k2_native`（同功能全 ComfyUI 原生节点版，零自定义节点依赖）；设置向导和本机扫描会把它们作为「框架基础工作流」一并列出。
+
+## 节点兼容目录与多模式工作流（0.21.5+）
+
+- **节点兼容目录** `py/agentbridge/node_catalog.py` 随框架发布：登记第三方/前端/工具节点的来源包、`frontend`（不进入 API 图）、`hidden`（不当自动字段）、`output`（输出根）、`open_inputs` / `dynamic_inputs`（预检允许的动态输入）、`passthrough`（分析穿透）与 `zeroed`（条件置零）。目前已登记 MIMI 工作流涉及的 rgthree（Fast Groups Bypasser/Muter、Any Switch、Power Lora Loader、Image Comparer）、Easy-Use（anythingIndexSwitch、blocker、cleanGpuUsed）、ImpactInt、LoraManager、JoinStringMulti、ResolutionSelector、VRAMCleanup、SESQUI 等；新增第三方节点类型时优先在目录补充一条，而不是在各模块散落类名判断。
+- **前端分组节点**：`Fast Groups Bypasser/Muter (rgthree)` 只控制画布上其他节点的 bypass/mute，转换时跳过；`resolve_link` 对 bypass 节点做同类型输入透传。导入前请在 ComfyUI 中把分组开关切到目标状态，转换结果反映当前状态。
+- **输出可达性剪枝**：转换先从 `SaveImage`/`PreviewImage` 等输出节点反向收集可达节点，再生成 API 图；画布上孤立或被前端分组静音的辅助节点不会混入，也不会因其断链阻断导入。
+- **分析器字段推断**：穿透 `ConditioningZeroOut`/`ConditioningCombine`/`VRAMCleanup`/`easy blocker` 等节点；经过 `ConditioningZeroOut` 的负向词标记 `zeroed` 并隐藏（不生成 `negative` 字段）；识别 `ResolutionSelector`（`aspect_ratio`/`megapixels`/`multiple`）、多采样阶段（`moss_`/`k2_` 前缀）、UNet/CLIP/VAE 加载器、保存前缀、门开关与活跃 LoRA 栈字段；被旁路/静音或内部编号节点写入 `prompts.hidden` 供面板统计。
+- **多模式图**：`mimi_moss_k2` 与 `mimi_moss_k2_native` 都有 `dual`（双采）/`moss`（MOSS 单采）/`k2`（K2 单采）三张图，由虚拟字段 `run_mode` 选择；字段用 `variants` + `targets` 在不同模式指向对应采样器（如 `moss_steps` 双采指向节点 16、单采指向节点 555）。运行时 `registry.load_graph(spec, params)` 按所选变体加载图，`apply_values` 跳过非当前模式的默认值并拒绝显式传入的非当前模式字段。批量与工具台运行同样按变体加载。
+- **内置 MIMI 的两份规范版**：`mimi_moss_k2` 保留 ComfyUI-KJNodes 的 `JoinStringMulti` 与 ComfyUI-Easy-Use 的 `easy cleanGpuUsed` / `easy blocker` 保存门，描述与 `custom_nodes` 中附带下载地址（https://github.com/kijai/ComfyUI-KJNodes 、https://github.com/yolain/ComfyUI-Easy-Use ）；`mimi_moss_k2_native` 去掉全部自定义节点（`StringConcatenate` 替换提示词拼接、直接保存、无显存清理门），只使用 `nodes` / `comfy_extras` 核心节点。两份都不含任何个人 LoRA 名称、权重或触发词。
+- **验证要点**：对每个模式分别用 `comfyctl wf validate mimi_moss_k2 --params-file params.json` 与 `mimi_moss_k2_native`（`params.json` 带 `"run_mode": "dual|moss|k2"`）预检；检查 `comfyctl wf show <id>` 的字段与默认值；用工具台导入原始 UI 工作流时确认缺失类为 0、可调字段表与隐藏计数符合预期。
 
 ## 第一步：识别输入格式与节点依赖
 

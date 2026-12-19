@@ -129,6 +129,10 @@ try{
 
       <div class="card" id="loraCard" style="display:none">
         <h2>LoRA 权重 <span class="pill" id="loraCount"></span></h2>
+        <div class="row" id="loraStackBar" hidden>
+          <label class="f" for="loraStackSelect" id="loraStackName">LoRA 组</label>
+          <select id="loraStackSelect" hidden></select>
+        </div>
         <div id="loraMini"></div>
         <div class="row" style="margin-top:8px">
           <input id="loraAddSearch" placeholder="加一个：搜名字 / 标签">

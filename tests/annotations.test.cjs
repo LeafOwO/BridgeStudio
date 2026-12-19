@@ -360,3 +360,17 @@ test('late video lookup cannot replace a newer gallery search',async()=>{
   assert.equal($('#gal').children.length,0);assert.equal(p.mounts.length,0);
   assert.match($('#galMeta').textContent,/没有匹配/);
 });
+
+test('qqcollect source type is registered with scoped destination',()=>{
+  const {A,context}=client();
+  assert.equal(A.names.qqcollect,'群聊图库');
+  const id=A.key('12345678','a'.repeat(32));
+  const url=A.destination({type:'qqcollect',id,title:'never include'});
+  assert.equal(url,'/plugin/qqcollect/#annotation='+encodeURIComponent(JSON.stringify({type:'qqcollect',id})));
+  context.location.hash=url.slice(url.indexOf('#'));
+  const parsed=A.target();
+  assert.equal(parsed.type,'qqcollect');
+  assert.equal(parsed.id,id);
+  assert.equal(parsed.parts[0],'12345678');
+  assert.equal(parsed.parts[1],'a'.repeat(32));
+});

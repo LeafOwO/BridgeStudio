@@ -1,0 +1,10 @@
+{
+  "id": "qqcollect",
+  "name": "群聊采集器 · 独立版",
+  "version": "1.0.0",
+  "api": 2,
+  "min_framework_version": "0.21.5",
+  "entry": "plugin.py",
+  "description": "独立版群聊采集器（试验版）：读取本机 QCE/OneBot 收集带生成元数据的群图、提示词与工作流，支持快捷入库、收藏与一键跑图",
+  "author": "Bridge Studio"
+}

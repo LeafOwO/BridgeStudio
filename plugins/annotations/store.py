@@ -8,7 +8,7 @@ from pathlib import Path
 from agentbridge import sqlite_util
 from agentbridge.output import CliError
 
-TYPES = {'gallery', 'vault', 'upload', 'asset', 'intake-style', 'prompt', 'style', 'extractor', 'preset'}
+TYPES = {'gallery', 'vault', 'upload', 'asset', 'intake-style', 'prompt', 'style', 'extractor', 'preset', 'qqcollect'}
 NATIVE = {'gallery', 'extractor'}
 COLORS = {'', 'red', 'orange', 'green', 'blue', 'purple'}
 

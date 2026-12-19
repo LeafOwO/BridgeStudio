@@ -164,6 +164,11 @@ def _field(raw, role, value, default):
 def _bindings(spec, graph):
     defaults = spec.get('defaults', {})
     _require(isinstance(defaults, dict) and isinstance(spec.get('fields'), list))
+    has_variants = bool(registry.variants(spec)) or any(
+        isinstance(f, dict) and (f.get('virtual') or f.get('variants') or f.get('targets'))
+        for f in spec.get('fields') or []
+    )
+    _require(not has_variants, '该工作流包含运行模式或多变体字段，当前重抽功能暂不支持。')
     keys, locations, roles, bindings = set(), set(), set(), {}
     for raw in spec['fields']:
         _require(isinstance(raw, dict) and isinstance(raw.get('key'), str) and _KEY.fullmatch(raw['key']))

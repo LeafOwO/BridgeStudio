@@ -184,7 +184,7 @@ class HostTests(unittest.TestCase):
                 self.assertFalse(json.loads(response[2])['ok'])
         bundled = json.loads(self.server.api_workflows({})[2])['data']['workflows']
         self.assertEqual({w['id'] for w in bundled if w['source'] == 'builtin'},
-                         {'moss', 'anima', 'krea2'})
+                         {'moss', 'anima', 'krea2', 'mimi_moss_k2', 'mimi_moss_k2_native'})
 
     def test_preview_routes_require_session_and_accept_query_token(self):
         token = self.server._new_session('viewer')

@@ -157,6 +157,73 @@ class SetupFlowTests(unittest.TestCase):
         self.assertEqual(fields['pingpong']['type'], 'bool')
         self.assertEqual(fields['crf']['node'], '2')
 
+    def test_auto_fields_handles_zeroed_negative_and_resolution_selector(self):
+        graph = {
+            '1': {'class_type': 'KSampler', 'inputs': {
+                'positive': ['3', 0], 'negative': ['40', 0],
+                'seed': 1, 'steps': 20, 'cfg': 7.0,
+                'sampler_name': 'euler', 'scheduler': 'normal'}},
+            '3': {'class_type': 'CLIPTextEncode', 'inputs': {'text': 'sun'}},
+            '4': {'class_type': 'CLIPTextEncode', 'inputs': {'text': 'fog'}},
+            '40': {'class_type': 'VRAMCleanup', 'inputs': {
+                'anything': ['41', 0], 'model': ['50', 0]}},
+            '41': {'class_type': 'ConditioningZeroOut', 'inputs': {'conditioning': ['4', 0]}},
+            '50': {'class_type': 'CLIPLoader', 'inputs': {
+                'clip_name': 'qwen.safetensors', 'type': 'moss_image', 'device': 'default'}},
+            '20': {'class_type': 'ResolutionSelector', 'inputs': {
+                'aspect_ratio': '9:16 (Portrait Widescreen)', 'megapixels': 2, 'multiple': 16}},
+            '21': {'class_type': 'EmptyLatentImage', 'inputs': {
+                'width': ['20', 0], 'height': ['20', 1], 'batch_size': 1}},
+        }
+        auto = setup.auto_fields(graph)
+        fields = {f['key']: f for f in auto['fields']}
+        self.assertNotIn('negative', fields)
+        self.assertTrue(any('置零' in n for n in auto['notes']))
+        self.assertEqual((fields['aspect_ratio']['node'], fields['aspect_ratio']['type']),
+                         ('20', 'select'))
+        self.assertEqual(fields['megapixels']['type'], 'float')
+        self.assertEqual(fields['multiple']['type'], 'int')
+        self.assertNotIn('width', fields)
+
+    def test_auto_fields_resolves_joined_prompt_and_resolution_lookup(self):
+        graph = {
+            '1': {'class_type': 'KSampler', 'inputs': {
+                'positive': ['291', 0], 'negative': ['475', 0], 'latent_image': ['22', 0],
+                'seed': 1, 'steps': 12, 'cfg': 1.0,
+                'sampler_name': 'euler', 'scheduler': 'simple'}},
+            '76': {'class_type': 'PrimitiveStringMultiline', 'inputs': {'value': 'main prompt'},
+                   '_meta': {'title': '主提示词 / MOSS 与 K2 共用'}},
+            '293': {'class_type': 'PrimitiveStringMultiline', 'inputs': {'value': 'prefix'},
+                    '_meta': {'title': '质量前缀'}},
+            '290': {'class_type': 'JoinStringMulti', 'inputs': {
+                'inputcount': 2, 'delimiter': ' ', 'return_list': False,
+                'string_1': ['293', 0], 'string_2': ['76', 0]}},
+            '291': {'class_type': 'CLIPTextEncode', 'inputs': {'text': ['290', 0], 'clip': ['29', 0]}},
+            '26': {'class_type': 'CLIPTextEncode', 'inputs': {'text': 'bad'}},
+            '475': {'class_type': 'ConditioningZeroOut', 'inputs': {'conditioning': ['26', 0]}},
+            '19': {'class_type': 'ResolutionSelector', 'inputs': {
+                'aspect_ratio': '9:16 (Portrait Widescreen)', 'megapixels': 2, 'multiple': 16}},
+            '22': {'class_type': 'EmptyLatentImage', 'inputs': {
+                'width': ['19', 0], 'height': ['19', 1], 'batch_size': 1}},
+        }
+        auto = setup.auto_fields(graph)
+        fields = {f['key']: f for f in auto['fields']}
+        self.assertEqual((fields['positive']['node'], fields['positive']['input']), ('76', 'value'))
+        self.assertEqual(fields['aspect_ratio']['lookup'], ['19', 'aspect_ratio'])
+        self.assertEqual(fields['megapixels']['type'], 'float')
+        self.assertNotIn('negative', fields)
+
+    def test_list_options_accepts_new_combo_schema(self):
+        from agentbridge.comfy import list_options
+        info = {'Node': {'input': {
+            'required': {'a': ['COMBO', {'options': ['x', 'y']}], 'b': [['old1', 'old2'], {}]},
+            'optional': {'c': ['COMBO', {'options': ['z']}]},
+        }}}
+        self.assertEqual(list_options(info, 'Node', 'a'), ['x', 'y'])
+        self.assertEqual(list_options(info, 'Node', 'b'), ['old1', 'old2'])
+        self.assertEqual(list_options(info, 'Node', 'c'), ['z'])
+        self.assertEqual(list_options(info, 'Node', 'missing'), [])
+
     def test_scan_registered_matches_custom_id_by_source_path(self):
         comfy = self.base / 'ComfyUI'
         (comfy / 'comfy').mkdir(parents=True)

@@ -1,9 +1,9 @@
 {
   "id": "toolflow",
   "name": "工作流工具台",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "api": 2,
-  "min_framework_version": "0.5.0",
+  "min_framework_version": "0.21.5",
   "entry": "plugin.py",
   "description": "工作流导入/分析/字段编辑/运行/插件能力联动",
   "author": "agent-bridge",

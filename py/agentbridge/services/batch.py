@@ -298,6 +298,7 @@ def submit(batch: dict, continue_on_error: bool = False) -> dict:
     from .run import _stage_images  # 延迟导入：run 那边也用 batch 之外的同一套落图逻辑
 
     spec = registry.get(batch["workflow"])
+    has_variants = bool(registry.variants(spec))
     graph_template = registry.load_graph(spec)
     slot = batch["prompt_slot"]
     client = ComfyClient()
@@ -312,7 +313,9 @@ def submit(batch: dict, continue_on_error: bool = False) -> dict:
         params = dict(base_params)
         params[slot] = job["caption"]
         try:
-            graph = registry.apply_values(graph_template, spec, params)
+            registry.validate_param_shape(spec, {**dict(batch.get("params") or {}), slot: job["caption"]})
+            template = registry.load_graph(spec, params) if has_variants else graph_template
+            graph = registry.apply_values(template, spec, params)
             job["prompt_id"] = client.submit(graph)
             job["status"] = "queued"
         except CliError as exc:

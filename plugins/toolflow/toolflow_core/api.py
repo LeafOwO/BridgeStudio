@@ -168,38 +168,27 @@ def routes(ctx):
             if not b.get("apply"):
                 return {"analysis": analysis, "applied": False}
             spec = registry.get(wf)
-            graph = registry.load_graph(spec)
-            importer._apply_remaps(graph, analysis)
+            graphs, default_variant = importer.resolved_graphs(spec, analysis)
+            if b.get("filter_missing_lora"):
+                for g in graphs.values():
+                    importer.filter_missing_lora_graph(g, analysis)
+            default_key = default_variant if default_variant is not None else None
+            default_graph = graphs.get(default_key) or next(iter(graphs.values()))
 
-            def mutate_graph(g):
-                g.clear()
-                g.update(graph)
-                if b.get("filter_missing_lora"):
-                    for st in (analysis.get("lora") or {}).get("stacks") or []:
-                        if st.get("bypassed") or st.get("format") == "power":
-                            continue
-                        node = g.get(str(st.get("node")) or "")
-                        if not node:
-                            continue
-                        ins = node.get("inputs") or {}
-                        raw = ins.get("loras")
-                        entries = raw.get("__value__") if isinstance(raw, dict) else raw
-                        if not isinstance(entries, list):
-                            continue
-                        keep = []
-                        for idx, e in enumerate(entries):
-                            item = (st.get("items") or [])[idx] if idx < len(st.get("items") or []) else {}
-                            if item.get("active", True) and item.get("status") == "missing":
-                                continue
-                            keep.append(e)
-                        ins["loras"] = {"__value__": keep} if isinstance(raw, dict) else keep
-                        if isinstance(ins.get("text"), str):
-                            ins["text"] = " ".join(
-                                f"<lora:{e.get('name')}:{e.get('strength', 1.0)}>"
-                                for e in keep if isinstance(e, dict) and e.get("name") and e.get("active", True)
-                            )
+            def make_mutator(data):
+                def mutate(g):
+                    g.clear()
+                    g.update(data)
+                return mutate
 
-            res = workflow_store.mutate(wf, "resolve_assets", mutate_graph=mutate_graph)
+            variant_mutators = {
+                str(vid): make_mutator(g) for vid, g in graphs.items()
+                if vid is not None and vid != default_variant
+            } or None
+            res = workflow_store.mutate(
+                wf, "resolve_assets", mutate_graph=make_mutator(default_graph),
+                mutate_variant_graphs=variant_mutators,
+            )
             return {"analysis": importer.get_analysis(wf, refresh=True), "applied": True,
                     "backup": res.get("backup")}
         return h

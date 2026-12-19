@@ -11,7 +11,9 @@ from agentbridge.output import CliError, E_COMFY_DOWN
 
 def validate(wf_id: str, params: dict | None = None) -> dict:
     spec = registry.get(wf_id)
-    graph = registry.apply_values(registry.load_graph(spec), spec, params or {})
+    user_params = params or {}
+    registry.validate_param_shape(spec, user_params)
+    graph = registry.apply_values(registry.load_graph(spec, user_params), spec, user_params)
     c = ComfyClient(timeout=10)
     if not c.alive():
         raise CliError(E_COMFY_DOWN, "ComfyUI 没在跑，无法预检")

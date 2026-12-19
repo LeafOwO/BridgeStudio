@@ -17,6 +17,16 @@
 .grid2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 14px; }
 #params > * { min-width:0; }
 #params .wide { grid-column:1/-1; }
+#params .fsecGroup { display:contents; }
+#params .fsec { grid-column:1/-1; margin:12px 0 2px; padding-bottom:3px; border-bottom:1px solid var(--line);
+  font-size:13px; font-weight:650; color:var(--accent); }
+#params .fsecGroup:first-child .fsec { margin-top:0; }
+#params .fadv { grid-column:1/-1; margin-top:8px; padding:8px 10px; border:1px solid var(--line); border-radius:var(--r-sm); }
+#params .fadv > summary { cursor:pointer; font-size:14px; }
+#params .fadv > .grid2 { margin-top:6px; }
+#params [data-fkey][hidden], #params .fsecGroup[hidden], #params .fadv[hidden] { display:none !important; }
+#loraStackBar { margin-bottom:4px; }
+#loraStackSelect { flex:1; min-width:0; }
 .seedRow, .imgpick { display:flex; gap:6px; }
 .seedRow button, .imgpick button { flex:none; }
 .seedRow button { font-size:20px; padding:5px 15px; }

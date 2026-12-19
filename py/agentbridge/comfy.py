@@ -989,13 +989,22 @@ class ComfyClient:
 
 
 def list_options(object_info: dict, class_type: str, input_name: str) -> list:
-    """从 /object_info 里取某个节点的下拉候选值。"""
-    spec = ((object_info.get(class_type) or {}).get("input") or {}).get("required") or {}
-    if input_name not in spec:
+    """从 /object_info 里取某个节点的下拉候选值（兼容旧 list 与新 COMBO+options）。"""
+    decl = ((object_info.get(class_type) or {}).get("input") or {})
+    val = None
+    for section in ("required", "optional"):
+        spec = decl.get(section) or {}
+        if input_name in spec:
+            val = spec[input_name]
+            break
+    if not isinstance(val, list) or not val:
         return []
-    val = spec[input_name]
-    if isinstance(val, list) and val and isinstance(val[0], list):
+    if isinstance(val[0], list):
         return list(val[0])
+    if str(val[0]).upper() == "COMBO" and len(val) > 1 and isinstance(val[1], dict):
+        opts = val[1].get("options")
+        if isinstance(opts, list):
+            return list(opts)
     return []
 
 

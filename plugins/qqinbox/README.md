@@ -1,4 +1,6 @@
-# 群聊采集箱
+# 群聊采集器 · AstrBot 插件版（群聊采集箱）
+
+> 这是「群聊采集器」的 AstrBot 插件版：由同机 AstrBot 适配器推送新事件，只收新消息。需要读取本机 QCE/OneBot 历史窗口、定时拉取与图库浏览的**独立版**见 [`qqcollect`](../qqcollect/README.md)。
 
 默认不开启。仅在需要时安装同机 [AstrBot 适配器](../../companions/astrbot_plugin_studio_inbox/README.md)，限定群清单并配对。检查两端端口与密钥是否一致，勿复用登录令牌。只接收新事件，不扫描聊天历史。
 

@@ -281,9 +281,11 @@ async function applyPreset(kind){
       const el = fieldFor(k);
       if(el) setField(el,v);
     });
+    if(typeof applyVariantVisibility==='function' && state.detail) applyVariantVisibility(state.detail);
     try{
       const d = await api('/api/workflows?id=' + encodeURIComponent(wf));
       if(state.wf === wf && d && d.id === wf) state.detail = d;
+      if(state.wf === wf && typeof applyVariantVisibility==='function') applyVariantVisibility(state.detail);
     }catch(e){
       warning = e.message;
     }

@@ -701,6 +701,280 @@ class ToolflowImportTests(unittest.TestCase):
         self.assertEqual(fields["pingpong"]["type"], "bool")
         self.assertEqual(fields["crf"]["node"], "2")
 
+    def test_uiconvert_skips_fast_groups_muter_and_prunes_unreachable(self):
+        ui = {
+            "nodes": [
+                {"id": 1, "type": "CLIPTextEncode", "mode": 0, "inputs": [],
+                 "outputs": [{"name": "CONDITIONING", "type": "CONDITIONING", "links": [1]}],
+                 "widgets_values": ["sun"]},
+                {"id": 2, "type": "SaveImage", "mode": 0,
+                 "inputs": [{"name": "images", "type": "IMAGE", "link": 1},
+                            {"name": "filename_prefix", "type": "STRING",
+                             "widget": {"name": "filename_prefix"}, "link": None}],
+                 "outputs": [], "widgets_values": ["out"]},
+                {"id": 3, "type": "CLIPTextEncode", "mode": 0,
+                 "inputs": [{"name": "clip", "type": "CLIP", "link": 99}],
+                 "outputs": [], "widgets_values": ["orphan"]},
+                {"id": 4, "type": "Fast Groups Muter (rgthree)", "mode": 0, "inputs": [],
+                 "outputs": [{"name": "OPT_CONNECTION", "type": "*", "links": []}],
+                 "widgets_values": []},
+            ],
+            "links": [[1, 1, 0, 2, 0, "IMAGE"]],
+        }
+        info = {**INFO, "SaveImage": {"input": {"required": {
+            "images": ["IMAGE"], "filename_prefix": ["STRING", {"default": "out"}]}}}}
+        res = uiconvert.convert(ui, info, strict=True)
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(set(res["graph"]), {"1", "2"})
+        self.assertGreaterEqual(res["stats"]["pruned"], 1)
+        self.assertFalse(any("链路断开" in w for w in res["warnings"]))
+
+    def test_uiconvert_keeps_mixed_unregistered_custom_outputs(self):
+        ui = {
+            "nodes": [
+                {"id": 1, "type": "CLIPTextEncode", "mode": 0, "inputs": [],
+                 "outputs": [{"name": "CONDITIONING", "type": "CONDITIONING", "links": [1]}],
+                 "widgets_values": ["sun"]},
+                {"id": 2, "type": "SaveImage", "mode": 0,
+                 "inputs": [{"name": "images", "type": "IMAGE", "link": 1},
+                            {"name": "filename_prefix", "type": "STRING",
+                             "widget": {"name": "filename_prefix"}, "link": None}],
+                 "outputs": [], "widgets_values": ["out"]},
+                {"id": 3, "type": "easy saveText", "mode": 0,
+                 "inputs": [{"name": "text", "type": "STRING", "link": 2}],
+                 "outputs": [], "widgets_values": []},
+                {"id": 4, "type": "PrimitiveStringMultiline", "mode": 0, "inputs": [],
+                 "outputs": [{"name": "STRING", "type": "STRING", "links": [2]}],
+                 "widgets_values": ["side text"]},
+            ],
+            "links": [[1, 1, 0, 2, 0, "IMAGE"], [2, 4, 0, 3, 0, "STRING"]],
+        }
+        info = {
+            **INFO,
+            "SaveImage": {"input": {"required": {
+                "images": ["IMAGE"], "filename_prefix": ["STRING", {"default": "out"}]}}},
+            "easy saveText": {"input": {"required": {"text": ["STRING", {}]}}, "output_node": True},
+            "PrimitiveStringMultiline": {"input": {"required": {"value": ["STRING", {}]}}},
+        }
+        res = uiconvert.convert(ui, info, strict=False)
+        self.assertEqual(res["status"], "ok")
+        self.assertIn("3", res["graph"])
+        self.assertIn("4", res["graph"])
+        self.assertEqual(res["stats"]["pruned"], 0)
+
+    def test_analyzer_hides_zeroed_negative_and_exposes_resolution_fields(self):
+        from toolflow_core import analyzer
+        graph = {
+            "1": {"class_type": "CLIPTextEncode", "inputs": {"text": "sun"}},
+            "2": {"class_type": "CLIPTextEncode", "inputs": {"text": "fog"}},
+            "30": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["2", 0]}},
+            "20": {"class_type": "ResolutionSelector", "inputs": {
+                "aspect_ratio": "9:16 (Portrait Widescreen)", "megapixels": 2.0, "multiple": 16}},
+            "21": {"class_type": "EmptyLatentImage", "inputs": {
+                "width": ["20", 0], "height": ["20", 1], "batch_size": 1}},
+            "10": {"class_type": "KSampler", "inputs": {
+                "positive": ["1", 0], "negative": ["30", 0], "latent_image": ["21", 0],
+                "seed": 1, "steps": 20, "cfg": 7.0, "sampler_name": "euler",
+                "scheduler": "normal", "denoise": 1.0}},
+            "40": {"class_type": "SaveImage", "inputs": {
+                "images": ["10", 0], "filename_prefix": "out"}},
+        }
+        info = {"ResolutionSelector": {"input": {"required": {
+            "aspect_ratio": [["1:1 (Square)", "9:16 (Portrait Widescreen)"], {}],
+            "megapixels": ["FLOAT", {}], "multiple": ["INT", {}]}}}}
+        an = analyzer.analyze(graph, None, [], [], info)
+        fields = {f["key"]: f for f in an["prompts"]["fields"]}
+        self.assertNotIn("negative", fields)
+        self.assertEqual(fields["positive"]["node"], "1")
+        self.assertEqual((fields["aspect_ratio"]["node"], fields["aspect_ratio"]["type"]), ("20", "select"))
+        self.assertIn("9:16 (Portrait Widescreen)", fields["aspect_ratio"]["options"])
+        self.assertEqual(fields["megapixels"]["type"], "float")
+        self.assertEqual(fields["steps"]["node"], "10")
+        self.assertEqual(fields["filename_prefix"]["node"], "40")
+        self.assertTrue(any(h.get("node") == "2" and h.get("reason") == "zeroed"
+                            for h in an["prompts"]["hidden"]))
+        self.assertTrue(any(s.get("zeroed") for s in an["prompts"]["negative"]["sources"]))
+
+    def test_validate_graph_accepts_catalog_dynamic_inputs(self):
+        from agentbridge.services.workflow import validate_graph
+        info = {
+            "Any Switch (rgthree)": {"input": {"required": {}}},
+            "JoinStringMulti": {"input": {"required": {
+                "inputcount": ["INT", {}],
+                "string_1": ["STRING", {"forceInput": True}],
+                "delimiter": ["STRING", {}],
+                "return_list": ["BOOLEAN", {}],
+            }}},
+        }
+        graph = {
+            "1": {"class_type": "Any Switch (rgthree)", "inputs": {
+                "any_01": ["2", 0], "any_02": ["2", 0]}},
+            "2": {"class_type": "JoinStringMulti", "inputs": {
+                "inputcount": 3, "string_1": "a", "string_2": "b", "string_3": "c",
+                "delimiter": " ", "return_list": False}},
+        }
+        rep = validate_graph(graph, info)
+        self.assertTrue(rep["valid"], rep)
+        self.assertEqual(rep["warning_count"], 0, rep["warnings"])
+
+    def test_analyzer_reads_core_string_concatenate_sources(self):
+        from toolflow_core import analyzer
+        graph = {
+            "1": {"class_type": "PrimitiveStringMultiline", "inputs": {"value": "photo"},
+                  "_meta": {"title": "主提示词"}},
+            "2": {"class_type": "PrimitiveStringMultiline", "inputs": {"value": "best quality"},
+                  "_meta": {"title": "质量前缀"}},
+            "3": {"class_type": "StringConcatenate", "inputs": {
+                "string_a": ["2", 0], "string_b": ["1", 0], "delimiter": " "}},
+            "4": {"class_type": "CLIPTextEncode", "inputs": {"text": ["3", 0], "clip": ["9", 0]}},
+            "5": {"class_type": "KSampler", "inputs": {
+                "positive": ["4", 0], "negative": ["4", 0], "latent_image": ["6", 0],
+                "seed": 1, "steps": 20, "cfg": 7.0, "sampler_name": "euler",
+                "scheduler": "normal", "denoise": 1.0}},
+            "6": {"class_type": "EmptyLatentImage", "inputs": {
+                "width": 512, "height": 512, "batch_size": 1}},
+        }
+        an = analyzer.analyze(graph, None, [], [], {})
+        fields = {f["key"]: f for f in an["prompts"]["fields"]}
+        self.assertEqual((fields["positive"]["node"], fields["positive"]["input"]), ("1", "value"))
+        self.assertIn("2", {s["node"] for s in an["prompts"]["positive"]["sources"]})
+        self.assertEqual(an["prompts"]["composed_text"], "best quality photo")
+
+    def test_multi_variant_fields_validate_and_promote_variants(self):
+        from agentbridge import registry as reg, workflow_store
+        from toolflow_core import editor
+        root = HOME
+        builtin = root / "workflows" / "_builtin"
+        builtin.mkdir(parents=True, exist_ok=True)
+        base = {
+            "1": {"class_type": "CLIPTextEncode", "inputs": {"text": "hi"}},
+            "2": {"class_type": "SaveImage", "inputs": {"images": ["1", 0], "filename_prefix": "a"}},
+        }
+        alt = copy.deepcopy(base)
+        alt["2"]["inputs"]["filename_prefix"] = "b"
+        spec = {
+            "id": "VariantFlowTest",
+            "api_file": "VariantFlowTest.api.json",
+            "api_variants": {"dual": "VariantFlowTest.api.json", "alt": "VariantFlowTest.alt.api.json"},
+            "variant_field": "mode",
+            "default_variant": "dual",
+            "prompt_slot": "positive",
+            "fields": [
+                {"key": "mode", "type": "select", "virtual": True, "default": "dual",
+                 "choices": [{"value": "dual", "label": "D"}, {"value": "alt", "label": "A"}]},
+                {"key": "positive", "type": "textarea", "node": "1", "input": "text", "default": "hi"},
+                {"key": "alt_prefix", "type": "text", "node": "2", "input": "filename_prefix",
+                 "default": "b", "variants": ["alt"]},
+            ],
+            "defaults": {"mode": "dual", "positive": "hi", "alt_prefix": "b"},
+        }
+        (builtin / "VariantFlowTest.json").write_text(json.dumps(spec), encoding="utf-8")
+        (builtin / "VariantFlowTest.api.json").write_text(json.dumps(base), encoding="utf-8")
+        (builtin / "VariantFlowTest.alt.api.json").write_text(json.dumps(alt), encoding="utf-8")
+        reg.load_all(refresh=True)
+        current = reg.get("VariantFlowTest")
+        self.assertIsNone(editor._check_fields_against_graph("VariantFlowTest", current["fields"]))
+        with self.assertRaises(CliError):
+            reg.validate_param_shape(current, {"mode": "dual", "alt_prefix": "x"})
+        # 内置多变体保存字段：自动提升到 custom 并复制全部变体图
+        editor.update_fields("VariantFlowTest", current["fields"])
+        custom = root / "workflows" / "custom"
+        self.assertTrue((custom / "VariantFlowTest.alt.api.json").is_file())
+        saved = json.loads((custom / "VariantFlowTest.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["api_variants"]["alt"], "VariantFlowTest.alt.api.json")
+        # resolve 变体写入只改目标变体
+        g = reg.load_graph(reg.get("VariantFlowTest"), {"mode": "alt"})
+        g["2"]["inputs"]["filename_prefix"] = "changed"
+        workflow_store.mutate(
+            "VariantFlowTest", "resolve_assets", mutate_graph=lambda x: None,
+            mutate_variant_graphs={"alt": lambda dst: (dst.clear(), dst.update(g))},
+        )
+        self.assertEqual(
+            json.loads((custom / "VariantFlowTest.alt.api.json").read_text(encoding="utf-8"))
+            ["2"]["inputs"]["filename_prefix"], "changed")
+        self.assertEqual(
+            json.loads((custom / "VariantFlowTest.api.json").read_text(encoding="utf-8"))
+            ["2"]["inputs"]["filename_prefix"], "a")
+
+    def test_multi_variant_copy_rename_delete_restore(self):
+        from agentbridge import registry as reg, workflow_store
+        from toolflow_core import editor
+        builtin = HOME / "workflows" / "_builtin"
+        builtin.mkdir(parents=True, exist_ok=True)
+        base = {
+            "1": {"class_type": "CLIPTextEncode", "inputs": {"text": "hi"}},
+            "2": {"class_type": "SaveImage", "inputs": {"images": ["1", 0], "filename_prefix": "a"}},
+        }
+        alt = copy.deepcopy(base)
+        alt["1"]["inputs"]["text"] = "alt"
+        spec = {
+            "id": "VariantLifeTestA",
+            "api_file": "VariantLifeTestA.api.json",
+            "api_variants": {"dual": "VariantLifeTestA.api.json", "alt": "VariantLifeTestA.alt.api.json"},
+            "variant_field": "mode", "default_variant": "dual", "prompt_slot": "positive",
+            "fields": [
+                {"key": "mode", "type": "select", "virtual": True, "default": "dual",
+                 "choices": [{"value": "dual", "label": "D"}, {"value": "alt", "label": "A"}]},
+                {"key": "positive", "type": "textarea", "node": "1", "input": "text", "default": "hi"},
+            ],
+            "defaults": {"mode": "dual", "positive": "hi"},
+        }
+        (builtin / "VariantLifeTestA.json").write_text(json.dumps(spec), encoding="utf-8")
+        (builtin / "VariantLifeTestA.api.json").write_text(json.dumps(base), encoding="utf-8")
+        (builtin / "VariantLifeTestA.alt.api.json").write_text(json.dumps(alt), encoding="utf-8")
+        reg.load_all(refresh=True)
+        custom = HOME / "workflows" / "custom"
+        # 提升 → 改变体节点 → restore 应把变体图一起恢复
+        editor.update_fields("VariantLifeTestA", reg.get("VariantLifeTestA")["fields"])
+        snaps = [b for b in workflow_store.backups("VariantLifeTestA") if b.get("variant_entries")]
+        self.assertTrue(snaps)
+        editor.update_node("VariantLifeTestA", "1", "text", "changed", target="graph")
+        self.assertEqual(reg.load_graph(reg.get("VariantLifeTestA"), {"mode": "alt"})["1"]["inputs"]["text"], "changed")
+        workflow_store.restore("VariantLifeTestA", snaps[0]["ts"])
+        self.assertEqual(reg.load_graph(reg.get("VariantLifeTestA"), {"mode": "alt"})["1"]["inputs"]["text"], "alt")
+        # copy → 复制全部变体并改写 api_variants
+        res = workflow_store.copy("VariantLifeTestA", "VariantLifeTestB")
+        self.assertEqual(res["id"], "VariantLifeTestB")
+        spec_b = json.loads((HOME / "workflows" / "VariantLifeTestB.json").read_text(encoding="utf-8"))
+        self.assertEqual(spec_b["api_variants"],
+                         {"dual": "VariantLifeTestB.api.json", "alt": "VariantLifeTestB.alt.api.json"})
+        self.assertEqual(reg.load_graph(reg.get("VariantLifeTestB"), {"mode": "alt"})["1"]["inputs"]["text"], "alt")
+        # rename → 变体文件与 api_variants 同步改名
+        rr = workflow_store.rename("VariantLifeTestB", "VariantLifeTestC")
+        self.assertTrue(rr["renamed"])
+        spec_c = json.loads((HOME / "workflows" / "VariantLifeTestC.json").read_text(encoding="utf-8"))
+        self.assertEqual(spec_c["api_variants"],
+                         {"dual": "VariantLifeTestC.api.json", "alt": "VariantLifeTestC.alt.api.json"})
+        self.assertEqual(reg.load_graph(reg.get("VariantLifeTestC"), {"mode": "alt"})["1"]["inputs"]["text"], "alt")
+        # delete → 变体文件一并移走，重新提升内置副本可拿到原始变体
+        rd = workflow_store.delete("VariantLifeTestA", scope="effective")
+        self.assertTrue(rd["deleted"])
+        self.assertFalse((custom / "VariantLifeTestA.alt.api.json").exists())
+        editor.update_fields("VariantLifeTestA", reg.get("VariantLifeTestA")["fields"])
+        self.assertEqual(reg.load_graph(reg.get("VariantLifeTestA"), {"mode": "alt"})["1"]["inputs"]["text"], "alt")
+        # 撤销复制创建应同时删除复制出的变体图
+        c = workflow_store.copy("VariantLifeTestA", "VariantLifeTestD")
+        workflow_store.restore("VariantLifeTestD", c["backup"]["ts"])
+        self.assertFalse(any(p.name.startswith("VariantLifeTestD") for p in (HOME / "workflows").iterdir()))
+        self.assertNotIn("VariantLifeTestD", reg.load_all(refresh=True))
+
+    def test_choices_accept_frontend_string_types(self):
+        from agentbridge import registry as reg
+        spec = {
+            "id": "ChoicesFlow", "fields": [
+                {"key": "flag", "type": "bool", "choices": [
+                    {"value": True, "label": "是"}, {"value": False, "label": "否"}]},
+                {"key": "num", "type": "select", "choices": [
+                    {"value": 0, "label": "零"}, {"value": 1, "label": "一"}]},
+            ], "defaults": {},
+        }
+        reg.validate_param_shape(spec, {"flag": "true", "num": "1"})
+        fmap = reg.field_map(spec)
+        self.assertIs(reg.coerce(fmap["flag"], "true"), True)
+        self.assertEqual(reg.coerce(fmap["num"], "1"), 1)
+        with self.assertRaises(CliError):
+            reg.validate_param_shape(spec, {"flag": "maybe"})
+
     def test_tools_ui2api_reuses_toolflow_converter(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("bridge_ui2api", ROOT / "tools" / "ui2api.py")

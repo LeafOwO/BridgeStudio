@@ -1,0 +1,207 @@
+{
+  "19": {
+    "class_type": "ResolutionSelector",
+    "inputs": {
+      "aspect_ratio": "9:16 (Portrait Widescreen)",
+      "megapixels": 2,
+      "multiple": 16
+    },
+    "_meta": {
+      "title": "画幅与尺寸"
+    }
+  },
+  "22": {
+    "class_type": "EmptyLatentImage",
+    "inputs": {
+      "width": [
+        "19",
+        0
+      ],
+      "height": [
+        "19",
+        1
+      ],
+      "batch_size": 1
+    },
+    "_meta": {
+      "title": "初始潜空间  /  批量"
+    }
+  },
+  "76": {
+    "class_type": "PrimitiveStringMultiline",
+    "inputs": {
+      "value": ""
+    },
+    "_meta": {
+      "title": "主提示词  /  MOSS 与 K2 共用"
+    }
+  },
+  "269": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "Krea2\\RedCraft2-Krea2RedMix2.1-Int8-Convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "_meta": {
+      "title": "K2  /  UNet"
+    }
+  },
+  "270": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_4b_int8_convrot.safetensors",
+      "type": "krea2",
+      "device": "default"
+    },
+    "_meta": {
+      "title": "K2  /  CLIP"
+    }
+  },
+  "271": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "qwen_image_vae.safetensors"
+    },
+    "_meta": {
+      "title": "K2  /  VAE"
+    }
+  },
+  "292": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "270",
+        0
+      ],
+      "text": [
+        "900",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "K2  /  正向编码"
+    }
+  },
+  "293": {
+    "class_type": "PrimitiveStringMultiline",
+    "inputs": {
+      "value": ""
+    },
+    "_meta": {
+      "title": "质量前缀  /  两段共用"
+    }
+  },
+  "454": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "270",
+        0
+      ],
+      "text": "worst quality, jpeg artifact, watermark,\nbad anatomy, bad hands, extra fingers,\nporcelain doll, mannequin, plastic skin, painted eyes,\nsweat, glistening skin, oily skin, wet skin, water droplets, steam,\nvisible ribcage, skeletal, emaciated, x-ray"
+    },
+    "_meta": {
+      "title": "K2  /  负向编码"
+    }
+  },
+  "474": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+      "conditioning": [
+        "454",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "负向条件置零"
+    }
+  },
+  "563": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "269",
+        0
+      ],
+      "positive": [
+        "292",
+        0
+      ],
+      "negative": [
+        "474",
+        0
+      ],
+      "latent_image": [
+        "22",
+        0
+      ],
+      "seed": 531892625379992,
+      "steps": 8,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "sgm_uniform",
+      "denoise": 1
+    },
+    "_meta": {
+      "title": "K2 单采  /  从空潜空间开始"
+    }
+  },
+  "564": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "563",
+        0
+      ],
+      "vae": [
+        "271",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "K2 单采  /  解码"
+    }
+  },
+  "566": {
+    "class_type": "PreviewImage",
+    "inputs": {
+      "images": [
+        "564",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "K2 单采  /  预览"
+    }
+  },
+  "567": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "564",
+        0
+      ],
+      "filename_prefix": "MIMI!-单采-K2-%date:yyyyMMddhhmmss%"
+    },
+    "_meta": {
+      "title": "K2 单采  /  保存"
+    }
+  },
+  "900": {
+    "class_type": "StringConcatenate",
+    "inputs": {
+      "string_a": [
+        "293",
+        0
+      ],
+      "string_b": [
+        "76",
+        0
+      ],
+      "delimiter": " "
+    },
+    "_meta": {
+      "title": "提示词汇总（质量前缀 + 主提示词）"
+    }
+  }
+}

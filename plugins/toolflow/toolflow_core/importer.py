@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -39,9 +40,7 @@ def _ui_classes(ui: dict | None) -> list[str]:
             if not isinstance(typ, str):
                 continue
             typ = typ.strip()
-            if not typ or typ in uiconvert.SKIP_TYPES:
-                continue
-            if any(typ.startswith(prefix) for prefix in uiconvert.FRONTEND_PREFIXES):
+            if not typ or uiconvert.is_frontend_type(typ):
                 continue
             out.add(typ)
     return sorted(out)
@@ -286,6 +285,49 @@ def _apply_remaps(graph: dict, analysis: dict) -> None:
             ins["text"] = lora_tags(mapped)
 
 
+def filter_missing_lora_graph(graph: dict, analysis: dict) -> None:
+    for st in (analysis.get("lora") or {}).get("stacks") or []:
+        if st.get("bypassed") or st.get("format") == "power":
+            continue
+        node = graph.get(str(st.get("node")) or "")
+        if not node:
+            continue
+        ins = node.get("inputs") or {}
+        raw = ins.get("loras")
+        entries = raw.get("__value__") if isinstance(raw, dict) else raw
+        if not isinstance(entries, list):
+            continue
+        keep = []
+        for idx, e in enumerate(entries):
+            item = (st.get("items") or [])[idx] if idx < len(st.get("items") or []) else {}
+            if item.get("active", True) and item.get("status") == "missing":
+                continue
+            keep.append(e)
+        ins["loras"] = {"__value__": keep} if isinstance(raw, dict) else keep
+        if isinstance(ins.get("text"), str):
+            ins["text"] = " ".join(
+                f"<lora:{e.get('name')}:{e.get('strength', 1.0)}>"
+                for e in keep if isinstance(e, dict) and e.get("name") and e.get("active", True)
+            )
+
+
+def resolved_graphs(spec: dict, analysis: dict) -> tuple[dict[str | None, dict], str | None]:
+    """加载并按分析结果重映射所有变体图；返回 ({variant: graph}, default_variant)。"""
+    variant_ids = sorted(registry.variants(spec))
+    if not variant_ids:
+        graph = registry.load_graph(spec)
+        _apply_remaps(graph, analysis)
+        return {None: graph}, None
+    vf = str(spec.get("variant_field"))
+    default_variant = registry.variant_id(spec, None)
+    graphs: dict[str | None, dict] = {}
+    for vid in variant_ids:
+        graph = registry.load_graph(spec, {vf: vid})
+        _apply_remaps(graph, analysis)
+        graphs[vid] = graph
+    return graphs, default_variant
+
+
 def _src_name(wf_id: str, source_format: str) -> str:
     return f"_src_{wf_id}.{'ui' if source_format == 'ui' else 'api'}.json"
 
@@ -444,11 +486,136 @@ def import_workflow(*, path: str | None = None, text: str | None = None,
     }
 
 
+def _merge_variant_analyses(items: list[tuple[str, dict]]) -> dict:
+    base = copy.deepcopy(items[0][1])
+    prompts = base.setdefault("prompts", {})
+    for role in ("positive", "negative"):
+        prompts.setdefault(role, {}).setdefault("sources", [])
+    for arr in ("others", "bypassed_sources", "hidden"):
+        prompts.setdefault(arr, [])
+    composed = ""
+    fields: list[dict] = []
+    keys: set[str] = set()
+    targets: dict[str, tuple[str, object]] = {}
+    stacks: list[dict] = []
+    stack_ids: set[str] = set()
+    assets: list[dict] = []
+    asset_keys: set[tuple] = set()
+    samplers: list[str] = []
+    warnings: list[str] = []
+    hidden_sig: set[tuple] = set()
+    node_counts: list[int] = []
+    for vid, an in items:
+        p = an.get("prompts") or {}
+        for role in ("positive", "negative"):
+            dest = prompts[role]["sources"]
+            for s in (p.get(role) or {}).get("sources") or []:
+                sig = (s.get("node"), s.get("input"), s.get("text"))
+                if not any((x.get("node"), x.get("input"), x.get("text")) == sig for x in dest):
+                    dest.append(copy.deepcopy(s))
+        for arr_key in ("others", "bypassed_sources", "hidden"):
+            dest = prompts.setdefault(arr_key, [])
+            for s in p.get(arr_key) or []:
+                if arr_key == "hidden":
+                    sig = (s.get("node"), s.get("class_type"), s.get("input"), s.get("reason"))
+                    if sig in hidden_sig:
+                        continue
+                    hidden_sig.add(sig)
+                    dest.append(copy.deepcopy(s))
+                    continue
+                raw = json.dumps(s, sort_keys=True, ensure_ascii=False)
+                if not any(json.dumps(x, sort_keys=True, ensure_ascii=False) == raw for x in dest):
+                    dest.append(copy.deepcopy(s))
+        if not composed and p.get("composed_text"):
+            composed = p["composed_text"]
+        for f in p.get("fields") or []:
+            key = str(f.get("key"))
+            target = (str(f.get("node")), f.get("input"))
+            if key not in keys:
+                fields.append(dict(f))
+                keys.add(key)
+                targets[key] = target
+            elif targets.get(key) != target:
+                nk = f"{key}_{vid}"
+                n = 2
+                while nk in keys:
+                    nk = f"{key}_{vid}_{n}"
+                    n += 1
+                fields.append(dict(f, key=nk))
+                keys.add(nk)
+                targets[nk] = target
+        for st in (an.get("lora") or {}).get("stacks") or []:
+            sid = str(st.get("id") or st.get("node"))
+            if sid in stack_ids:
+                continue
+            stack_ids.add(sid)
+            stacks.append(copy.deepcopy(st))
+        for a in an.get("assets") or []:
+            ag = (a.get("kind"), a.get("node"), a.get("input"), a.get("value"))
+            if ag in asset_keys:
+                continue
+            asset_keys.add(ag)
+            assets.append(copy.deepcopy(a))
+        for s in an.get("samplers") or []:
+            if str(s) not in samplers:
+                samplers.append(str(s))
+        for w in an.get("warnings") or []:
+            if w not in warnings:
+                warnings.append(w)
+        try:
+            node_counts.append(int((an.get("source") or {}).get("nodes") or 0))
+        except (TypeError, ValueError):
+            pass
+    prompts["fields"] = fields
+    prompts["composed_text"] = composed or None
+    prompts["hidden"] = prompts.get("hidden") or []
+    prompts["hidden_count"] = len(prompts["hidden"])
+    base["prompts"] = prompts
+    base["lora"] = {"stacks": stacks}
+    base["assets"] = assets
+    base["samplers"] = samplers
+    base["warnings"] = warnings
+    base["variants_analyzed"] = [vid for vid, _ in items]
+    if node_counts and isinstance(base.get("source"), dict):
+        base["source"]["nodes"] = max(node_counts)
+    return base
+
+
 def analyze_existing(wf_id: str) -> dict:
     spec = registry.get(wf_id)
     graph_path = workflow_store.resolve_graph(spec)
-    graph = registry.load_graph(spec)
+    variant_ids = sorted(registry.variants(spec))
     source_format = str(spec.get("source_format") or "api")
+    if variant_ids:
+        default_variant = registry.variant_id(spec, None)
+        graphs: dict[str, dict] = {}
+        classes: set[str] = set()
+        for vid in variant_ids:
+            vg = registry.load_graph(spec, {str(spec.get("variant_field")): vid})
+            graphs[vid] = vg
+            classes |= set(_graph_classes(vg))
+        info = _object_info(sorted(classes))
+        items = [(vid, _analyze_graph(graphs[vid], None, None, info)) for vid in variant_ids]
+        analysis = _merge_variant_analyses(items)
+        analysis["workflow"] = wf_id
+        analysis["source_format"] = source_format
+        analysis["source"]["file"] = ""
+        analysis["variants_analyzed"] = variant_ids
+        variant_sha: dict[str, str] = {}
+        for vid in variant_ids:
+            try:
+                variant_sha[vid] = store.file_sha256(registry.api_path(spec, vid))
+            except Exception:
+                pass
+        analysis["api_variants_sha256"] = variant_sha
+        try:
+            analysis["spec_sha256"] = store.file_sha256(Path(spec["_file"]))
+            analysis["api_sha256"] = store.file_sha256(graph_path)
+        except OSError:
+            pass
+        store.write_analysis(wf_id, analysis)
+        return analysis
+    graph = registry.load_graph(spec)
     ui = None
     conv = None
     ui_classes: list[str] = []
@@ -492,6 +659,18 @@ def get_analysis(wf_id: str, refresh: bool = False) -> dict:
     graph_path = workflow_store.resolve_graph(spec)
     if store.is_stale(data, spec, graph_path):
         return analyze_existing(wf_id)
+    variant_ids = sorted(registry.variants(spec))
+    if variant_ids:
+        saved = data.get("api_variants_sha256")
+        if not isinstance(saved, dict) or not saved:
+            return analyze_existing(wf_id)
+        for vid in variant_ids:
+            try:
+                current = store.file_sha256(registry.api_path(spec, vid))
+            except Exception:
+                return analyze_existing(wf_id)
+            if saved.get(vid) != current:
+                return analyze_existing(wf_id)
     return data
 
 

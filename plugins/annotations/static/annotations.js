@@ -2,7 +2,8 @@
   'use strict';
   if (root.BridgeAnnotations) return;
   const names = {gallery:'输出图库',vault:'库内图片',upload:'已上传图片',asset:'统一资源',
-    'intake-style':'画风档案',prompt:'提示词',style:'切换画风',extractor:'抽取器',preset:'提示词预设'};
+    'intake-style':'画风档案',prompt:'提示词',style:'切换画风',extractor:'抽取器',preset:'提示词预设',
+    qqcollect:'群聊图库'};
   const colors = {'':'无颜色',red:'红色',orange:'橙色',green:'绿色',blue:'蓝色',purple:'紫色'};
   const native = type => type === 'gallery' || type === 'extractor';
   const key = (...parts) => JSON.stringify(parts.map(String));
@@ -199,7 +200,7 @@
   }
   function destination(item) {
     const page = {gallery:'viewer',vault:'viewer',upload:'viewer',asset:'intake',prompt:'intake',
-      'intake-style':'intake',style:'style',extractor:'extractor',preset:''}[item.type];
+      'intake-style':'intake',style:'style',extractor:'extractor',preset:'',qqcollect:'qqcollect'}[item.type];
     const fragment = '#annotation=' + encodeURIComponent(JSON.stringify(ref(item)));
     if (item.type === 'gallery') return '/?tab=gal' + fragment;
     return (page ? '/plugin/' + page + '/' : '/?tab=gen') + fragment;

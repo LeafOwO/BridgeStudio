@@ -1,5 +1,19 @@
 # 版本变更
 
+## 0.21.5（实验版）
+
+- **新增「群聊采集器 · 独立版」插件（`qqcollect` 1.0.0，试验版）**：不依赖 AstrBot，直接读取本机 QCE 只读消息接口与 OneBot 图片 rkey；按群维护增量游标（首次从本月 1 日起，之后重叠 2 分钟续收），支持手动（增量/最近 N 天/本月全量/重查）与定时轮询；跳过表情包与长边 ≤768 小图，128 KiB 前缀筛查后下载，经 `intake.asset.inspect` 复核只保留带 ComfyUI / A1111 生成元数据的原图；任务窗口拉取失败或取消时不推进游标。新增面板 `/plugin/qqcollect/`：图库搜索/筛选/排序/分页/灯箱/配方面板与复制/相似配方/收藏书签/批量/待删恢复/NSFW 遮罩；收集并查看/复制/下载图片内嵌工作流与文本消息工作流 JSON、零散提示词候选（`collect_prompts` 默认关，可通过 `intake` 文本识别或关键词触发）；与 `intake`（快捷入库，含 LoRA 栈/采样/尺寸透传与原图保留选项）、`annotations`（新增来源类型 `qqcollect`，收藏单向镜像）、`run`（一键跑图仅映射默认变体活跃字段与种子）和 `extractor`（保存提示词候选）可选联动。QCE / OneBot 与 QQ 图片请求使用直连、禁代理、禁重定向的客户端；状态数据在 `.state/qqcollect/`，token 只存文件路径。只收录 ComfyUI / A1111，不移植 SwarmUI / NovelAI 解析；不接实时事件、不下载群文件、不迁移旧分享版数据；未在本机实跑真实 QCE/OneBot（离线模拟测试）。插件总数 29（13 核心 + 16 扩展），README/FOR_AI/docs/注释与离线手册同步。
+- **群聊采集箱（`qqinbox`）定位为「群聊采集器 · AstrBot 插件版」**：数据流不变；文档与面板名称区分 AstrBot 插件版和独立版。
+- 新增两个内置工作流（`workflows/_builtin/`，均不含任何个人 LoRA 配置、权重或触发词）：`mimi_moss_k2`（MIMI · MOSS+K2 日用整理版）提供三张模式图（双采 MOSS→K2、MOSS 单采、K2 单采），可调字段覆盖主提示词/质量前缀、ResolutionSelector 画幅、MOSS/K2 模型与采样、SLG、保存开关与前缀、显存清理，依赖公开节点 ComfyUI-KJNodes（https://github.com/kijai/ComfyUI-KJNodes ）与 ComfyUI-Easy-Use（https://github.com/yolain/ComfyUI-Easy-Use ）并在 `description`/`custom_nodes` 留下下载地址；`mimi_moss_k2_native`（MIMI · MOSS+K2 全原生节点版）只使用 ComfyUI 核心节点（`StringConcatenate` 拼接质量前缀、移除保存开关门与显存清理），无自定义节点依赖。负向条件被 `ConditioningZeroOut` 置零、便签、内部编号、前端分组节点与个人 LoRA/B 配方页不进入内置图。
+- 新增随框架发布的节点兼容目录 `py/agentbridge/node_catalog.py`：登记 rgthree（Fast Groups Bypasser/Muter、Any Switch、Power Lora Loader、Image Comparer）、Easy-Use（anythingIndexSwitch、blocker、cleanGpuUsed）、ImpactInt、LoraManager、JoinStringMulti、ResolutionSelector、VRAMCleanup 等节点的来源、前端/内部属性、动态输入与穿透关系；转换、分析、校验与字段推断共用。
+- UI→API 转换：跳过前端分组节点（含 `Fast Groups Muter (rgthree)`）、从输出节点反向剪枝不可达孤立节点、不再为 bypass/mute 断开的可选输入刷警告；`tools/ui2api.py` 同步复用。
+- 分析器：穿透条件置零/显存清理/条件合并节点；标记 `zeroed` 负向词并隐藏；支持 `ResolutionSelector` 尺寸字段、多采样阶段（`moss_`/`k2_` 前缀）、UNet/CLIP/VAE 加载器、保存前缀、门开关与活跃 LoRA 多栈字段；返回 `hidden` 不可调项清单。setup 自动字段同步处理置零负向词与 ResolutionSelector。
+- 预检：按节点兼容目录接受动态输入（`any_N`、`string_N`、valueN、LoraManager 可选输入等），不再报未知输入警告。
+- 注册表与字段协议：支持 `api_variants` + `variant_field` 多模式图选择；字段新增 `choices`、`section`、`hidden`、`advanced`、`variants`、`targets`、`virtual`；`describe` 返回变体、按变体解析目标与默认值；提交、预检、批量和工具台运行均按所选变体加载图并跳过非当前变体默认值。
+- 创作台工作流页面：参数按分组显示；`choices` 渲染带标签下拉；`advanced` 收进「高级参数」折叠；模式切换时动态显隐字段与非当前模式 LoRA 堆栈；多 LoRA 堆栈支持下拉选择分组编辑与逐栈草稿；隐藏字段不提交。
+- 工作流工具台：分析结果新增「可调字段」表与隐藏不可调项统计，提示词表隐藏 `zeroed` 条目，填充 fields 使用同一份可调字段清单。
+- `toolflow` 插件升至 0.7.0，最低宿主版本提升到 0.21.5（依赖节点兼容目录）；版本号同步 0.21.5，发行白名单加入 `node_catalog.py`、八份 MIMI 内置文件与 `qqcollect` 插件文件/测试。以上 0.21.4 内容与本节新增的 `qqcollect` 一并作为 0.21.5（实验版）发布。
+
 ## 0.21.3
 
 - Windows 后台只显示托盘图标，启动、重试和资源管理器重启时均不弹气泡或悬浮提示。

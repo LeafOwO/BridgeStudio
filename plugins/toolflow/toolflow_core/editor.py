@@ -13,26 +13,57 @@ from . import store
 from .errors import E_BAD_PARAM, E_NOT_FOUND, CliError
 
 
-def _spec_graph(wf_id: str):
+def _spec_graph(wf_id: str, variant: str | None = None):
     spec = registry.get(wf_id)
-    return spec, registry.load_graph(spec)
+    values = None
+    if variant is not None and registry.variants(spec):
+        values = {str(spec.get("variant_field")): variant}
+    return spec, registry.load_graph(spec, values)
 
 
 def _check_fields_against_graph(wf_id: str, fields: list[dict]) -> None:
-    _spec, graph = _spec_graph(wf_id)
+    spec = registry.get(wf_id)
+    variant_ids = sorted(registry.variants(spec))
+    cache: dict[str | None, dict] = {}
+
+    def graph_for(variant: str | None) -> dict:
+        if variant not in cache:
+            _spec, graph = _spec_graph(wf_id, variant)
+            cache[variant] = graph
+        return cache[variant]
+
     for f in fields:
-        node_id = str(f.get("node") or "")
-        inp = str(f.get("input") or "")
-        if not node_id or not inp:
+        if f.get("virtual"):
             continue
-        node = graph.get(node_id)
-        if node is None:
-            raise CliError(E_BAD_PARAM, f"字段 {f.get('key')} 指向不存在的节点 {node_id}")
-        if inp not in (node.get("inputs") or {}):
-            raise CliError(E_BAD_PARAM, f"字段 {f.get('key')} 指向不存在的输入 {node_id}.{inp}")
-        val = (node.get("inputs") or {})[inp]
-        if isinstance(val, list) and len(val) == 2 and isinstance(val[1], int):
-            raise CliError(E_BAD_PARAM, f"字段 {f.get('key')} 指向链接输入，不能直接覆盖")
+        nid0 = str(f.get("node") or "")
+        inp0 = str(f.get("input") or "")
+        if not nid0 and not inp0:
+            continue
+        vs: list[str | None]
+        if isinstance(f.get("variants"), list) and f.get("variants"):
+            vs = [str(x) for x in f["variants"]]
+        else:
+            vs = list(variant_ids) if variant_ids else [None]
+        if isinstance(f.get("targets"), dict):
+            for k in f["targets"]:
+                sk = str(k)
+                if sk not in vs:
+                    vs.append(sk)
+        if not variant_ids:
+            vs = [None]
+        for vid in vs:
+            graph = graph_for(vid)
+            node_id, inp = registry.field_target(f, vid if variant_ids else None)
+            if not node_id or not inp:
+                continue
+            node = graph.get(node_id)
+            if node is None:
+                raise CliError(E_BAD_PARAM, f"字段 {f.get('key')} 指向不存在的节点 {node_id}（模式 {vid or 'default'}）")
+            if inp not in (node.get("inputs") or {}):
+                raise CliError(E_BAD_PARAM, f"字段 {f.get('key')} 指向不存在的输入 {node_id}.{inp}（模式 {vid or 'default'}）")
+            val = (node.get("inputs") or {})[inp]
+            if isinstance(val, list) and len(val) == 2 and isinstance(val[1], int):
+                raise CliError(E_BAD_PARAM, f"字段 {f.get('key')} 指向链接输入，不能直接覆盖")
 
 
 def update_fields(wf_id: str, fields: list[dict], prompt_slot=...) -> dict:
@@ -80,7 +111,7 @@ def update_node(wf_id: str, node_id: str, input_name: str, value,
         new_defaults[key] = value
         return update_defaults(wf_id, new_defaults)
 
-    def mutate_graph(graph):
+    def mutate_in_graph(graph):
         node = graph.get(str(node_id))
         if node is None:
             raise CliError(E_NOT_FOUND, f"图中没有节点 {node_id}")
@@ -92,26 +123,52 @@ def update_node(wf_id: str, node_id: str, input_name: str, value,
             raise CliError(E_BAD_PARAM, "不能覆盖链接输入")
         if isinstance(value, (dict, list)) and input_name != "loras":
             raise CliError(E_BAD_PARAM, "节点参数只允许标量/下拉值")
+        new_value = value
         if input_name != "loras":
             try:
                 if isinstance(old, bool):
-                    value = value if isinstance(value, bool) else str(value).lower() in ("1", "true", "yes", "on")
+                    new_value = value if isinstance(value, bool) else str(value).lower() in ("1", "true", "yes", "on")
                 elif isinstance(old, int) and not isinstance(old, bool):
-                    value = int(value)
+                    new_value = int(value)
                 elif isinstance(old, float):
-                    value = float(value)
+                    new_value = float(value)
             except (TypeError, ValueError):
                 raise CliError(E_BAD_PARAM, f"节点 {node_id}.{input_name} 需要 {type(old).__name__}")
-        ins[input_name] = value
+        ins[input_name] = new_value
         if input_name == "loras":
-            entries = value.get("__value__") if isinstance(value, dict) else value
+            entries = new_value.get("__value__") if isinstance(new_value, dict) else new_value
             if isinstance(entries, list) and isinstance(ins.get("text"), str):
                 ins["text"] = " ".join(
                     f"<lora:{e.get('name')}:{e.get('strength', 1.0)}>"
                     for e in entries if isinstance(e, dict) and e.get("name") and e.get("active", True)
                 )
 
-    res = workflow_store.mutate(wf_id, "edit_node", mutate_graph=mutate_graph)
+    variant_ids = sorted(registry.variants(spec))
+    if variant_ids:
+        vf = str(spec.get("variant_field"))
+        default_variant = registry.variant_id(spec, None)
+        graphs = {vid: registry.load_graph(spec, {vf: vid}) for vid in variant_ids}
+        present = [vid for vid, g in graphs.items() if str(node_id) in g]
+        if not present:
+            raise CliError(E_NOT_FOUND, f"图中没有节点 {node_id}")
+        default_src = graphs.get(default_variant) if default_variant in present else None
+
+        def make_mutator(source):
+            def mut(target):
+                mutate_in_graph(source)
+                target.clear()
+                target.update(source)
+            return mut
+
+        res = workflow_store.mutate(
+            wf_id, "edit_node",
+            mutate_graph=make_mutator(default_src) if default_src is not None else None,
+            mutate_variant_graphs={
+                vid: make_mutator(graphs[vid]) for vid in present if vid != default_variant
+            } or None,
+        )
+    else:
+        res = workflow_store.mutate(wf_id, "edit_node", mutate_graph=mutate_in_graph)
     return {"workflow": wf_id, "target": "graph", "node": node_id,
             "input": input_name, "backup": res.get("backup")}
 

@@ -14,6 +14,16 @@
 
 `fields[].type`：text | textarea | int | float | bool | select | seed | loras | image。
 
+可选字段属性：
+  choices    [{value,label}] 下拉选项（value 可为数字/布尔/字符串）
+  section    面板分组标题；hidden=true 不进面板；advanced=true 收进折叠区
+  variants   [变体id] 只在对应变体生效（需配合 api_variants + variant_field）
+  targets    {变体id: {node,input}} 同一字段在不同变体指向不同节点
+  virtual    true 表示只在本地参与选路（如 variant_field），不写进图
+
+多图变体：spec 的 `api_file` 是默认图，`api_variants` 列出 {变体id: 图形文件}，
+`variant_field` 是选择变体的字段 key（默认取 defaults 里的值）。
+
 `image` 字段的值传本地文件路径，提交前由 `services/run._stage_images` 传到 ComfyUI 的
 input 目录并换成引用名；空值表示沿用图里原本写死的那张图。
 
@@ -197,8 +207,59 @@ def get(wf_id: str) -> dict:
     return items[wf_id]
 
 
-def api_path(spec: dict) -> Path:
-    p = Path(spec["api_file"])
+def variants(spec: dict) -> dict[str, str]:
+    raw = spec.get("api_variants")
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): str(v) for k, v in raw.items() if isinstance(v, str) and v.strip()}
+
+
+def variant_id(spec: dict, values: dict | None = None) -> str | None:
+    """返回当前生效的图变体 id；没有变体配置时返回 None。"""
+    vs = variants(spec)
+    vf = str(spec.get("variant_field") or "")
+    if not vs or not vf:
+        return None
+    raw = None
+    if isinstance(values, dict) and vf in values:
+        raw = values[vf]
+    elif isinstance(spec.get("defaults"), dict) and vf in spec["defaults"]:
+        raw = spec["defaults"][vf]
+    if raw is None:
+        raw = spec.get("default_variant") or next(iter(vs))
+    vid = str(raw)
+    if vid not in vs:
+        raise CliError(
+            E_BAD_PARAM,
+            f"{vf} 的可选值：{', '.join(vs)}，收到 {raw!r}",
+        )
+    return vid
+
+
+def field_target(field: dict, variant: str | None = None) -> tuple[str, str]:
+    targets = field.get("targets")
+    if variant and isinstance(targets, dict):
+        hit = targets.get(variant)
+        if isinstance(hit, dict):
+            return (str(hit.get("node") or field.get("node") or ""),
+                    str(hit.get("input") or field.get("input") or ""))
+    return str(field.get("node") or ""), str(field.get("input") or "")
+
+
+def field_active(field: dict, variant: str | None) -> bool:
+    vs = field.get("variants")
+    if not variant or not isinstance(vs, list) or not vs:
+        return True
+    return variant in {str(x) for x in vs}
+
+
+def api_path(spec: dict, variant: str | None = None) -> Path:
+    raw_file = spec.get("api_file")
+    if variant:
+        hit = variants(spec).get(variant)
+        if hit:
+            raw_file = hit
+    p = Path(str(raw_file or ""))
     if not p.is_absolute():
         p = Path(spec["_file"]).parent / p
     root = _wf_dir().resolve()
@@ -217,8 +278,9 @@ def api_path(spec: dict) -> Path:
     return rp
 
 
-def load_graph(spec: dict) -> dict:
-    p = api_path(spec)
+def load_graph(spec: dict, values: dict | None = None) -> dict:
+    variant = variant_id(spec, values) if values is not None or variants(spec) else None
+    p = api_path(spec, variant)
     try:
         data = json.loads(p.read_text(encoding="utf-8-sig"))
     except Exception as exc:
@@ -234,6 +296,21 @@ def load_graph(spec: dict) -> dict:
 
 def field_map(spec: dict) -> dict[str, dict]:
     return {f["key"]: f for f in spec.get("fields", [])}
+
+
+def _choice_match(value: Any, choice: Any) -> bool:
+    """把前端字符串/JSON 值与 choices[].value 做类型归一比较。"""
+    if isinstance(choice, bool):
+        if isinstance(value, bool):
+            return value is choice
+        text = str(value).strip().lower()
+        return text in (("true", "1", "yes", "on") if choice else ("false", "0", "no", "off"))
+    if isinstance(choice, (int, float)) and not isinstance(choice, bool):
+        try:
+            return float(value) == float(choice)
+        except (TypeError, ValueError, OverflowError):
+            return False
+    return value == choice or str(value) == str(choice)
 
 
 def coerce(field: dict, raw: Any) -> Any:
@@ -268,6 +345,11 @@ def coerce(field: dict, raw: Any) -> Any:
                 return raw
             return str(raw).lower() in ("1", "true", "yes", "on")
         else:
+            choices = field.get("choices")
+            if isinstance(choices, list) and choices:
+                for c in choices:
+                    if isinstance(c, dict) and _choice_match(raw, c.get("value")):
+                        return c.get("value")
             return raw
     except CliError:
         raise
@@ -444,26 +526,36 @@ def apply_values(graph: dict, spec: dict, values: dict) -> dict:
     g = copy.deepcopy(graph)
     fmap = field_map(spec)
     defaults = spec.get("defaults") or {}
+    variant = variant_id(spec, values)
 
     merged = {**defaults, **values}
     chain_entries = None
     # 显式映射到 text 的字段优先，不允许 LoRA 控件在同步标签时覆盖正向词。
-    mapped_text = {str(f['node']) for f in fmap.values() if f.get('input') == 'text'}
+    mapped_text = {
+        field_target(f, variant)[0] for f in fmap.values()
+        if field_target(f, variant)[1] == "text"
+    }
 
     for key, val in merged.items():
         f = fmap.get(key)
+        if f and not field_active(f, variant):
+            # 非当前模式的默认值/参数都跳过；用户显式传入非当前模式字段会在
+            # validate_param_shape 里提前报错。
+            continue
+        if f and f.get("virtual"):
+            continue
         if f and f.get("type") == "loras":
             entries = parse_lora_specs(val)
-            if spec.get("lora_backend") == "chain" or f.get("input") != "loras":
+            node_id, inp_name = field_target(f, variant)
+            if spec.get("lora_backend") == "chain" or inp_name != "loras":
                 # 标量输入（lora_name）或显式 chain：交给 rebuild_chain 处理
                 chain_entries = entries
                 continue
-            node_id = str(f["node"])
             node = g.get(node_id)
             if node is None:
                 raise CliError(E_WF_INVALID, f"图形里没有节点 {node_id}（字段 {key}）")
             inputs = node.setdefault("inputs", {})
-            inputs[f["input"]] = {"__value__": entries}
+            inputs[inp_name] = {"__value__": entries}
             if "text" in inputs and node_id not in mapped_text:
                 inputs["text"] = _loras_text(entries)
             continue
@@ -477,7 +569,7 @@ def apply_values(graph: dict, spec: dict, values: dict) -> dict:
                 f"工作流 {spec['id']} 没有参数 {key}",
                 hint="可用参数：" + ", ".join(sorted(fmap)),
             )
-        node_id = str(f["node"])
+        node_id, inp_name = field_target(f, variant)
         node = g.get(node_id)
         if node is None:
             raise CliError(
@@ -488,7 +580,7 @@ def apply_values(graph: dict, spec: dict, values: dict) -> dict:
         # image 字段留空 = 不覆盖图里原本写死的那张图（清空它会直接让 LoadImage 报错）
         if f.get("type") == "image" and (val is None or str(val).strip() == ""):
             continue
-        inputs[f["input"]] = coerce(f, val)
+        inputs[inp_name] = coerce(f, val)
 
     if chain_entries is not None:
         from .services.lora import rebuild_chain
@@ -556,18 +648,42 @@ def describe(spec: dict, full: bool = True) -> dict:
         except CliError:
             graph = {}
 
+        default_variant = variant_id(spec, None)
+        variant_graphs: dict[str | None, dict] = {default_variant: graph}
+
+        def _graph_for(f: dict) -> tuple[dict, str | None, str, str]:
+            vid = default_variant
+            fvs = f.get("variants")
+            if isinstance(fvs, list) and fvs and vid not in [str(x) for x in fvs]:
+                vid = str(fvs[0])
+                if vid not in variant_graphs:
+                    try:
+                        variant_graphs[vid] = load_graph(spec, {str(spec.get("variant_field")): vid})
+                    except CliError:
+                        variant_graphs[vid] = {}
+            g = variant_graphs.get(vid) or {}
+            node_id, inp = field_target(f, vid)
+            return g, vid, node_id, inp
+
         fields = []
         for f in spec.get("fields", []):
             item = {
                 k: v
                 for k, v in f.items()
-                if k in ("key", "label", "type", "node", "input", "min", "max", "step", "options", "lookup", "hint", "default")
+                if k in ("key", "label", "type", "node", "input", "min", "max", "step",
+                         "options", "choices", "lookup", "hint", "default", "variants",
+                         "targets", "virtual", "section", "hidden", "advanced",
+                         "variant_defaults")
             }
+            fg, fvid, node_id, inp_name = _graph_for(f)
+            resolved = dict(f)
+            resolved["node"] = node_id
+            resolved["input"] = inp_name
             if "default" not in item:
-                node = graph.get(str(f.get("node"))) or {}
+                node = fg.get(node_id) or {}
                 inputs = node.get("inputs") or {}
-                if f.get("input") in inputs:
-                    item["default"] = inputs[f["input"]]
+                if inp_name in inputs:
+                    item["default"] = inputs[inp_name]
                     # 图里存的是上次跑剩下的值。文本类最坑（可能是一段旧测试提示词），
                     # 只有这类才打 stale，模型名之类的本来就该沿用。
                     item["default_source"] = "graph"
@@ -580,14 +696,14 @@ def describe(spec: dict, full: bool = True) -> dict:
                 item.pop("stale", None)      # 描述文件里的默认值是推荐值，不是历史残留
 
             if f.get("type") == "loras":
-                error = _lora_draft_error(graph, spec, f)
+                error = _lora_draft_error(fg, spec, resolved)
                 if error:
                     item["lora_draft_error"] = error
                 raw = item.get("default")
                 if _is_lora_link(raw):
                     raw = None  # 节点连线，不是两个默认条目
-                if f.get("input") == "lora_name" and not error:
-                    native = graph[str(f["node"])]["inputs"]
+                if inp_name == "lora_name" and not error:
+                    native = ((fg.get(node_id) or {}).get("inputs") or {})
                     if "clip" not in native:
                         item["lora_model_only"] = True
                     if item.get("default_source") == "graph" and isinstance(raw, str) and raw:
@@ -609,6 +725,26 @@ def describe(spec: dict, full: bool = True) -> dict:
 
         d["fields"] = fields
         d["defaults"] = spec.get("defaults", {})
+        if variants(spec):
+            d["variants"] = sorted(variants(spec))
+            d["variant_field"] = spec.get("variant_field")
+            d["default_variant"] = default_variant
+        if isinstance(spec.get("custom_nodes"), list) and spec.get("custom_nodes"):
+            safe_nodes = []
+            for raw in spec["custom_nodes"][:50]:
+                if not isinstance(raw, dict):
+                    continue
+                item = {}
+                for k in ("name", "url", "used_by"):
+                    val = raw.get(k)
+                    if isinstance(val, str) and val.strip():
+                        item[k] = val.strip()[:300]
+                if item.get("url") and not item["url"].startswith(("https://", "http://")):
+                    item.pop("url", None)
+                if item:
+                    safe_nodes.append(item)
+            if safe_nodes:
+                d["custom_nodes"] = safe_nodes
     else:
         d["field_keys"] = [f["key"] for f in spec.get("fields", [])]
     return d
@@ -709,6 +845,10 @@ def public_fields(spec: dict, *, lora_options: list | None = None, include_image
         elif t == "bool":
             if isinstance(f.get("default"), bool):
                 item["default"] = f["default"]
+        if isinstance(f.get("choices"), list) and f["choices"]:
+            item["choices"] = [c for c in f["choices"] if isinstance(c, dict)][:100]
+        if f.get("section"):
+            item["section"] = str(f["section"])
         # text / textarea：只给键名与标签，绝不回传默认正文
         out.append(item)
     return out
@@ -729,11 +869,27 @@ def validate_param_shape(spec: dict, params: dict) -> None:
             f"工作流 {spec['id']} 没有参数：{', '.join(unknown)}",
             hint="可用参数：" + ", ".join(sorted(fmap)),
         )
+    vfield = None
+    if variants(spec) and spec.get("variant_field"):
+        vfield = variant_id(spec, params)
     for key, value in params.items():
         f = fmap[key]
+        if vfield and not field_active(f, vfield):
+            raise CliError(E_BAD_PARAM, f"参数 {key} 不适用于当前模式（{vfield}）")
         t = f.get("type", "text")
         if value is None:
             raise CliError(E_BAD_PARAM, f"{key} 不能是 null")
+        choices = f.get("choices")
+        if isinstance(choices, list) and choices:
+            allowed = [c.get("value") for c in choices if isinstance(c, dict)]
+            if not any(_choice_match(value, v) for v in allowed):
+                raise CliError(
+                    E_BAD_PARAM,
+                    f"{key} 不在可选值内：{value!r}",
+                    hint="可选值：" + ", ".join(
+                        f"{c.get('value')}({c.get('label')})" for c in choices if isinstance(c, dict)
+                    )[:300],
+                )
         if t in ("text", "textarea", "string"):
             if not isinstance(value, str):
                 raise CliError(E_BAD_PARAM, f"{key} 需要字符串")
@@ -748,7 +904,7 @@ def validate_param_shape(spec: dict, params: dict) -> None:
         elif t in ("int", "float", "seed", "bool", "select"):
             if isinstance(value, (dict, list, tuple)):
                 raise CliError(E_BAD_PARAM, f"{key} 不支持嵌套结构")
-            if t == "select":
+            if t == "select" and not (isinstance(choices, list) and choices):
                 opts = f.get("options")
                 if isinstance(opts, list) and opts and value not in opts:
                     raise CliError(

@@ -1,0 +1,262 @@
+{
+  "19": {
+    "class_type": "ResolutionSelector",
+    "inputs": {
+      "aspect_ratio": "9:16 (Portrait Widescreen)",
+      "megapixels": 2,
+      "multiple": 16
+    },
+    "_meta": {
+      "title": "画幅与尺寸"
+    }
+  },
+  "22": {
+    "class_type": "EmptyLatentImage",
+    "inputs": {
+      "width": [
+        "19",
+        0
+      ],
+      "height": [
+        "19",
+        1
+      ],
+      "batch_size": 1
+    },
+    "_meta": {
+      "title": "初始潜空间  /  批量"
+    }
+  },
+  "26": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "29",
+        0
+      ],
+      "text": "worst quality, jpeg artifact, watermark,\nbad anatomy, bad hands, extra fingers,\nporcelain doll, mannequin, plastic skin, painted eyes,\nsweat, glistening skin, oily skin, wet skin, water droplets, steam,\nvisible ribcage, skeletal, emaciated, x-ray"
+    },
+    "_meta": {
+      "title": "MOSS  /  负向编码"
+    }
+  },
+  "27": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "MOSS-Image\\flux2-vae_small.safetensors"
+    },
+    "_meta": {
+      "title": "MOSS  /  VAE"
+    }
+  },
+  "28": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "moss\\moss_image_sft_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "_meta": {
+      "title": "MOSS  /  UNet"
+    }
+  },
+  "29": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3.5_9b_int8_convrot.safetensors",
+      "type": "moss_image",
+      "device": "default"
+    },
+    "_meta": {
+      "title": "MOSS  /  CLIP"
+    }
+  },
+  "76": {
+    "class_type": "PrimitiveStringMultiline",
+    "inputs": {
+      "value": ""
+    },
+    "_meta": {
+      "title": "主提示词  /  MOSS 与 K2 共用"
+    }
+  },
+  "290": {
+    "class_type": "JoinStringMulti",
+    "inputs": {
+      "string_1": [
+        "293",
+        0
+      ],
+      "string_2": [
+        "76",
+        0
+      ],
+      "inputcount": 2,
+      "delimiter": " ",
+      "return_list": false
+    },
+    "_meta": {
+      "title": "MOSS  /  提示词汇总"
+    }
+  },
+  "291": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "29",
+        0
+      ],
+      "text": [
+        "290",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "MOSS  /  正向编码"
+    }
+  },
+  "293": {
+    "class_type": "PrimitiveStringMultiline",
+    "inputs": {
+      "value": ""
+    },
+    "_meta": {
+      "title": "质量前缀  /  两段共用"
+    }
+  },
+  "450": {
+    "class_type": "SkipLayerGuidanceDiTSimple",
+    "inputs": {
+      "model": [
+        "28",
+        0
+      ],
+      "double_layers": "",
+      "single_layers": "22",
+      "start_percent": 0,
+      "end_percent": 0.5
+    },
+    "_meta": {
+      "title": "MOSS  /  跳层引导 SLG"
+    }
+  },
+  "475": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+      "conditioning": [
+        "26",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "负向条件置零"
+    }
+  },
+  "547": {
+    "class_type": "PrimitiveBoolean",
+    "inputs": {
+      "value": true
+    },
+    "_meta": {
+      "title": "单采  /  保存 MOSS"
+    }
+  },
+  "555": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "450",
+        0
+      ],
+      "positive": [
+        "291",
+        0
+      ],
+      "negative": [
+        "475",
+        0
+      ],
+      "latent_image": [
+        "22",
+        0
+      ],
+      "seed": 204783239721160,
+      "steps": 12,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1
+    },
+    "_meta": {
+      "title": "MOSS 单采  /  从空潜空间开始"
+    }
+  },
+  "556": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "555",
+        0
+      ],
+      "vae": [
+        "27",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "MOSS 单采  /  解码"
+    }
+  },
+  "557": {
+    "class_type": "easy cleanGpuUsed",
+    "inputs": {
+      "anything": [
+        "556",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "MOSS 单采  /  清理显存"
+    }
+  },
+  "558": {
+    "class_type": "PreviewImage",
+    "inputs": {
+      "images": [
+        "557",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "MOSS 单采  /  预览"
+    }
+  },
+  "559": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "560",
+        0
+      ],
+      "filename_prefix": "MIMI!-单采-MOSS-%date:yyyyMMddhhmmss%"
+    },
+    "_meta": {
+      "title": "MOSS 单采  /  保存"
+    }
+  },
+  "560": {
+    "class_type": "easy blocker",
+    "inputs": {
+      "in": [
+        "557",
+        0
+      ],
+      "continue": [
+        "547",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "保存门  /  MOSS 单采  /  保存"
+    }
+  }
+}

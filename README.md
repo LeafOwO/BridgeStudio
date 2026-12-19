@@ -1,15 +1,15 @@
 <div align="center">
 
-<h1>🌉 Bridge Studio <sub>0.21.3</sub></h1>
+<h1>🌉 Bridge Studio <sub>0.21.5 · 实验版</sub></h1>
 
 <p><strong>本地优先的 ComfyUI 素材管理与创作工作台</strong><br>
 把图片参数、图库、提示词、画风、LoRA、工作流和队列收进一个可在本机运行的工作台。</p>
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
-[![Version 0.21.3](https://img.shields.io/badge/version-0.21.3-2ea44f?style=flat-square)](CHANGELOG.md)
+[![Version 0.21.5 实验版](https://img.shields.io/badge/version-0.21.5%20%E5%AE%9E%E9%AA%8C%E7%89%88-2ea44f?style=flat-square)](CHANGELOG.md)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-[![tests: 668 Python · 193 JS](https://img.shields.io/badge/tests-668%20Python%20%C2%B7%20193%20JS-6f42c1?style=flat-square)](tests/run_release.py)
-[![28 plugins](https://img.shields.io/badge/plugins-28-8b5cf6?style=flat-square)](docs/features.md)
+[![tests: 716 Python · 201 JS](https://img.shields.io/badge/tests-716%20Python%20%C2%B7%20201%20JS-6f42c1?style=flat-square)](tests/run_release.py)
+[![29 plugins](https://img.shields.io/badge/plugins-29-8b5cf6?style=flat-square)](docs/features.md)
 [![Windows portable | Web UI](https://img.shields.io/badge/Windows-portable%20%7C%20Web%20UI-0078D6?style=flat-square&logo=windows&logoColor=white)](docs/quickstart.md)
 
 [快速开始](#quickstart) · [核心功能](#features) · [架构](#architecture) · [工作流导入](#workflow-import) · [插件生态](#plugins) · [安全模型](#security) · [文档导航](#docs)
@@ -21,7 +21,7 @@
 <a id="why"></a>
 ## 💡 为什么是 Bridge Studio
 
-Bridge Studio 是一个**本地优先（local-first）**的 ComfyUI 周边工作台：浏览器或桌面壳连接本机 `127.0.0.1:8196` 上的轻量 Python 服务（Web 面板基于标准库 `http.server`，不依赖 aiohttp、Flask 等框架），28 个插件通过 Plugin Bus 注册命令、Web 路由、面板、静态资源、能力与持久化存储。
+Bridge Studio 是一个**本地优先（local-first）**的 ComfyUI 周边工作台：浏览器或桌面壳连接本机 `127.0.0.1:8196` 上的轻量 Python 服务（Web 面板基于标准库 `http.server`，不依赖 aiohttp、Flask 等框架），29 个插件通过 Plugin Bus 注册命令、Web 路由、面板、静态资源、能力与持久化存储。
 
 它不替代 ComfyUI，也不打包模型、节点或账号。把 **ComfyUI 当成生成引擎**，把 Studio 当成生成前后的控制台：
 
@@ -34,13 +34,26 @@ Bridge Studio 是一个**本地优先（local-first）**的 ComfyUI 周边工作
 **核心卖点**
 
 - 🧠 **一条完整创作链**：查看器解析 → 图片入库 → 提示词/画风/LoRA → 工作流导入 → 字段映射/预检 → 队列 → 图库归档 → 重抽。
-- 🔌 **真正的插件化**：28 个顶层插件各自带 `manifest.json`，统一注册 CLI、Web 路由、面板、静态资源、能力与存储；删除 `hello` 示例插件不影响框架。
+- 🔌 **真正的插件化**：29 个顶层插件各自带 `manifest.json`，统一注册 CLI、Web 路由、面板、静态资源、能力与存储；删除 `hello` 示例插件不影响框架。
 - 🛡️ **本地优先与严格边界**：默认只监听回环地址；会话、Host/Origin、路径包含、插件路由与 Agent 能力白名单均有显式校验。
 - 🤖 **为 AI 助手而设计**：`bin/agent.cmd` 提供 JSON/JSONL 标准流，能力目录可查询，读写分离，非读取操作强制 `confirm`，输出字段受投影限制。
 - 🪟 **Windows 桌面与 Web 双入口**：便携包内含 WebView2 桌面壳与离线手册，运行需要系统 .NET Framework 4.8 与 WebView2 Evergreen Runtime；也可用系统浏览器或手机访问（需认证）。
 - 📚 **离线可用、可维护**：根目录内置中文离线手册与给 AI 的纯文本指南，文档、测试、发行白名单和卸载器均有独立校验流程。
 
 <a id="release"></a>
+## 0.21.5 群聊采集器独立版（实验版）
+
+> 本版为**实验版**：新增群聊采集器独立版插件（`qqcollect`，试验版），并一并包含 0.21.4 的内置 MIMI 工作流、节点兼容目录与多模式字段扩展。
+
+- **群聊采集器 · 独立版（`qqcollect` 1.0.0，试验版）**：新增独立插件（不依赖 AstrBot），读取本机 QCE 只读消息接口与 OneBot rkey，按群增量/定时收集带生成元数据的 QQ 群图；归档图片内嵌工作流、文本消息工作流 JSON 与零散提示词候选；面板支持搜索/筛选/灯箱/配方/统计/收藏书签/待删恢复/批量；与画风档案库（快捷入库）、收藏与标记（来源类型 `qqcollect` 单向镜像）、出图（一键跑图）和抽取器联动。需要启用画风档案库（intake）做元数据识别；只收录 ComfyUI / A1111 生成元数据，详见 [插件说明](plugins/qqcollect/README.md)。已有「群聊采集箱（`qqinbox`）」保留为群聊采集器 · AstrBot 插件版。
+- **内置 MIMI 工作流（两份，均不含任何个人 LoRA 配置与触发词）**：`mimi_moss_k2`（MIMI · MOSS+K2 日用整理版）提供三张运行模式图（双采 MOSS→K2、MOSS 单采、K2 单采），支持主提示词、质量前缀、ResolutionSelector 画幅、MOSS/K2 两套模型与采样参数、SLG、保存开关与前缀与显存清理；使用公开自定义节点时在描述与 `custom_nodes` 中留下下载地址（ComfyUI-KJNodes https://github.com/kijai/ComfyUI-KJNodes 、ComfyUI-Easy-Use https://github.com/yolain/ComfyUI-Easy-Use ）。`mimi_moss_k2_native`（MIMI · MOSS+K2 全原生节点版）是仅使用 ComfyUI 核心节点（`StringConcatenate` 拼接质量前缀、无任何自定义节点与保存开关门）的同功能版本。个人 LoRA 节点、便签、`ImpactInt` 内部编号、前端分组节点均不进入内置图。
+- **节点兼容目录**：新增 `py/agentbridge/node_catalog.py`（随框架发布），登记 rgthree `Fast Groups Bypasser/Muter`、`Any Switch`、Easy-Use `anythingIndexSwitch`/`blocker`/`cleanGpuUsed`、`ImpactInt`、LoraManager、KJNodes `JoinStringMulti`、`ResolutionSelector`、`VRAMCleanup` 等节点的来源、前端/内部属性、动态输入与穿透规则，供转换、分析、校验与字段推断共用。
+- **工作流页面（创作台）**：参数按 `section` 分组；`choices` 渲染带标签下拉；`advanced` 收进折叠区；`variants` 随模式切换动态显隐；多 LoRA 堆栈可用下拉选择分组编辑并分别保存草稿；隐藏字段不渲染也不提交。
+- **多模式图与字段扩展**：`registry` 支持 `api_variants` + `variant_field` 选图、字段按 `variants` 生效、`targets` 按变体切换节点、`virtual` 虚拟选路字段；`describe` 返回变体默认值与 LoRA 栈默认项；提交、预检、批量和工具台运行均按变体加载图。
+- **识别并兼容类似工作流**：UI→API 转换跳过前端分组节点、剪枝不可从输出节点到达的孤立节点、忽略 bypass/mute 断开的可选链接警告；分析器穿透 `ConditioningZeroOut`/`VRAMCleanup`/条件合并等节点、把置零负向词标记为隐藏、从 `ResolutionSelector` 推断尺寸字段、识别多采样阶段与模型/保存/门开关字段；校验器接受节点目录登记的动态输入（不再把 `any_N`、`string_N` 等报为未知输入）。
+- **工作流工具台**：分析结果新增「可调字段」表与「已隐藏不可调项」统计，提示词表隐藏被置零的负向词，预览和「用分析结果填充 fields」使用同一份可调字段清单。
+- **版本与测试**：`toolflow` 升至 0.7.0（最低宿主 0.21.5）；新增/更新离线测试覆盖节点目录、MIMI 三模式图、变体字段、置零负向词、ResolutionSelector、动态输入与连通性剪枝。
+
 ## 0.21.3 稳定性更新
 
 Windows 后台模式仅保留托盘图标，不发送气泡或悬浮提示。本版改进并发建库、跨进程配置更新、深目录素材保存与升级回退。未安装 ComfyUI 时可从首次设置页选择「离线进入」。升级请使用新目录，按[维护指南](docs/maintenance.md)备份和迁移。
@@ -124,7 +137,8 @@ Windows 后台模式仅保留托盘图标，不发送气泡或悬浮提示。本
 - **抽取器终端（`extractor`）**：提示词库多库浏览与抽取（可选一个或多个库），自动扫描 `intake` 已选库目录；支持导入、槽位渲染与统一提交。
 - **收藏与标记（`annotations`）**：跨库收藏、颜色、标签、备注、文案翻译与定位；来源插件自己的收藏保持不变；翻译属于外发能力，需要明确确认。
 - **Civitai 中心（`civitai_hub`）**：检索图片/模型、查看提示词与参数、模型候选、工作流预览与生成映射；归库、生成、每日账号操作均需明确确认；镜像站点可选，仅在本机管理员界面配置账号并按需选择代理，密钥用当前 Windows 用户 DPAPI 保护。
-- **群聊采集箱（`qqinbox`）**：默认关闭；配合同机 AstrBot 适配器，按允许群清单、专用端口与共享密钥 HMAC 签名接收 QQ 新事件；仅处理新事件不读历史，待审候选保存在内存，复核文本与图片后再选择库入库。
+- **群聊采集器 · 独立版（`qqcollect`）**：试验版；本机 QCE/OneBot 只读增量采集带生成元数据的群图与提示词/工作流候选，支持快捷入库、收藏镜像、一键跑图；状态在 `.state/qqcollect/`，仅本机管理员可用。
+- **群聊采集器 · AstrBot 插件版（`qqinbox`，群聊采集箱）**：默认关闭；配合同机 AstrBot 适配器，按允许群清单、专用端口与共享密钥 HMAC 签名接收 QQ 新事件；仅处理新事件不读历史，待审候选保存在内存，复核文本与图片后再选择库入库。
 
 ### 自动化与平台
 
@@ -146,7 +160,7 @@ flowchart LR
 
     subgraph Instance["Bridge Studio 本机实例"]
         Web["Web 服务<br/>127.0.0.1:8196 · Python stdlib"]
-        Bus["Plugin Bus<br/>28 plugins · registry<br/>capability · workflow_store"]
+        Bus["Plugin Bus<br/>29 plugins · registry<br/>capability · workflow_store"]
         Local["本地数据<br/>.state · 图库索引 · 提示词/画风库<br/>工作流 · 配置"]
     end
 
@@ -180,9 +194,9 @@ flowchart LR
 
 ### 方式一：Windows 便携版（推荐）
 
-1. 从可信发行渠道取得 `BridgeStudio-v0.21.3-win64.zip` 与独立 `SHA256SUMS`，在下载目录核对摘要：
+1. 从可信发行渠道取得 `BridgeStudio-v0.21.5-win64.zip` 与独立 `SHA256SUMS`，在下载目录核对摘要：
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.3-win64.zip
+   Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.5-win64.zip
    ```
 2. 将 ZIP 解压到**新的本地 NTFS 目录**；不要在压缩包内直接运行，不要覆盖正在使用的实例，也不要放在网络共享或链接目录。
 3. 双击 `Bridge Studio.exe`（需要 .NET Framework 4.8 与 Microsoft Edge WebView2 Evergreen Runtime）或运行 `启动面板.cmd`（使用系统浏览器）。二者选其一，不要重复启动。
@@ -190,7 +204,7 @@ flowchart LR
    ```powershell
    .\runtime\python.exe -I -B -X utf8 py/main.py --version
    ```
-   应输出 `agent-bridge 0.21.3`。
+   应输出 `agent-bridge 0.21.5`。
 
 ### 方式二：从源码运行
 
@@ -269,7 +283,7 @@ ComfyUI 工作流分两种格式：**UI JSON** 保存画布布局与节点位置
 - **安全分享**：工作流可能包含绝对路径、文本和外部资源引用，分享前请单独审查。
 
 <a id="plugins"></a>
-## 🔌 插件生态（28 个顶层插件）
+## 🔌 插件生态（29 个顶层插件）
 
 所有插件位于 `plugins/<id>/`，目录名与 `manifest.json` 的 `id` 一致，通过宿主 API 2 注册。下列版本与随包清单一致；实际加载结果以当前实例为准。
 
@@ -278,7 +292,7 @@ ComfyUI 工作流分两种格式：**UI JSON** 保存画布布局与节点位置
 | 插件 ID | 版本 | 用途 |
 |---|---|---|
 | `studio` | 1.0.0 | 创作工作台：字段编辑、预检、队列、历史、参考图 |
-| `toolflow` | 0.6.0 | 工作流工具台：Subgraph/rgthree Context/视频字段、导入分析、字段编辑、运行与插件联动 |
+| `toolflow` | 0.7.0 | 工作流工具台：Subgraph/rgthree Context/视频字段、节点兼容目录、可调字段分析、多模式图与多 LoRA 栈、导入编辑、运行与插件联动 |
 | `workflow` | 1.1.0 | 工作流基础管理：列表、参数表、导入 UI JSON |
 | `setup` | 1.1.0 | 首次设置：探测 ComfyUI、扫描并批量导入工作流、生成字段表 |
 | `prompt` | 1.1.0 | 提示词编译、校验与随机池 |
@@ -291,7 +305,7 @@ ComfyUI 工作流分两种格式：**UI JSON** 保存画布布局与节点位置
 | `models` | 1.1.0 | 模型枚举：底模、LoRA、采样器、调度器 |
 | `status` | 1.2.0 | 状态与电源：环境体检、启动 ComfyUI、释放显存 |
 
-### 扩展工作台（15）
+### 扩展工作台（16）
 
 | 插件 ID | 版本 | 用途 |
 |---|---|---|
@@ -304,14 +318,15 @@ ComfyUI 工作流分两种格式：**UI JSON** 保存画布布局与节点位置
 | `annotations` | 1.1.0 | 收藏与标记：跨库收藏、颜色/标签/备注、按需翻译 |
 | `lora_hub` | 1.0.0 | LoRA 中心：本地索引、来源匹配、安装、管理器联动、画风配栈 |
 | `civitai_hub` | 1.0.0 | Civitai 中心：检索、提示词/模型、工作流预览、确认式联动 |
-| `qqinbox` | 1.0.0 | 群聊采集箱：AstrBot 本机 HMAC 接收、逐项复核与入库 |
+| `qqcollect` | 1.0.0 | 群聊采集器 · 独立版（试验版）：QCE/OneBot 增量采集、快捷入库、收藏与一键跑图 |
+| `qqinbox` | 1.0.0 | 群聊采集器 · AstrBot 插件版（群聊采集箱）：AstrBot 本机 HMAC 接收、逐项复核与入库 |
 | `agent_gateway` | 1.0.0 | Agent 命令入口：JSON/JSONL 标准流，不启动网络服务 |
 | `meta` | 1.1.0 | 框架信息：插件列表、加载错误、生效配置 |
 | `web` | 1.1.0 | Web 界面：启动手机可访问的单页界面 |
 | `previz` | 1.0.0 | 构图预演（试验版）：Frustum 3D 视锥预演、MOSS 编译、姿势/视角扩展、无头渲染与外部姿势参考库本地登记 |
 | `hello` | 1.0.0 | Hello 示例插件：CLI/路由/静态资源/持久化四件套 |
 
-> 外装伴随组件 [ComfyUI-Image-Meta-Inspector](companions/ComfyUI-Image-Meta-Inspector/README.md) 与 [AstrBot 适配器](companions/astrbot_plugin_studio_inbox/README.md) 不计入以上 28 个顶层插件，也不会因解压自动安装。
+> 外装伴随组件 [ComfyUI-Image-Meta-Inspector](companions/ComfyUI-Image-Meta-Inspector/README.md) 与 [AstrBot 适配器](companions/astrbot_plugin_studio_inbox/README.md) 不计入以上 29 个顶层插件，也不会因解压自动安装。
 
 <a id="security"></a>
 ## 🔐 安全与隐私
@@ -338,7 +353,7 @@ Bridge Studio 按「本机可信个人电脑」设计默认体验，但把网络
 
 - Civitai 账号仅在本机管理员界面配置；密钥使用当前 Windows 用户 DPAPI 保护，可选代理；不要把账号密钥写入工作流、截图或日志。
 - 翻译、外部站点检索、模型查询、图片预览与 ComfyUI 联机可能把正文、提示词、参数或素材发送到外部服务；纯离线使用不要触发这些操作。
-- 群聊采集箱默认关闭，只处理允许群的新事件；待审候选保存在内存，重启前应处理需要保留的内容。
+- 群聊采集器 · AstrBot 插件版（`qqinbox`）默认关闭，只处理允许群的新事件；待审候选保存在内存，重启前应处理需要保留的内容。独立版（`qqcollect`）只读本机 QCE/OneBot 并使用本机管理员路由，采集状态与图片保存在 `.state/qqcollect/`，其中含群号/群名/提示词，分享前请勿打包。
 
 ### 保留数据的卸载器
 
@@ -378,7 +393,7 @@ Bridge Studio 自带 `agent_gateway` 插件，给本地 AI 助手提供稳定的
 | [docs/README.md](docs/README.md) | 文档索引与组件入口 |
 | [docs/quickstart.md](docs/quickstart.md) | 安装、登录设置、便携包与源码启动、卸载流程 |
 | [docs/user.md](docs/user.md) | 用户手册：从一张图到一次可核对的生成 |
-| [docs/features.md](docs/features.md) | 28 个顶层插件速查表 |
+| [docs/features.md](docs/features.md) | 29 个顶层插件速查表 |
 | [docs/maintenance.md](docs/maintenance.md) | 停机、备份、迁移与配置/状态位置 |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | 按症状排障与可复现反馈模板 |
 | [docs/upgrade.md](docs/upgrade.md) | 升级、回退、恢复与保留数据卸载 |
@@ -403,7 +418,7 @@ Bridge Studio 自带 `agent_gateway` 插件，给本地 AI 助手提供稳定的
 ```text
 py/agentbridge/      核心：入口、配置、插件加载、registry、workflow_store、能力与内置服务
 web/                 标准库 HTTP 服务与静态单页界面（web/static）
-plugins/             28 个顶层插件，各自含 manifest.json、plugin.py、静态资源与测试
+plugins/             29 个顶层插件，各自含 manifest.json、plugin.py、静态资源与测试
 companions/          Windows 桌面壳、ComfyUI Image-Meta-Inspector 节点、AstrBot 适配器
 tools/               source_release、build_manual、portable、upgrade、plugin_package、ui2api 等
 tests/               Python unittest 套件、Node.js UI 测试（*.test.cjs）、发布回归与维护夹具
@@ -427,7 +442,7 @@ python -I -B -X utf8 tools/build_manual.py
 python -I -B -X utf8 tools/build_manual.py --out "$env:TEMP\bridge-manual-review"
 ```
 
-- 当前发布回归基线：**623 Python tests · 159 JS tests · 47 JS syntax checks**，无跳过；`tests/run_release.py` 会在 `tests/` 下的临时隔离目录复制公开源码，清空 `AGENT_BRIDGE_*` 等环境变量后逐套件执行。
+- 当前发布回归基线：**716 Python tests · 201 JS tests · 52 JS syntax checks**，无跳过；`tests/run_release.py` 会在 `tests/` 下的临时隔离目录复制公开源码，清空 `AGENT_BRIDGE_*` 等环境变量后逐套件执行。
 - 完整回归需要 Node.js、Python 依赖与 Windows x64 桌面构建环境（`windows-full` profile）；缺失桌面条件时使用 `standard` profile。便携运行时为固定 CPython 3.14.7 x64（详见 [docs/release.md](docs/release.md)）。
 - 单插件开发与约束见 [docs/plugin-dev.md](docs/plugin-dev.md)；新插件必须登记到 `tools/source_release.py` 的公开白名单，并补充正常、拒绝、恢复与回滚测试。
 - 修改行为或文档后，同步 `docs/` Markdown、根目录离线手册与发行白名单；不要在真实使用中的实例目录里运行构建或测试。
@@ -437,10 +452,10 @@ python -I -B -X utf8 tools/build_manual.py --out "$env:TEMP\bridge-manual-review
 
 - **贡献**：欢迎提交 Bug 报告、文档修正与聚焦的 Pull Request。改动前先说明目标与影响面；为行为变更补充正常、拒绝、恢复/回滚测试；不要提交真实配置、`.state`、图片、token 或内部日志；安全敏感问题请按 [SECURITY.md](SECURITY.md) 的私密渠道报告。
 - **许可证**：项目自身代码采用 [MIT License](LICENSE)。便携运行时、Python 依赖、WebView2 SDK、ComfyUI 节点与 AstrBot 适配器等按各自许可分发，完整清单见 [THIRD_PARTY.md](THIRD_PARTY.md)。
-- **致谢**：感谢 ComfyUI、AstrBot 与所有开源依赖的维护者；感谢 28 个顶层插件与 3 个可选伴随组件（Windows 桌面壳、`Image-Meta-Inspector`、AstrBot 采集适配器）的持续打磨。伴随组件不会因解压自动安装，也不计入 28 个顶层插件。
+- **致谢**：感谢 ComfyUI、AstrBot 与所有开源依赖的维护者；感谢 29 个顶层插件与 3 个可选伴随组件（Windows 桌面壳、`Image-Meta-Inspector`、AstrBot 采集适配器）的持续打磨。伴随组件不会因解压自动安装，也不计入 29 个顶层插件。
 
 ---
 
 <div align="center">
-<sub>Bridge Studio 0.21.3 · Studio 负责组织和提交，ComfyUI 负责生成。</sub>
+<sub>Bridge Studio 0.21.5 · Studio 负责组织和提交，ComfyUI 负责生成。</sub>
 </div>

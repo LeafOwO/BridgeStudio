@@ -82,12 +82,14 @@ def validate_remote_images(spec: dict, params: dict, remote: str | None) -> None
     input_dir = Path(config.input_dir())
     merged = {**(spec.get("defaults") or {}), **(params or {})}
     try:
-        graph = registry.load_graph(spec)
+        graph = registry.load_graph(spec, merged)
     except Exception:
         graph = {}
+    variant = registry.variant_id(spec, merged) if registry.variants(spec) else None
     for f in spec.get("fields", []):
         key = f.get("key")
-        node = graph.get(str(f.get("node"))) or {}
+        node_id, _inp = registry.field_target(f, variant)
+        node = graph.get(node_id) or {}
         cls = str(node.get("class_type") or "")
         is_image = f.get("type") == "image" or (
             cls.startswith("LoadImage") and f.get("input") in ("image", "mask")
@@ -176,7 +178,7 @@ def prepare_submission(workflow: str, params: dict, *, dry_run: bool = False,
         raise CliError(E_BAD_PARAM, "params 必须是 JSON 对象")
     registry.validate_param_shape(spec, params)
 
-    graph = registry.load_graph(spec)
+    graph = registry.load_graph(spec, params)
     # defaults 里也可能写了 image 路径：一起过一遍落图，否则它会被原样写进节点
     merged = {**(spec.get("defaults") or {}), **params}
     if remote is not None:

@@ -49,6 +49,203 @@ class BuiltinWorkflowTests(unittest.TestCase):
     def setUpClass(cls):
         registry.load_all(refresh=True)
 
+    MIMI_FILES = (
+        "mimi_moss_k2.json", "mimi_moss_k2.api.json",
+        "mimi_moss_k2.moss.api.json", "mimi_moss_k2.k2.api.json",
+        "mimi_moss_k2_native.json", "mimi_moss_k2_native.api.json",
+        "mimi_moss_k2_native.moss.api.json", "mimi_moss_k2_native.k2.api.json",
+    )
+    NATIVE_CORE = {
+        "UNETLoader", "CLIPLoader", "VAELoader", "CLIPTextEncode", "EmptyLatentImage",
+        "ResolutionSelector", "KSampler", "KSamplerAdvanced", "SkipLayerGuidanceDiTSimple",
+        "ConditioningZeroOut", "VAEDecode", "VAEEncode", "SaveImage", "PreviewImage",
+        "PrimitiveStringMultiline", "StringConcatenate",
+    }
+
+    def test_mimi_workflow_is_registered_without_lora_and_with_download_links(self):
+        for wf in ("mimi_moss_k2", "mimi_moss_k2_native"):
+            with self.subTest(wf=wf):
+                spec = registry.get(wf)
+                self.assertEqual(spec["_source"], "builtin")
+                self.assertEqual(spec["prompt_slot"], "positive")
+                self.assertEqual(spec["variant_field"], "run_mode")
+                self.assertEqual(set(spec["api_variants"]), {"dual", "moss", "k2"})
+                clean = validate_fields(spec["fields"])
+                self.assertEqual(len({f["key"] for f in clean}), len(clean))
+                keys = {f["key"] for f in clean}
+                self.assertNotIn("negative", keys)  # 被 ConditioningZeroOut 置零，不暴露
+                self.assertIn("aspect_ratio", keys)
+                self.assertIn("moss_seed", keys)
+                self.assertIn("k2_start_step", keys)
+                self.assertFalse(any(k.startswith("lora") or "lora" in k for k in keys), keys)
+                self.assertFalse(any(f.get("type") == "loras" for f in spec["fields"]))
+                self.assertTrue(set(spec.get("defaults", {})) <= keys)
+        plain = registry.get("mimi_moss_k2")
+        self.assertIn("https://github.com/kijai/ComfyUI-KJNodes", plain["description"])
+        self.assertIn("https://github.com/yolain/ComfyUI-Easy-Use", plain["description"])
+        urls = {item["name"]: item["url"] for item in plain.get("custom_nodes", [])}
+        self.assertEqual(urls.get("ComfyUI-KJNodes"), "https://github.com/kijai/ComfyUI-KJNodes")
+        self.assertEqual(urls.get("ComfyUI-Easy-Use"), "https://github.com/yolain/ComfyUI-Easy-Use")
+        native = registry.get("mimi_moss_k2_native")
+        self.assertFalse(native.get("custom_nodes"))
+        for name in self.MIMI_FILES:
+            path = ROOT / "workflows" / "_builtin" / name
+            self.assertTrue(path.is_file(), name)
+            text = path.read_text(encoding="utf-8")
+            json.loads(text)
+            self.assertNotIn("lora", text.lower(), f"{name} 含 LoRA 信息")
+            self.assertIsNone(re.search(
+                r"(?i)(?<![\w])(?:[a-z]:[/\\]|/(?:home|users|tmp|root|mnt)/|source_path)", text),
+                name)
+        self.assertIn("custom_nodes", registry.describe(plain))
+
+    def test_mimi_modes_apply_values_and_skip_inactive_variant_fields(self):
+        for wf, expect in (
+            ("mimi_moss_k2", {
+                "dual": {"16", "276", "54", "302", "19", "290"},
+                "moss": {"555", "559", "547", "290"},
+                "k2": {"563", "567", "548", "473"},
+            }),
+            ("mimi_moss_k2_native", {
+                "dual": {"16", "276", "54", "900"},
+                "moss": {"555", "559", "900"},
+                "k2": {"563", "567", "900"},
+            }),
+        ):
+            spec = registry.get(wf)
+            for mode, nodes in expect.items():
+                with self.subTest(wf=wf, mode=mode):
+                    params = {"run_mode": mode, "positive": "smoke test"}
+                    original = registry.load_graph(spec, params)
+                    before = json.dumps(original, sort_keys=True)
+                    rendered = registry.apply_values(original, spec, params)
+                    self.assertEqual(json.dumps(original, sort_keys=True), before)
+                    self.assertTrue(nodes <= set(rendered), sorted(nodes - set(rendered)))
+                    self.assertEqual(rendered["76"]["inputs"]["value"], "smoke test")
+                    for node in rendered.values():
+                        for value in node.get("inputs", {}).values():
+                            if (isinstance(value, list) and len(value) == 2
+                                    and isinstance(value[1], int)):
+                                self.assertIn(str(value[0]), rendered)
+            with self.assertRaises(Exception):
+                registry.load_graph(spec, {"run_mode": "bogus"})
+        from agentbridge import registry as reg
+        from agentbridge.output import CliError
+        plain = registry.get("mimi_moss_k2")
+        with self.assertRaises(CliError):
+            reg.validate_param_shape(plain, {"run_mode": "dual", "moss_save": True})
+
+    def test_mimi_field_targets_exist_in_each_applicable_variant(self):
+        for wf in ("mimi_moss_k2", "mimi_moss_k2_native"):
+            spec = registry.get(wf)
+            graphs = {v: registry.load_graph(spec, {"run_mode": v}) for v in ("dual", "moss", "k2")}
+            for f in spec["fields"]:
+                if f.get("virtual"):
+                    continue
+                for vid in (f.get("variants") or ["dual", "moss", "k2"]):
+                    with self.subTest(wf=wf, field=f["key"], variant=vid):
+                        node_id, inp = registry.field_target(f, vid)
+                        node = graphs[vid].get(node_id)
+                        self.assertIsNotNone(node)
+                        self.assertIn(inp, node.get("inputs", {}))
+                        val = node["inputs"][inp]
+                        self.assertFalse(
+                            isinstance(val, list) and len(val) == 2 and isinstance(val[1], int),
+                            f"linked input {node_id}.{inp}")
+
+    def test_mimi_seed_defaults_and_native_save_semantics(self):
+        for wf in ("mimi_moss_k2", "mimi_moss_k2_native"):
+            spec = registry.get(wf)
+            with self.subTest(wf=wf):
+                self.assertNotIn("moss_seed", spec["defaults"])
+                self.assertNotIn("k2_seed", spec["defaults"])
+                fields = {f["key"]: f for f in spec["fields"]}
+                self.assertEqual(fields["moss_seed"]["variant_defaults"]["moss"], 204783239721160)
+                self.assertEqual(fields["moss_seed"]["variant_defaults"]["dual"], 795073221152557)
+                self.assertEqual(fields["k2_seed"]["variant_defaults"]["k2"], 531892625379992)
+                self.assertEqual(fields["k2_seed"]["variant_defaults"]["dual"], 945871504766238)
+                checks = {
+                    "dual": [("16", "seed", 795073221152557), ("276", "noise_seed", 945871504766238)],
+                    "moss": [("555", "seed", 204783239721160)],
+                    "k2": [("563", "seed", 531892625379992)],
+                }
+                for mode, cases in checks.items():
+                    params = {"run_mode": mode, "positive": "seed check"}
+                    graph = registry.apply_values(registry.load_graph(spec, params), spec, params)
+                    for nid, inp, want in cases:
+                        self.assertEqual(graph[nid]["inputs"][inp], want, (wf, mode, nid))
+        native = registry.get("mimi_moss_k2_native")
+        native_keys = {f["key"] for f in native["fields"]}
+        self.assertNotIn("save_moss_prefix", native_keys)
+        self.assertNotIn("save_k2", native_keys)
+        self.assertNotIn("302", registry.load_graph(native, {"run_mode": "dual"}))
+        self.assertIn("302", registry.load_graph(registry.get("mimi_moss_k2"), {"run_mode": "dual"}))
+
+    def test_analyzer_and_editor_handle_native_and_variant_workflows(self):
+        sys.path[:0] = [str(ROOT / "plugins" / "toolflow")]
+        from toolflow_core import analyzer, editor  # noqa: E402
+
+        native = registry.get("mimi_moss_k2_native")
+        for vid in ("dual", "moss", "k2"):
+            graph = registry.load_graph(native, {"run_mode": vid})
+            an = analyzer.analyze(graph, None, [], [], {})
+            fields = {f["key"]: f for f in an["prompts"]["fields"]}
+            self.assertIn("positive", fields, vid)
+            self.assertIn(fields["positive"]["node"], {"76", "293"}, vid)
+            self.assertTrue(an["prompts"]["positive"]["sources"], vid)
+            self.assertIsNotNone(an["prompts"]["composed_text"], vid)
+        plain = registry.get("mimi_moss_k2")
+        self.assertIsNone(editor._check_fields_against_graph("mimi_moss_k2", plain["fields"]))
+        self.assertIsNone(editor._check_fields_against_graph("mimi_moss_k2_native", native["fields"]))
+
+    def test_mimi_workflow_excludes_lora_and_notes_and_native_is_core_only(self):
+        plain = registry.get("mimi_moss_k2")
+        for vid in ("dual", "moss", "k2"):
+            graph = registry.load_graph(plain, {"run_mode": vid})
+            classes = {n["class_type"] for n in graph.values()}
+            self.assertNotIn("Note", classes)
+            self.assertNotIn("Fast Groups Bypasser (rgthree)", classes)
+            self.assertNotIn("Fast Groups Muter (rgthree)", classes)
+            for cls in ("Lora Loader (LoraManager)", "Power Lora Loader (rgthree)",
+                        "Any Switch (rgthree)", "easy anythingIndexSwitch",
+                        "ImpactInt", "VRAMCleanup"):
+                self.assertNotIn(cls, classes, f"{vid} still has {cls}")
+            self.assertFalse(any("lora" in json.dumps(n, ensure_ascii=False).lower()
+                                 for n in graph.values()), vid)
+            self.assertIn("JoinStringMulti", classes)
+            self.assertIn("easy blocker", classes)
+        native = registry.get("mimi_moss_k2_native")
+        for vid in ("dual", "moss", "k2"):
+            graph = registry.load_graph(native, {"run_mode": vid})
+            classes = {n["class_type"] for n in graph.values()}
+            self.assertTrue(classes <= self.NATIVE_CORE, classes - self.NATIVE_CORE)
+            self.assertIn("StringConcatenate", classes)
+            self.assertFalse(any("lora" in json.dumps(n, ensure_ascii=False).lower()
+                                 for n in graph.values()), vid)
+            # 原生版没有保存开关（始终保存）
+            for n in graph.values():
+                for v in n.get("inputs", {}).values():
+                    if isinstance(v, list) and len(v) == 2 and isinstance(v[1], int):
+                        self.assertIn(str(v[0]), graph)
+
+    def test_node_catalog_knows_mimi_custom_nodes(self):
+        from agentbridge import node_catalog  # noqa: E402
+
+        for cls in ("Fast Groups Bypasser (rgthree)", "Fast Groups Muter (rgthree)",
+                    "Any Switch (rgthree)", "easy anythingIndexSwitch", "ImpactInt",
+                    "Lora Loader (LoraManager)", "Power Lora Loader (rgthree)",
+                    "JoinStringMulti", "ResolutionSelector", "VRAMCleanup",
+                    "easy cleanGpuUsed", "easy blocker"):
+            self.assertTrue(node_catalog.meta(cls), cls)
+        self.assertTrue(node_catalog.is_frontend_only("Fast Groups Muter (rgthree)"))
+        self.assertTrue(node_catalog.is_frontend_only("Fast Groups Bypasser (rgthree)"))
+        self.assertTrue(node_catalog.accepts_dynamic_input("Any Switch (rgthree)", "any_03"))
+        self.assertTrue(node_catalog.accepts_dynamic_input("JoinStringMulti", "string_7"))
+        self.assertTrue(node_catalog.is_zeroing_node("ConditioningZeroOut"))
+        self.assertEqual(set(node_catalog.resolution_fields("ResolutionSelector")),
+                         {"aspect_ratio", "megapixels", "multiple"})
+        self.assertTrue(node_catalog.is_output_node("SaveImage"))
+
     def test_expected_builtin_specs_load(self):
         self.assertEqual(registry.load_errors(), [])
         for wf, classes in EXPECTED.items():

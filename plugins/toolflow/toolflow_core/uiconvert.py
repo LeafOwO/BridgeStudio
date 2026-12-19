@@ -1,13 +1,16 @@
 """UI → API 转换（toolflow 版，tools/ui2api.py 复用同一实现）。
 
-在基础转换之上支持：bypass 的 linked pass-through、Primitive/Set/Get、
-autogrow 输入保留、blocking 判定、bypass/mute 节点清单；ComfyUI Subgraph 递归展平、
-rgthree Context 字段路由与视频工作流节点。
+    在基础转换之上支持：bypass 的 linked pass-through、Primitive/Set/Get、
+    autogrow 输入保留、blocking 判定、bypass/mute 节点清单、输出可达性剪枝；
+    ComfyUI Subgraph 递归展平、rgthree Context 字段路由与视频工作流节点。前端
+    控制节点与第三方节点行为登记在 agentbridge.node_catalog（随框架发布）。
 """
 
 from __future__ import annotations
 
 import copy
+
+from agentbridge import node_catalog
 
 from .errors import E_BAD_PARAM, CliError
 
@@ -16,10 +19,17 @@ MODE_BYPASS = 4
 WIDGET_TYPES = {"INT", "FLOAT", "STRING", "BOOLEAN", "COMBO"}
 SEED_CONTROLS = {"fixed", "increment", "decrement", "randomize"}
 SKIP_TYPES = {"Note", "MarkdownNote", "Reroute", "PrimitiveNode", "SetNode", "GetNode"}
-FRONTEND_PREFIXES = ("Label", "Fast Groups Bypasser", "Context")
+FRONTEND_PREFIXES = ("Label", "Fast Groups Bypasser", "Fast Groups Muter", "Context")
 CONTEXT_TYPES = {"Context (rgthree)", "Context Big (rgthree)"}
 _CONTEXT_SLOT_NAMES = {"base_ctx", "base_context", "context", "ctx"}
 MAX_SUBGRAPH_DEPTH = 16
+
+
+def is_frontend_type(typ: str) -> bool:
+    """仅前端 / 画布展示类节点：不进入 API 图（核心清单在内置节点目录登记）。"""
+    s = str(typ or "")
+    return (s in SKIP_TYPES or s in CONTEXT_TYPES or node_catalog.is_frontend_only(s)
+            or any(s.startswith(prefix) for prefix in FRONTEND_PREFIXES))
 
 
 def _bad(msg: str):
@@ -545,9 +555,7 @@ def convert(ui: dict, object_info: dict, *, strict: bool = True) -> dict:
                 return None
             kind, val = entry
             return resolve_link(val, depth + 1) if kind == "link" else ("const", val)
-        if node.get("mode") == MODE_MUTED or typ in SKIP_TYPES:
-            return None
-        if typ.startswith("Label") or typ.startswith("Fast Groups Bypasser"):
+        if node.get("mode") == MODE_MUTED or is_frontend_type(typ):
             return None
         return ("link", str(l["origin"]), l["origin_slot"])
 
@@ -639,10 +647,82 @@ def convert(ui: dict, object_info: dict, *, strict: bool = True) -> dict:
         return None
 
     def is_frontend(typ: str) -> bool:
-        return typ in SKIP_TYPES or typ in CONTEXT_TYPES or any(typ.startswith(p) for p in FRONTEND_PREFIXES)
+        return is_frontend_type(typ)
+
+    def reachable_ids(seed_ids: set[int]) -> set[int]:
+        """从输出节点反向收集执行期可达节点。
+
+        与 ComfyUI 提交图一致：只有能走到输出节点的活跃节点才进入 API 图；
+        被前端分组静音的孤立工具节点不会混进结果。找不到输出节点时返回空集，
+        调用方按旧行为保留全部活跃节点。
+        """
+        if not seed_ids:
+            return set()
+        keep: set[int] = set()
+        queue = list(seed_ids)
+        while queue:
+            nid = queue.pop()
+            if nid in keep or nid not in nodes:
+                continue
+            keep.add(nid)
+            for slot in nodes[nid].get("inputs") or []:
+                if not isinstance(slot, dict) or slot.get("link") is None:
+                    continue
+                src = resolve_link(slot.get("link"))
+                if src and src[0] == "link":
+                    try:
+                        upstream = int(src[1])
+                    except (TypeError, ValueError):
+                        continue
+                    if upstream in nodes and upstream not in keep:
+                        queue.append(upstream)
+        return keep
+
+    def _is_output_type(typ: str, node: dict | None = None) -> bool:
+        if node_catalog.is_output_node(typ):
+            return True
+        meta = node_catalog.meta(typ)
+        spec = object_info.get(typ)
+        if meta:
+            if meta.get("kind") in ("utility", "gate", "ui") and not meta.get("frontend"):
+                if not isinstance(spec, dict) or not spec.get("output_node"):
+                    return False
+                # 有执行副作用的输出节点（cleanGpuUsed / VRAMCleanup / 比较器）：
+                # 只有输入可从活跃链路解析时才作为根；被前端分组静音的孤立残留
+                # 节点不应阻断其它模式的导入。
+                if node is None:
+                    return False
+                for slot in node.get("inputs") or []:
+                    if isinstance(slot, dict) and slot.get("link") is not None:
+                        if resolve_link(slot.get("link")) is None:
+                            return False
+                return True
+            # 已登记的计算/开关/LoRA/前端类即使 object_info 标了 output_node
+            # 也不作为根（前端类另有 Note 等直接跳过）。
+            return False
+        if isinstance(spec, dict):
+            return bool(spec.get("output_node"))
+        # 未安装/未提供 object_info 的类保守当作输出根，避免静默丢弃后连
+        # missing_classes 都不报；缺失类会在构建阶段明确报告。
+        return True
+
+    output_seeds = {
+        nid for nid, n in nodes.items()
+        if n.get("mode") not in (MODE_MUTED, MODE_BYPASS)
+        and not is_frontend(str(n.get("type") or ""))
+        and _is_output_type(str(n.get("type") or ""), n)
+    }
+    reachable = reachable_ids(output_seeds)
+    stats["pruned"] = 0 if not reachable else sum(
+        1 for nid, n in nodes.items()
+        if nid not in reachable and n.get("mode") not in (MODE_MUTED, MODE_BYPASS)
+        and not is_frontend(str(n.get("type") or ""))
+    )
 
     api: dict[str, dict] = {}
     for nid, n in nodes.items():
+        if reachable and nid not in reachable:
+            continue
         typ = n.get("type")
         if n.get("mode") in (MODE_MUTED, MODE_BYPASS) or is_frontend(typ):
             continue
@@ -663,11 +743,22 @@ def convert(ui: dict, object_info: dict, *, strict: bool = True) -> dict:
             src = resolve_link(link_id)
             if src is None:
                 stats["dropped_links"] += 1
-                if _input_kind(info, name) == "required":
+                kind = _input_kind(info, name)
+                origin = link_map.get(_int_or(link_id, -1))
+                origin_node = nodes.get(origin["origin"]) if origin else None
+                # bypass/mute/前端节点断开的可选输入属于画布常态，不刷警告；
+                # 必填输入断开仍按阻断处理。
+                usual_drop = bool(
+                    origin_node and (
+                        origin_node.get("mode") in (MODE_MUTED, MODE_BYPASS)
+                        or is_frontend(str(origin_node.get("type") or ""))
+                    )
+                )
+                if kind == "required":
                     dropped_required = True
                     blocking_warning = True
                     warnings.append(f"节点 {nid} 的必填输入 {name} 链路断开")
-                else:
+                elif not usual_drop:
                     warnings.append(f"节点 {nid} 的可选输入 {name} 链路断开（bypass/mute）")
                 continue
             if src[0] == "const":

@@ -8,7 +8,7 @@ def setup(ctx):
     box = Inbox(ctx.shared_limiter(2))
     ctx.register_retire(box.retire)
     ctx.register_static('/plugin/qqinbox', 'static')
-    ctx.register_panel(dict(id='qqinbox', title='群聊采集箱', icon='▤', url='/plugin/qqinbox/', order=27))
+    ctx.register_panel(dict(id='qqinbox', title='群聊采集箱 · AstrBot 版', icon='▤', url='/plugin/qqinbox/', order=27))
 
     def route(name, handler, fields=None):
         def local(query, body):
