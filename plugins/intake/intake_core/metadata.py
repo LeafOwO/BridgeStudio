@@ -1,11 +1,14 @@
-"""图片元数据解析：ComfyUI PNG / A1111 / 未知源。
+"""图片元数据解析：ComfyUI PNG / A1111 / NovelAI V4–V5 / 未知源。
 
-只用标准库；对外四个函数永不抛异常，失败以 ok=False + warnings 表达。
+只用标准库（stealth_pnginfo/comp 需要可选的 Pillow）；对外四个函数永不抛异常，
+失败以 ok=False + warnings 表达。
 """
 
 from __future__ import annotations
 
+import io
 import json
+import math
 import re
 import struct
 import zlib
@@ -175,15 +178,18 @@ def _decompress_limited(blob: bytes, limit: int = MAX_PNG_TEXT_BYTES) -> bytes:
         return b""
 
 
-def parse_png_text(data: bytes):
-    """从 PNG 字节里取 {prompt, workflow, parameters} 文本；非 PNG 返回 None。
+_PNG_TEXT_KEYS = ("prompt", "workflow", "parameters", "Comment", "Description", "Software", "Source", "Title")
 
-    ComfyUI 写 prompt/workflow 两个 tEXt；A1111 写 parameters。三个键总是存在，
-    缺失为空串，便于调用方分别判断。压缩块与总文本量都有上限，防解压炸弹。
+
+def parse_png_text(data: bytes):
+    """从 PNG 字节里取文本块；非 PNG 返回 None。
+
+    ComfyUI 写 prompt/workflow；A1111 写 parameters；NovelAI 写 Comment/Description/
+    Software/Source/Title。键总是存在，缺失为空串。压缩块与总文本量都有上限，防解压炸弹。
     """
     if not isinstance(data, (bytes, bytearray)) or bytes(data[:8]) != _PNG_SIG:
         return None
-    out = {"prompt": "", "workflow": "", "parameters": ""}
+    out = {key: "" for key in _PNG_TEXT_KEYS}
     budget = MAX_PNG_TEXT_BYTES
     try:
         for ctype, body in _png_chunks(data):
@@ -208,7 +214,7 @@ def parse_png_text(data: bytes):
                     value = _text_value(payload)
             except (zlib.error, IndexError):
                 continue
-            if key in ("prompt", "workflow", "parameters") and value:
+            if key in out and value:
                 if len(value) > budget:
                     continue
                 budget -= len(value)
@@ -1057,6 +1063,197 @@ def parse_a1111(text: str):
     return result
 
 
+MAX_NAI_TEXT = 16384
+MAX_NAI_METADATA = 2 * 1024 * 1024
+MAX_STEALTH_PIXELS = 16_000_000
+
+
+def _nai_text(value) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value.strip()[:MAX_NAI_TEXT]
+
+
+def parse_nai_json(payload):
+    """解析 NovelAI V4/V5 元数据 JSON（Comment 或 stealth 解压文本）→ 标准结构。"""
+    if isinstance(payload, (bytes, bytearray)):
+        payload = payload.decode("utf-8", "replace")
+    if isinstance(payload, str):
+        obj = _load_json(payload)
+    elif isinstance(payload, dict):
+        obj = payload
+    else:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    v4p = obj.get("v4_prompt") if isinstance(obj.get("v4_prompt"), dict) else None
+    v4n = obj.get("v4_negative_prompt") if isinstance(obj.get("v4_negative_prompt"), dict) else None
+    cap = v4p.get("caption") if isinstance(v4p, dict) else None
+    ncap = v4n.get("caption") if isinstance(v4n, dict) else None
+    prompt = obj.get("prompt")
+    if not isinstance(prompt, str):
+        prompt = cap.get("base_caption") if isinstance(cap, dict) else ""
+    if not isinstance(prompt, str):
+        prompt = ""
+    if isinstance(cap, dict) and isinstance(cap.get("base_caption"), str) and cap["base_caption"].strip():
+        prompt = cap["base_caption"]
+    negative = obj.get("uc")
+    if (isinstance(ncap, dict) and isinstance(ncap.get("base_caption"), str)
+            and ncap["base_caption"].strip()):
+        negative = ncap["base_caption"]
+    if not isinstance(negative, str):
+        negative = ""
+    if not (isinstance(v4p, dict) or ("steps" in obj and ("uc" in obj or "scale" in obj
+                                                          or "seed" in obj or "sampler" in obj))):
+        return None
+    if not (prompt.strip() or negative.strip() or isinstance(v4p, dict)):
+        return None
+    positive = _nai_text(prompt)
+    chars = []
+    if isinstance(cap, dict):
+        for item in cap.get("char_captions") or []:
+            if not isinstance(item, dict):
+                continue
+            text = _nai_text(item.get("char_caption"))
+            if text:
+                chars.append(text)
+    if chars:
+        extra = "\n".join(chars)
+        room = MAX_NAI_TEXT - len(positive) - (1 if positive else 0)
+        if room > 0:
+            positive = (positive + "\n" if positive else "") + extra[:room]
+    loras = []
+    lw = obj.get("lora_unet_weights")
+    cw = obj.get("lora_clip_weights")
+    names = []
+    if isinstance(lw, dict):
+        names.extend(str(k) for k in lw)
+    if isinstance(cw, dict):
+        names.extend(str(k) for k in cw)
+    seen = set()
+    for name in names:
+        name = name.strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        if len(loras) >= 128:
+            break
+        raw_model = lw.get(name) if isinstance(lw, dict) else None
+        raw_clip = cw.get(name) if isinstance(cw, dict) else None
+        model_w = _as_float(raw_model) if raw_model is not None else None
+        clip_w = _as_float(raw_clip) if raw_clip is not None else None
+        if model_w is not None and not math.isfinite(model_w):
+            model_w = None
+        if clip_w is not None and not math.isfinite(clip_w):
+            clip_w = None
+        if model_w is None and clip_w is None:
+            if raw_model is not None or raw_clip is not None:
+                continue
+            model_w = 1.0
+            clip_w = 1.0
+        elif model_w is None:
+            model_w = clip_w
+        elif clip_w is None:
+            clip_w = model_w
+        active = bool(model_w or clip_w)
+        loras.append({"name": name[:256], "model_weight": float(model_w),
+                      "clip_weight": float(clip_w), "active": active})
+    groups = []
+    model_name = obj.get("model_name") if isinstance(obj.get("model_name"), str) else ""
+    if loras:
+        groups.append({"stage": _stage_of(model_name), "unet": model_name, "loras": loras})
+    width, height = _as_int(obj.get("width")), _as_int(obj.get("height"))
+    size = [width, height] if width and height else [0, 0]
+    steps = _as_int(obj.get("steps"))
+    sampler = obj.get("sampler") if isinstance(obj.get("sampler"), str) else ""
+    scheduler = obj.get("noise_schedule") if isinstance(obj.get("noise_schedule"), str) else ""
+    result = _empty()
+    result.update({
+        "ok": True,
+        "source": "novelai",
+        "positive": positive,
+        "negative": _nai_text(negative),
+        "model": {"unet": model_name.strip()[:256], "clip": "", "vae": ""},
+        "groups": groups,
+        "sampler": {
+            "steps": steps,
+            "cfg": _as_float(obj.get("scale")),
+            "sampler": sampler[:256],
+            "scheduler": scheduler[:256],
+            "seed": _as_int(obj.get("seed")),
+        },
+        "size": size,
+    })
+    return result
+
+
+def _lsb_pack(values, bits: int) -> bytes:
+    if bits <= 0 or len(values) < bits:
+        return b""
+    out = bytearray((bits + 7) // 8)
+    for i in range(bits):
+        if values[i] & 1:
+            out[i >> 3] |= 1 << (7 - (i & 7))
+    return bytes(out)
+
+
+def _gunzip_limited(blob: bytes, limit: int = MAX_NAI_METADATA) -> bytes:
+    for wbits in (16 + zlib.MAX_WBITS, zlib.MAX_WBITS):
+        try:
+            stream = zlib.decompressobj(wbits)
+            out = stream.decompress(blob, limit + 1)
+            if len(out) <= limit and not stream.unconsumed_tail:
+                return out
+        except zlib.error:
+            continue
+    return b""
+
+
+def _stealth_bytes(data: bytes) -> bytes:
+    """读取 stealth_pnginfo/comp 藏在 alpha 或 RGB 最低位的文本；无则空。"""
+    try:
+        from PIL import Image
+    except ImportError:
+        return b""
+    try:
+        with Image.open(io.BytesIO(bytes(data))) as image:
+            if image.format != "PNG":
+                return b""
+            width, height = image.size
+            if width <= 0 or height <= 0 or width * height > MAX_STEALTH_PIXELS:
+                return b""
+            alpha = image.mode == "RGBA"
+            if alpha:
+                values = image.getchannel("A").tobytes()
+                sigs = {"stealth_pnginfo", "stealth_pngcomp"}
+            else:
+                values = image.convert("RGB").tobytes()
+                sigs = {"stealth_rgbinfo", "stealth_rgbcomp"}
+    except Exception:  # noqa: BLE001
+        return b""
+    if len(values) < 152:
+        return b""
+    try:
+        signature = _lsb_pack(values[:120], 120).decode("ascii")
+    except UnicodeDecodeError:
+        return b""
+    if signature not in sigs:
+        return b""
+    length_bytes = _lsb_pack(values[120:152], 32)
+    if not length_bytes:
+        return b""
+    length = int.from_bytes(length_bytes, "big")
+    if not 0 < length <= MAX_NAI_METADATA:
+        return b""
+    need = 152 + length * 8
+    if len(values) < need:
+        return b""
+    payload = _lsb_pack(values[152:need], length * 8)
+    if signature.endswith("comp"):
+        return _gunzip_limited(payload)
+    return payload
+
+
 # --------------------------------------------------------------------------- #
 # 入口
 # --------------------------------------------------------------------------- #
@@ -1103,13 +1300,34 @@ def parse_bytes(data: bytes) -> dict:
                 comment = _webp_user_comment(data)
         except Exception as error:  # noqa: BLE001
             _warn(result, "exif_failed:%s" % type(error).__name__)
-        text = {"prompt": "", "workflow": "", "parameters": comment}
+        text = {"prompt": "", "workflow": "", "parameters": comment,
+                "Comment": "", "Description": "", "Software": "", "Source": "", "Title": ""}
     elif not any(text.values()):
         _warn(result, "no_text_chunk")
 
     prompt_text = text.get("prompt") or ""
     workflow_text = text.get("workflow") or ""
     params_text = text.get("parameters") or ""
+
+    def _accept(parsed):
+        merged = _empty()
+        merged.update(parsed)
+        merged["warnings"] = result["warnings"]
+        if merged["size"] == [0, 0]:
+            merged["size"] = result["size"]
+        merged["ok"] = True
+        return merged
+
+    # NovelAI V4/V5：Comment JSON（Software 为 NovelAI 或字段形态匹配）
+    comment_text = text.get("Comment") or (params_text if not params_text.lstrip().startswith("Steps:") else "")
+    if comment_text:
+        try:
+            parsed = parse_nai_json(comment_text)
+        except Exception as error:  # noqa: BLE001
+            parsed = None
+            _warn(result, "nai_parse_failed:%s" % type(error).__name__)
+        if parsed:
+            return _accept(parsed)
 
     if prompt_text or workflow_text:
         try:
@@ -1125,16 +1343,27 @@ def parse_bytes(data: bytes) -> dict:
             parsed = None
             _warn(result, "a1111_parse_failed:%s" % type(error).__name__)
         if parsed:
-            merged = _empty()
-            merged.update(parsed)
-            merged["warnings"] = result["warnings"]
-            if merged["size"] == [0, 0]:
-                merged["size"] = result["size"]
-            if not merged["ok"]:
-                merged["ok"] = True
-            merged["source"] = "a1111"
-            return merged
+            return _accept(parsed)
         _warn(result, "a1111_unmatched")
+
+    if text is not None and len(data) > 8 and bytes(data[:8]) == _PNG_SIG:
+        try:
+            hidden = _stealth_bytes(data)
+        except Exception as error:  # noqa: BLE001
+            hidden = b""
+            _warn(result, "stealth_failed:%s" % type(error).__name__)
+        if hidden:
+            try:
+                parsed = parse_nai_json(hidden)
+            except Exception:  # noqa: BLE001
+                parsed = None
+            if not parsed:
+                try:
+                    parsed = parse_a1111(hidden.decode("utf-8", "replace"))
+                except Exception:  # noqa: BLE001
+                    parsed = None
+            if parsed:
+                return _accept(parsed)
 
     if result["source"] == "none":
         _warn(result, "no_metadata")

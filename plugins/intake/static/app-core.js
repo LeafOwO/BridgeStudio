@@ -264,6 +264,7 @@ function stageLabel(stage) {
 function sourceLabel(source) {
   if (source === 'comfyui') return 'ComfyUI';
   if (source === 'a1111') return 'A1111';
+  if (source === 'novelai') return 'NovelAI';
   return '无元数据';
 }
 

@@ -9,6 +9,7 @@ import struct
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from pathlib import Path
 
 from . import config as cfg_mod
@@ -21,13 +22,39 @@ PREFIX_BYTES = 131072
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 QQ_BASE = "https://multimedia.nt.qq.com.cn"
 _GEN_MARKERS = (b"sui_image_params", b"parameters", b"prompt", b"workflow", b"NovelAI", b"Steps:",
-                b"Negative prompt")
+                b"v4_prompt", b"v4_negative_prompt", b"stealth_pngcomp", b"stealth_pnginfo")
 _PNG_SIG = b"\x89PNG\r\n\x1a\n"
 _MD5 = re.compile(r"^[0-9a-f]{32}$")
+_SENDER_QQ = re.compile(r"^[1-9][0-9]{0,19}$")
+
+
+def _sender_qq(msg, element=None) -> str:
+    """从 QCE/NapCat 消息对象提取数字发送者 QQ；未知返回空串。"""
+    for obj in (msg, element):
+        if not isinstance(obj, dict):
+            continue
+        for key in ("senderUin", "senderUinStr", "sender_qq", "senderQq", "senderId", "senderUid", "uin"):
+            value = obj.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                value = str(value)
+            if isinstance(value, str):
+                text = value.strip()
+                if _SENDER_QQ.fullmatch(text):
+                    return text
+        sender = obj.get("sender")
+        if isinstance(sender, dict):
+            nested = _sender_qq(sender)
+            if nested:
+                return nested
+    return ""
 
 
 class CollectError(Exception):
     """可读的采集错误；消息中不包含 token、rkey 或完整 URL。"""
+
+    def __init__(self, message: str = "", *, fatal: bool = False):
+        super().__init__(message)
+        self.fatal = fatal
 
 
 class Cancelled(CollectError):
@@ -67,6 +94,63 @@ def _check_cancel(cancel_event) -> None:
         raise Cancelled("已取消")
 
 
+def _parse_error_payload(raw: bytes) -> tuple[str, str]:
+    """从 HTTP 错误响应提取 (result, message)；只返回脱敏后的短文本。"""
+    text = raw[:8192].decode("utf-8", "replace").strip()
+    if not text:
+        return "", ""
+    result, message = "", ""
+    try:
+        parsed = json.loads(text)
+    except (ValueError, UnicodeError):
+        parsed = None
+    if isinstance(parsed, dict):
+        for key in ("result", "retcode", "code"):
+            value = parsed.get(key)
+            if isinstance(value, (int, str)) and not isinstance(value, bool) and str(value).strip():
+                result = str(value).strip()[:64]
+                break
+        for key in ("message", "msg", "errMsg", "error", "wording"):
+            value = parsed.get(key)
+            if isinstance(value, str) and value.strip():
+                message = value.strip()[:160]
+                break
+            if isinstance(value, dict):
+                inner = value.get("message") or value.get("msg") or value.get("detail")
+                if isinstance(inner, str) and inner.strip():
+                    message = inner.strip()[:160]
+                    break
+    elif len(text) <= 200 and "\n" not in text and "<" not in text:
+        message = text[:160]
+    if not result and message:
+        match = re.search(r"result\s*[=:]\s*(-?\d+)", message)
+        if match:
+            result = match.group(1)
+    return result, " ".join(message.split())
+
+
+_HTTP_HINTS = {
+    "-2": "原生消息查询失败，请确认 NapCat/QCE 登录账号已加入目标群且可读取消息历史",
+    "2004007": "QCE 重试超限，多因时间窗口过宽或时间戳单位错误（startTime/endTime 必须是毫秒）；请缩小范围",
+}
+
+
+def _http_error_message(status: int, raw: bytes) -> tuple[str, bool]:
+    result, message = _parse_error_payload(raw)
+    detail = ""
+    if result and message and message != result:
+        detail = f"result={result}：{message}"
+    elif result:
+        detail = f"result={result}"
+    elif message:
+        detail = message
+    text = f"接口返回 HTTP {status}" + (f"（{detail}）" if detail else "")
+    hint = _HTTP_HINTS.get(result)
+    if hint:
+        text += "；" + hint
+    return text, result == "-2"
+
+
 def direct_json(url: str, body: dict | None = None, headers: dict | None = None, timeout: float = 30,
                 limit: int = 64 * 1024 * 1024, opener=None, cancel_event=None) -> dict:
     _check_cancel(cancel_event)
@@ -81,10 +165,15 @@ def direct_json(url: str, body: dict | None = None, headers: dict | None = None,
             data = _read_limited(resp, limit, "接口响应")
     except urllib.error.HTTPError as exc:
         try:
+            raw_error = exc.read(8192)
+        except Exception:  # noqa: BLE001
+            raw_error = b""
+        try:
             exc.close()
         except Exception:  # noqa: BLE001
             pass
-        raise CollectError(f"接口返回 HTTP {exc.code}") from None
+        message, fatal = _http_error_message(exc.code, raw_error)
+        raise CollectError(message, fatal=fatal) from None
     except (urllib.error.URLError, OSError, TimeoutError):
         raise CollectError("接口连接失败或超时") from None
     try:
@@ -209,6 +298,8 @@ def fetch_range(cfg: dict, token: str, code: str, a: int, b: int, *, cancel_even
             except CollectError as exc:
                 if "HTTP 401" in str(exc) or "HTTP 403" in str(exc):
                     raise CollectError("QCE 认证失败，请检查 token 文件或重新启动 QQChatExporter。") from None
+                if getattr(exc, "fatal", False):
+                    raise
                 err = exc
         if err is not None:
             if y - x > 3600_000:
@@ -231,6 +322,8 @@ def fetch_range(cfg: dict, token: str, code: str, a: int, b: int, *, cancel_even
                 except CollectError as exc:
                     if "HTTP 401" in str(exc) or "HTTP 403" in str(exc):
                         raise CollectError("QCE 认证失败，请检查 token 文件或重新启动 QQChatExporter。") from None
+                    if getattr(exc, "fatal", False):
+                        raise
                     failed += 1
                     warn(f"窗口强制拉取失败（{_fmt_ms(x)} ~ {_fmt_ms(y)}）：{exc}")
                     if failed >= 50:
@@ -253,8 +346,15 @@ def _fmt_ms(ms: int) -> str:
 
 def onebot_call(cfg: dict, action: str, params: dict, *, timeout: float = 30, opener=None,
                 cancel_event=None) -> dict:
-    return direct_json(str(cfg["onebot_url"]) + "/" + action.lstrip("/"), params, timeout=timeout,
+    data = direct_json(str(cfg["onebot_url"]) + "/" + action.lstrip("/"), params, timeout=timeout,
                        opener=opener, cancel_event=cancel_event)
+    if isinstance(data, dict):
+        status = data.get("status")
+        retcode = data.get("retcode")
+        if status == "failed" or (retcode is not None and retcode not in (0, 1)):
+            message = data.get("message") or data.get("wording") or data.get("msg") or "未知错误"
+            raise CollectError(f"OneBot {action} 失败（retcode={retcode}）：{str(message)[:160]}")
+    return data
 
 
 def get_rkey(cfg: dict, groups: list[dict], *, log=None, timeout: float = 30, opener=None,
@@ -274,7 +374,9 @@ def get_rkey(cfg: dict, groups: list[dict], *, log=None, timeout: float = 30, op
                             return match.group(1)
         except Cancelled:
             raise
-        except (CollectError, ValueError, TypeError):
+        except (CollectError, ValueError, TypeError) as exc:
+            if callable(log):
+                log(f"OneBot 取 rkey 失败（群 {g.get('code', '')}）：{exc}")
             continue
     return None
 
@@ -337,7 +439,13 @@ def extract_images(msgs: dict) -> dict:
             if pw and ph and max(pw, ph) <= SMALL_MAX:
                 continue
             md5 = valid_md5(p.get("md5HexStr"))
-            if not md5 or md5 in out:
+            sender_qq = _sender_qq(m, e)
+            if not md5:
+                continue
+            if md5 in out:
+                rec = out[md5]
+                if sender_qq and sender_qq not in rec["sender_qqs"]:
+                    rec["sender_qqs"].append(sender_qq)
                 continue
             out[md5] = {
                 "md5": md5,
@@ -347,6 +455,8 @@ def extract_images(msgs: dict) -> dict:
                 "h": ph,
                 "time": t,
                 "sender": str(sender or "")[:128],
+                "sender_qq": sender_qq,
+                "sender_qqs": [sender_qq] if sender_qq else [],
                 "sub": p.get("picSubType"),
                 "local": p.get("sourcePath") or "",
                 "origin": p.get("originImageUrl") or "",
@@ -388,10 +498,156 @@ def extract_texts(msgs: dict) -> list[dict]:
         out.append({
             "msg_id": str(mid),
             "sender": str(m.get("sendNickName") or m.get("sendMemberName") or "")[:128],
+            "sender_qq": _sender_qq(m),
             "time": _as_int(m.get("msgTime")),
             "text": body,
         })
     return out
+
+
+def _unfilter_row(ftype: int, row: bytearray, prev: bytearray | None, bpp: int) -> bytearray:
+    n = len(row)
+    if ftype == 0:
+        return row
+    if ftype == 1:
+        for i in range(bpp, n):
+            row[i] = (row[i] + row[i - bpp]) & 255
+    elif ftype == 2:
+        if prev:
+            for i in range(n):
+                row[i] = (row[i] + prev[i]) & 255
+    elif ftype == 3:
+        for i in range(n):
+            left = row[i - bpp] if i >= bpp else 0
+            up = prev[i] if prev else 0
+            row[i] = (row[i] + ((left + up) >> 1)) & 255
+    elif ftype == 4:
+        for i in range(n):
+            a = row[i - bpp] if i >= bpp else 0
+            b = prev[i] if prev else 0
+            c = prev[i - bpp] if (prev and i >= bpp) else 0
+            p = a + b - c
+            pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+            pred = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+            row[i] = (row[i] + pred) & 255
+    else:
+        raise ValueError("bad filter")
+    return row
+
+
+def _png_prefix_stealth(data: bytes) -> bool:
+    """从 PNG 前缀（IHDR + 部分 IDAT）判断是否有 stealth_pnginfo/comp 标记位。"""
+    if len(data) < 33:
+        return False
+    off = 8
+    width = height = color = None
+    idat = bytearray()
+    try:
+        while off + 8 <= len(data):
+            ln, typ = struct.unpack_from(">I4s", data, off)
+            end = off + 8 + ln
+            body = data[off + 8:min(end, len(data))]
+            if typ == b"IHDR" and len(body) >= 13:
+                width, height = struct.unpack_from(">II", body, 0)
+                color = body[9]
+            elif typ == b"IDAT":
+                idat.extend(body)
+                if len(idat) >= 131072 or end > len(data):
+                    break
+            elif typ == b"IEND" or end > len(data):
+                break
+            off = end + 4
+    except (struct.error, IndexError):
+        return False
+    if not width or not height or color not in (2, 6) or not idat:
+        return False
+    channels = 4 if color == 6 else 3
+    need = 120 if channels == 4 else 40
+    try:
+        decoder = zlib.decompressobj()
+        if width >= need:
+            row_size = 1 + need * channels
+            raw = decoder.decompress(bytes(idat), row_size)
+            if len(raw) < row_size:
+                return False
+            row = _unfilter_row(raw[0], bytearray(raw[1:]), None, channels)
+            values = row[3::4] if channels == 4 else row
+        else:
+            rows = (need + width - 1) // width
+            row_size = 1 + width * channels
+            raw = decoder.decompress(bytes(idat), row_size * rows)
+            if len(raw) < row_size * rows:
+                return False
+            prev = None
+            values = bytearray()
+            pos = 0
+            for _ in range(rows):
+                row = _unfilter_row(raw[pos], bytearray(raw[pos + 1:pos + row_size]), prev, channels)
+                prev = row
+                values.extend(row[3::4] if channels == 4 else row)
+                pos += row_size
+    except (zlib.error, ValueError):
+        return False
+    if len(values) < need:
+        return False
+    signature = bytearray()
+    for byte in range(15):
+        value = 0
+        for bit in range(8):
+            value = (value << 1) | (values[byte * 8 + bit] & 1)
+        signature.append(value)
+    try:
+        text = signature.decode("ascii")
+    except UnicodeDecodeError:
+        return False
+    return text in ("stealth_pnginfo", "stealth_pngcomp", "stealth_rgbinfo", "stealth_rgbcomp")
+
+
+_PNG_TEXT_CHUNKS = (b"tEXt", b"iTXt", b"zTXt")
+_PNG_TEXT_KEYS = (b"Comment\x00", b"Description\x00", b"parameters\x00", b"prompt\x00",
+                  b"workflow\x00", b"Software\x00", b"Source\x00")
+
+
+def prefix_needs_tail(data: bytes) -> bool:
+    """PNG 前缀是否在 IEND/文本块之前被截断（IDAT 之后可能还有文本块）。"""
+    if not data or data[:8] != _PNG_SIG:
+        return False
+    off = 8
+    try:
+        while off + 8 <= len(data):
+            ln, typ = struct.unpack_from(">I4s", data, off)
+            if typ in (b"tEXt", b"iTXt", b"zTXt", b"eXIf"):
+                return False
+            if typ == b"IEND":
+                return False
+            if off + 12 + ln > len(data):
+                return True
+            off += 12 + ln
+        return True
+    except struct.error:
+        return False
+
+
+def tail_has_meta(tail: bytes | None) -> bool:
+    """在文件尾部（可能非块对齐）保守搜索 PNG 文本块签名与已知元数据键。"""
+    if not tail:
+        return False
+    for kind in _PNG_TEXT_CHUNKS:
+        pos = 0
+        while True:
+            idx = tail.find(kind, pos)
+            if idx < 0:
+                break
+            pos = idx + 1
+            body = idx + 4
+            if any(tail[body:body + len(key)] == key for key in _PNG_TEXT_KEYS):
+                return True
+            if idx >= 4:
+                ln = struct.unpack_from(">I", tail, idx - 4)[0]
+                if 0 < ln < 4 * 1024 * 1024 and body < len(tail):
+                    if any(tail[body:body + len(key)] == key for key in _PNG_TEXT_KEYS):
+                        return True
+    return False
 
 
 def prefix_has_meta(data: bytes) -> bool:
@@ -403,14 +659,16 @@ def prefix_has_meta(data: bytes) -> bool:
         try:
             while off + 8 <= len(data):
                 ln, typ = struct.unpack(">I4s", data[off:off + 8])
-                if typ == b"IDAT":
-                    return False
                 if typ in (b"tEXt", b"iTXt", b"zTXt", b"eXIf"):
                     return True
+                if typ == b"IEND":
+                    break
                 if off + 12 + ln > len(data):
-                    return True
+                    if typ != b"IDAT":
+                        return True
+                    break
                 off += 12 + ln
-            return True
+            return _png_prefix_stealth(data)
         except struct.error:
             return True
     return any(marker in data for marker in _GEN_MARKERS)
@@ -467,6 +725,69 @@ def fetch_prefix(cfg: dict, rec: dict, rkey_box: dict, *, log=None, timeout: flo
         except (CollectError, urllib.error.URLError, OSError, TimeoutError) as exc:
             if callable(log):
                 log(f"前缀获取重试 {attempt + 1}：{type(exc).__name__}")
+    return None
+
+
+def fetch_tail(cfg: dict, rec: dict, rkey_box: dict, *, log=None, timeout: float = 30,
+               tail_bytes: int = PREFIX_BYTES, opener=None, rkey_getter=None,
+               cancel_event=None) -> bytes | None:
+    """取图片最后 tail_bytes 字节（用于检查 IDAT 之后的文本元数据）；失败返回 None。"""
+    _check_cancel(cancel_event)
+    local = valid_local_path(rec.get("local"))
+    if local is not None:
+        try:
+            size = local.stat().st_size
+            with local.open("rb") as fh:
+                fh.seek(max(0, size - tail_bytes))
+                return fh.read(tail_bytes)
+        except OSError:
+            pass
+    origin = rec.get("origin")
+    if not origin:
+        return b""
+    try:
+        validate_origin(origin)
+    except CollectError:
+        return None
+    size = _as_int(rec.get("size"))
+    if size <= tail_bytes:
+        return None
+    start = size - tail_bytes
+    getter = rkey_getter or rkey_box.get("refresh")
+    for attempt in range(2):
+        _check_cancel(cancel_event)
+        if not rkey_box.get("v") or attempt > 0:
+            try:
+                fresh = getter() if callable(getter) else None
+                if fresh:
+                    rkey_box["v"] = fresh
+            except Cancelled:
+                raise
+            except Exception:
+                pass
+        rk = rkey_box.get("v")
+        if not rk:
+            break
+        try:
+            req = urllib.request.Request(qq_url(origin, rk), headers={
+                "User-Agent": "Mozilla/5.0", "Range": f"bytes={start}-"})
+            with open_direct(req, timeout, opener=opener) as resp:
+                status = getattr(resp, "status", None) or resp.getcode()
+                if status != 206:
+                    return None
+                return _read_limited(resp, tail_bytes, "图片尾部")
+        except urllib.error.HTTPError as exc:
+            try:
+                exc.close()
+            except Exception:  # noqa: BLE001
+                pass
+            if callable(log):
+                log(f"尾部探测重试 {attempt + 1}：HTTP {exc.code}")
+        except Cancelled:
+            raise
+        except (CollectError, urllib.error.URLError, OSError, TimeoutError) as exc:
+            if callable(log):
+                log(f"尾部探测重试 {attempt + 1}：{type(exc).__name__}")
     return None
 
 

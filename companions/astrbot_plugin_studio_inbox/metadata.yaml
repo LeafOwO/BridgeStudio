@@ -2,7 +2,7 @@ name: astrbot_plugin_studio_inbox
 display_name: Bridge Studio 群聊采集箱
 desc: 仅向同机开启的 Studio 采集箱投递指定 QQ 群的实时文字和图片，不回复消息。
 author: Bridge Studio
-version: v1.0.0
+version: v1.1.0
 support_platforms:
   - aiocqhttp
 astrbot_version: ">=4.30.4,<5"

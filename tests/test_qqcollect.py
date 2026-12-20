@@ -7,11 +7,13 @@ import io
 import json
 import os
 import shutil
+import struct
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import zlib
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -140,8 +142,11 @@ def pic_element(md5, size=len(b""), w=1024, h=1024, origin="/img/cat.png", subty
     }}
 
 
-def message(mid, when, elements, sender="Alice"):
-    return {"msgId": mid, "msgTime": int(when), "sendNickName": sender, "elements": elements}
+def message(mid, when, elements, sender="Alice", sender_qq=""):
+    data = {"msgId": mid, "msgTime": int(when), "sendNickName": sender, "elements": elements}
+    if sender_qq:
+        data["senderUin"] = sender_qq
+    return data
 
 
 class MockCaps:
@@ -210,6 +215,9 @@ class MockHttp:
         self.messages = {}
         self.images = {}
         self.qce_fail = False
+        self.qce_error = None
+        self.error_calls = 0
+        self.onebot_error = None
         self.cap_rule = None
         self.delay = 0.0
         self.image_delay = 0.0
@@ -219,6 +227,9 @@ class MockHttp:
         self.qce_calls = []
         self.onebot_calls = []
         self.image_requests = []
+        self.file_folders = {}
+        self.file_urls = {}
+        self.file_url_error = False
         self._server = None
         self._thread = None
 
@@ -251,6 +262,10 @@ class MockHttp:
                     if state.delay:
                         time.sleep(state.delay)
                     if state.qce_fail:
+                        state.error_calls += 1
+                        if state.qce_error is not None:
+                            code, payload = state.qce_error
+                            return self._json(code, payload)
                         return self._json(500, {"error": "boom"})
                     body = json.loads(raw.decode("utf-8") or "{}")
                     peer = body.get("peer") or {}
@@ -274,8 +289,29 @@ class MockHttp:
                     chunk = msgs[start:start + limit]
                     return self._json(200, {"data": {"totalCount": total, "totalPages": pages,
                                                      "messages": chunk, "hasNext": page < pages}})
+                if self.path in ("/get_group_root_files", "/get_group_files_by_folder"):
+                    state.onebot_calls.append(raw)
+                    body = json.loads(raw.decode("utf-8") or "{}")
+                    gid = str(body.get("group_id") or "")
+                    folder = str(body.get("folder_id") or "")
+                    node = state.file_folders.get((gid, folder), {"files": [], "folders": []})
+                    return self._json(200, {"status": "ok", "data": node})
+                if self.path == "/get_group_file_url":
+                    state.onebot_calls.append(raw)
+                    if state.file_url_error:
+                        return self._json(200, {"status": "failed", "retcode": -103,
+                                                "message": "real fileUUID not found!"})
+                    body = json.loads(raw.decode("utf-8") or "{}")
+                    fid = str(body.get("file_id") or "")
+                    url = state.file_urls.get(fid)
+                    if not url:
+                        return self._json(200, {"status": "failed", "retcode": -103,
+                                                "message": "real fileUUID not found!"})
+                    return self._json(200, {"status": "ok", "data": {"url": url}})
                 if self.path == "/get_group_msg_history":
                     state.onebot_calls.append(raw)
+                    if state.onebot_error is not None:
+                        return self._json(200, state.onebot_error)
                     return self._json(200, {"status": "ok", "data": {"messages": [
                         {"message": [{"type": "image", "data": {"url": "http://x/?rkey=RKEY123"}}]}]}})
                 return self._json(404, {"error": "not found"})
@@ -399,6 +435,16 @@ class Isolated(unittest.TestCase):
             time.sleep(0.02)
         self.fail("job did not finish: " + repr(last))
 
+    def wait_status_job(self, key, timeout=8.0):
+        deadline = time.monotonic() + timeout
+        last = {}
+        while time.monotonic() < deadline:
+            last = self.invoke("status")[key]
+            if last.get("state") in ("done", "error", "cancelled"):
+                return last
+            time.sleep(0.02)
+        self.fail(f"{key} did not finish: " + repr(last))
+
     def seed_image(self, png, md5=None, origin="/img/cat.png", **kw):
         md5 = md5 or hashlib.md5(png).hexdigest()
         self.http.images[origin] = png
@@ -413,9 +459,10 @@ class Isolated(unittest.TestCase):
 class HostContractTests(Isolated):
     def test_routes_panel_guards_and_no_threads_on_discovery(self):
         get_names = {"status", "items", "item", "media", "facets", "recipes", "stats", "libraries", "trash",
-                     "prompts", "prompt", "extractor_libraries", "run/targets"}
+                     "prompts", "prompt", "extractor_libraries", "run/targets", "files", "files/groups"}
         post_names = {"config", "start", "cancel", "favorite", "bookmark", "delete", "restore", "ingest/preview",
-                      "ingest", "prompts/import", "prompts/delete", "prompts/ingest", "prompts/save_extractor", "run"}
+                      "ingest", "ingest/batch", "prompts/import", "prompts/delete", "prompts/ingest",
+                      "prompts/save_extractor", "run", "files/scan", "files/download", "files/cancel"}
         self.assertEqual({k for k, m in self.route_methods.items() if m == "GET"}, get_names)
         self.assertEqual({k for k, m in self.route_methods.items() if m == "POST"}, post_names)
         self.assertIn(("/plugin/qqcollect", Path(self.ctx.root) / "static"), plugins.all_statics())
@@ -826,6 +873,337 @@ class ActionTests(Isolated):
         ps = [c for c in self.caps.calls if c["name"] == "prompt.save"][-1]["payload"]
         self.assertEqual(ps, {"text": "PROMPT a cat, best quality", "library_id": "lib1"})
 
+    def test_blacklist_starred_collection_and_display(self):
+        with self.assertRaises(CliError):
+            self.config(blacklist=["0123"])
+        with self.assertRaises(CliError):
+            self.config(blacklist=["12345"], starred=["12345"])
+        with self.assertRaises(CliError):
+            self.config(blacklist=["abc"])
+        with self.assertRaises(CliError):
+            self.config(starred=["12345"] * 65)
+        result = self.config(blacklist=["10001"], starred=["10002"])
+        self.assertEqual(result["config"]["blacklist"], ["10001"])
+        self.assertEqual(result["config"]["starred"], ["10002"])
+        png_a = png_bytes(api_graph("blk cat"), ui_workflow(), color=(11, 22, 33))
+        png_b = png_bytes(api_graph("star dog"), ui_workflow(), color=(44, 55, 66))
+        png_c = png_bytes(api_graph("plain fox"), ui_workflow(), color=(77, 88, 99))
+        md5_a = self.seed_image(png_a, origin="/img/a.png")
+        md5_b = self.seed_image(png_b, origin="/img/b.png")
+        md5_c = self.seed_image(png_c, origin="/img/c.png")
+        now = int(time.time() * 1000)
+        self.http.messages[GROUP] = [
+            message("s1", now - 3000, [pic_element(md5_a, len(png_a), origin="/img/a.png")], sender="Bad", sender_qq="10001"),
+            message("s2", now - 2000, [pic_element(md5_b, len(png_b), origin="/img/b.png")], sender="Star", sender_qq="10002"),
+            message("s3", now - 1000, [pic_element(md5_c, len(png_c), origin="/img/c.png")], sender="Other", sender_qq="10003"),
+            message("s4", now - 500, [{"elementType": 1, "textElement": {"content": "PROMPT a cat, masterpiece"}}],
+                    sender="Other", sender_qq="10003"),
+        ]
+        job = self.run_simple_collect(collect_prompts=True)
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual(job["kept"], 2, job)
+        self.assertEqual(job["blacklisted"], 1, job)
+        self.assertEqual(job["prompts_added"], 1, job)
+        self.assertEqual(self.invoke("items", query={})["total"], 2)
+        starred = self.invoke("items", query={"special": "1"})
+        self.assertEqual(starred["total"], 1)
+        self.assertEqual(starred["items"][0]["md5"], md5_b)
+        self.assertTrue(starred["items"][0]["starred"])
+        self.assertEqual(starred["items"][0]["sender_qq"], "10002")
+        other = self.invoke("items", query={"q": "10003"})["items"][0]
+        self.assertEqual(other["sender_qq"], "10003")
+        self.assertFalse(other["starred"])
+        detail = self.invoke("item", query={"md5": md5_b})
+        self.assertEqual(detail["sender_qq"], "10002")
+        self.assertTrue(detail["starred"])
+        prompts = self.invoke("prompts", query={"kind": "prompt"})
+        self.assertEqual(prompts["total"], 1)
+        cid = prompts["items"][0]["id"]
+        # 已有数据也会按新黑名单隐藏（不需要重采），直接接口与标注深链同样不可访问
+        self.config(blacklist=["10003"], starred=["10002"])
+        self.assertEqual(self.invoke("items", query={})["total"], 1)
+        self.assertEqual(self.invoke("items", query={"q": "10003"})["total"], 0)
+        self.assertEqual(self.invoke("facets", query={})["total"], 1)
+        self.assertEqual(self.invoke("stats", query={})["total"], 1)
+        self.assertEqual(self.invoke("recipes", query={})[0]["count"], 1)
+        self.assertEqual(self.invoke("items", query={"special": "1"})["total"], 1)
+        self.assertEqual(self.invoke("status")["counts"]["images"], 1)
+        self.assertEqual(self.invoke("prompts", query={"kind": "prompt"})["total"], 0)
+        with self.assertRaises(CliError) as caught:
+            self.invoke("prompt", query={"id": str(cid)})
+        self.assertEqual(caught.exception.code, "not_found")
+        with self.assertRaises(CliError) as caught:
+            self.invoke("prompts/delete", {"id": cid})
+        self.assertEqual(caught.exception.code, "not_found")
+        with self.assertRaises(CliError) as caught:
+            self.invoke("prompts/ingest", {"id": cid, "targets": ["promptlib"]})
+        self.assertEqual(caught.exception.code, "not_found")
+        for name, body, query in (
+                ("item", None, {"md5": md5_c}), ("media", None, {"md5": md5_c, "kind": "thumb"}),
+                ("ingest/preview", {"md5": md5_c}, None),
+                ("ingest", {"md5": md5_c, "targets": ["promptlib"]}, None),
+                ("favorite", {"md5": md5_c, "enabled": True}, None),
+                ("bookmark", {"md5": md5_c, "enabled": True}, None),
+                ("delete", {"md5": md5_c}, None),
+                ("run", {"md5": md5_c, "workflow": "demo", "positive": "x"}, None)):
+            with self.subTest(api=name):
+                with self.assertRaises(CliError) as caught:
+                    self.invoke(name, body, query)
+                self.assertEqual(caught.exception.code, "not_found")
+        batch = self.invoke("ingest/batch", {"md5s": [md5_c], "targets": ["promptlib"]})
+        self.assertEqual((batch["succeeded"], batch["failed"]), (0, 1))
+        with self.assertRaises(CliError):
+            self.invoke("items", query={"special": "yes"})
+
+    def test_same_md5_from_blacklisted_and_normal_sender_keeps_normal(self):
+        png = png_bytes(api_graph("dup cat"), ui_workflow(), color=(3, 4, 5))
+        md5 = self.seed_image(png, origin="/img/dup.png")
+        now = int(time.time() * 1000)
+        self.http.messages[GROUP] = [
+            message("d1", now - 2000, [pic_element(md5, len(png), origin="/img/dup.png")], sender="Bad", sender_qq="10001"),
+            message("d2", now - 1000, [pic_element(md5, len(png), origin="/img/dup.png")], sender="Good", sender_qq="10002"),
+        ]
+        job = self.run_simple_collect(blacklist=["10001"], starred=["10002"])
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual(job["kept"], 1, job)
+        item = self.invoke("items", query={})["items"][0]
+        self.assertEqual(item["sender_qq"], "10002")
+        self.assertTrue(item["starred"])
+
+    def test_late_png_metadata_after_large_idat_is_downloaded(self):
+        import random
+
+        def chunk(kind, body):
+            return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body))
+
+        width, height = 512, 512
+        rng = random.Random(1234)
+        raw = bytearray()
+        for _ in range(height):
+            raw.append(0)
+            raw.extend(rng.randbytes(width))
+        idat = zlib.compress(bytes(raw), 1)
+        self.assertGreater(len(idat), 131072)
+        text = chunk(b'tEXt', b'Comment\0{"prompt":"late","steps":28,"scale":4,"seed":1,"uc":"low"}')
+        png = (b'\x89PNG\r\n\x1a\n'
+               + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 0, 0, 0, 0))
+               + chunk(b'IDAT', idat) + text + chunk(b'IEND', b''))
+        self.assertFalse(self.qce.prefix_has_meta(png[:131072]))
+        self.assertTrue(self.qce.prefix_needs_tail(png[:131072]))
+        self.assertTrue(self.qce.tail_has_meta(png[-131072:]))
+        md5 = self.seed_image(png, origin="/img/late.png")
+        now = int(time.time() * 1000)
+        self.http.messages[GROUP] = [
+            message("l1", now - 1000, [pic_element(md5, len(png), origin="/img/late.png")], sender_qq="10002")]
+        job = self.run_simple_collect()
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual(job["kept"], 1, job)
+        self.assertEqual(self.invoke("item", query={"md5": md5})["md5"], md5)
+
+    def test_prefix_stealth_png_detection(self):
+        def chunk(kind, body):
+            return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body))
+
+        width = 128
+        bits = []
+        for byte in b'stealth_pngcomp':
+            for shift in range(7, -1, -1):
+                bits.append((byte >> shift) & 1)
+        row = bytearray([0])
+        for x in range(width):
+            bit = bits[x] if x < len(bits) else 0
+            row.extend((0, 0, 0, 254 + bit))
+        stealth = (b'\x89PNG\r\n\x1a\n'
+                   + chunk(b'IHDR', struct.pack('>IIBBBBB', width, 1, 8, 6, 0, 0, 0))
+                   + chunk(b'IDAT', zlib.compress(bytes(row))) + chunk(b'IEND', b''))
+        self.assertTrue(self.qce.prefix_has_meta(stealth))
+        plain_row = bytearray([0]) + bytearray((0, 0, 0, 255)) * width
+        plain = (b'\x89PNG\r\n\x1a\n'
+                 + chunk(b'IHDR', struct.pack('>IIBBBBB', width, 1, 8, 6, 0, 0, 0))
+                 + chunk(b'IDAT', zlib.compress(bytes(plain_row))) + chunk(b'IEND', b''))
+        self.assertFalse(self.qce.prefix_has_meta(plain))
+
+    def test_novelai_image_collected_and_ingested(self):
+        nai_meta = dict(IMAGE_META, positive="1girl, v4 prompt", negative="lowres",
+                        model="NovelAI Diffusion V5", size=[832, 1216],
+                        source="novelai", reason="NovelAI V5 绘图元数据",
+                        sampler={"steps": 28, "cfg": 4.0, "sampler": "k_euler_ancestral",
+                                 "scheduler": "karras", "seed": 42})
+        png = png_bytes("nai", None, color=(9, 8, 7))
+        md5 = self.seed_image(png, origin="/img/nai.png")
+        self.caps.image_results[md5] = nai_meta
+        now = int(time.time() * 1000)
+        self.http.messages[GROUP] = [
+            message("n1", now - 1000, [pic_element(md5, len(png), origin="/img/nai.png")], sender_qq="10002")]
+        self.config(starred=["10002"])
+        job = self.run_simple_collect()
+        self.assertEqual(job["kept"], 1, job)
+        listing = self.invoke("items", query={"source": "novelai"})
+        self.assertEqual(listing["total"], 1)
+        self.assertEqual(listing["items"][0]["model"], "NovelAI Diffusion V5")
+        detail = self.invoke("item", query={"md5": md5})
+        self.assertEqual((detail["positive"], detail["negative"]), ("1girl, v4 prompt", "lowres"))
+        self.assertEqual(detail["meta"]["sampler"]["seed"], 42)
+        saved = self.invoke("ingest", {"md5": md5, "targets": ["promptlib"], "keep_original": True})
+        self.assertEqual(saved["id"], 7)
+        call = [c for c in self.caps.calls if c["name"] == "asset.contribute"][-1]["payload"]
+        self.assertEqual((call["positive"], call["negative"], call["model"]),
+                         ("1girl, v4 prompt", "lowres", "NovelAI Diffusion V5"))
+        self.assertEqual(call["sampler"], {"steps": 28, "cfg": 4.0, "sampler": "k_euler_ancestral",
+                                           "scheduler": "karras", "seed": 42})
+        self.assertEqual(call["size"], [832, 1216])
+
+    def test_group_files_scan_list_download_and_filters(self):
+        self.config(blacklist=["90001"], starred=["90002"])
+        self.http.file_folders[(GROUP, "")] = {
+            "files": [
+                {"file_id": "f1", "file_name": "guide.pdf", "file_size": 5, "busid": 102,
+                 "uploader": "90001", "uploader_name": "bad", "upload_time": 1700000000},
+                {"file_id": "f2", "file_name": "pack.zip", "file_size": 12, "busid": 102,
+                 "uploader": "90002", "uploader_name": "star", "modify_time": 1700000100},
+            ],
+            "folders": [{"folder_id": "d1", "folder_name": "sub"}],
+        }
+        self.http.file_folders[(GROUP, "d1")] = {
+            "files": [{"file_id": "f3", "file_name": "note.txt", "file_size": 4, "busid": 102,
+                       "uploader": "90003", "uploader_name": "other"}],
+            "folders": [],
+        }
+        self.http.images["/files/pack.zip"] = b"0123456789ab"
+        self.http.file_urls["f2"] = self.http.base + "/files/pack.zip"
+        self.invoke("files/scan", {})
+        job = self.wait_status_job("files_job")
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual(job["files"], 3, job)
+        listing = self.invoke("files", query={"limit": "50"})
+        self.assertEqual(listing["total"], 2)
+        self.assertEqual({x["name"] for x in listing["items"]}, {"pack.zip", "note.txt"})
+        self.assertEqual(self.invoke("files/groups")["groups"][0]["count"], 2)
+        self.assertEqual(self.invoke("files", query={"special": "1"})["total"], 1)
+        self.assertEqual(self.invoke("files", query={"q": "sub"})["total"], 1)
+        self.assertEqual(self.invoke("files", query={"ext": "zip"})["total"], 1)
+        self.assertEqual(self.invoke("files", query={"uploader": "90002"})["total"], 1)
+        self.assertEqual(self.invoke("files", query={"min_size": "5", "max_size": "12"})["total"], 1)
+        starred_item = self.invoke("files", query={"special": "1"})["items"][0]
+        self.assertEqual(starred_item["name"], "pack.zip")
+        self.assertEqual(starred_item["uploader_qq"], "90002")
+        folder_item = self.invoke("files", query={"q": "note"})["items"][0]
+        self.assertEqual(folder_item["folder_path"], "sub")
+        self.invoke("files/download", {"ids": [starred_item["id"]]})
+        dl = self.wait_status_job("file_download_job")
+        self.assertEqual(dl["state"], "done", dl)
+        self.assertEqual(dl["done"], 1, dl)
+        target = self.root / "group_files" / "测试群" / "pack.zip"
+        self.assertTrue(target.is_file())
+        self.assertEqual(target.read_bytes(), b"0123456789ab")
+        listed = self.invoke("files", query={"q": "pack"})["items"][0]
+        self.assertTrue(listed["downloaded"])
+        self.assertEqual(listed["downloaded_path"], str(target))
+        self.assertFalse(self.invoke("files", query={"q": "pack"})["items"][0]["gone"])
+        for payload in ({"ids": []}, {"ids": [1] * 21}, {"ids": ["bad"]}, {"ids": [True]}):
+            with self.subTest(payload=payload):
+                with self.assertRaises(CliError):
+                    self.invoke("files/download", payload)
+        with self.assertRaises(CliError):
+            self.invoke("files/scan", {"group": "999999"})
+        self.assertEqual(self.invoke("status")["counts"]["group_files"], 2)
+        # 再扫一次少一个文件：未再出现的标记为已失效
+        self.http.file_folders[(GROUP, "d1")]["files"] = []
+        self.invoke("files/scan", {})
+        self.assertEqual(self.wait_status_job("files_job")["state"], "done")
+        self.assertTrue(self.invoke("files", query={"q": "note"})["items"][0]["gone"])
+        # 超过单文件下载上限的索引项直接拒绝
+        big = dict(self.http.file_folders[(GROUP, "")]["files"][0])
+        big.update(file_id="big1", file_name="huge.bin", file_size=2 * 1024 * 1024 * 1024 + 1,
+                   uploader="90002", uploader_name="star")
+        self.http.file_folders[(GROUP, "")]["files"].append(big)
+        self.invoke("files/scan", {})
+        self.assertEqual(self.wait_status_job("files_job")["state"], "done")
+        big_item = self.invoke("files", query={"q": "huge"})["items"][0]
+        with self.assertRaises(CliError):
+            self.invoke("files/download", {"ids": [big_item["id"]]})
+        self.assertEqual(self.invoke("files/cancel")["files_job"]["running"], False)
+
+    def test_group_file_download_refreshes_expired_file_id(self):
+        self.config()
+        self.http.file_folders[(GROUP, "")] = {
+            "files": [{"file_id": "stale", "file_name": "new.bin", "file_size": 3, "busid": 102}],
+            "folders": [],
+        }
+        self.invoke("files/scan", {})
+        self.assertEqual(self.wait_status_job("files_job")["state"], "done")
+        item = self.invoke("files", query={"q": "new"})["items"][0]
+        self.http.file_folders[(GROUP, "")] = {
+            "files": [{"file_id": "fresh", "file_name": "new.bin", "file_size": 3, "busid": 102}],
+            "folders": [],
+        }
+        self.http.images["/files/new.bin"] = b"abc"
+        self.http.file_urls["fresh"] = self.http.base + "/files/new.bin"
+        self.invoke("files/download", {"ids": [item["id"]]})
+        dl = self.wait_status_job("file_download_job")
+        self.assertEqual(dl["state"], "done", dl)
+        self.assertEqual(dl["done"], 1, dl)
+        listed = self.invoke("files", query={"q": "new"})["items"][0]
+        self.assertEqual(listed["file_id"], "fresh")
+        self.assertTrue((self.root / "group_files" / "测试群" / "new.bin").is_file())
+
+    def test_ingest_batch_partial_failure_and_validation(self):
+        png_a = png_bytes(api_graph("a cat"), ui_workflow(), color=(10, 20, 30))
+        png_b = png_bytes(api_graph("b dog"), None, color=(40, 50, 60))
+        png_c = png_bytes(api_graph("c fox"), None, color=(70, 80, 90))
+        md5_a = self.seed_image(png_a, origin="/img/cat.png")
+        md5_b = self.seed_image(png_b, origin="/img/dog.png")
+        md5_c = self.seed_image(png_c, origin="/img/fox.png")
+        self.caps.image_results[md5_b] = dict(IMAGE_META, positive="b dog", model="other.safetensors")
+        self.caps.image_results[md5_c] = dict(IMAGE_META, positive="c fox")
+        now = int(time.time() * 1000)
+        self.http.messages[GROUP] = [
+            message("b1", now - 3000, [pic_element(md5_a, len(png_a), origin="/img/cat.png")]),
+            message("b2", now - 2000, [pic_element(md5_b, len(png_b), origin="/img/dog.png")]),
+            message("b3", now - 1000, [pic_element(md5_c, len(png_c), origin="/img/fox.png")]),
+        ]
+        job = self.run_simple_collect()
+        self.assertEqual(job["kept"], 3, job)
+        self.caps.image_results[md5_c] = NO_META
+        missing = hashlib.md5(b"missing").hexdigest()
+        res = self.invoke("ingest/batch", {
+            "md5s": [md5_a, missing, md5_c, md5_b, md5_a],
+            "targets": ["promptlib"], "slug": "batch-style", "tags": ["批量"], "keep_original": False,
+        })
+        self.assertEqual(res["total"], 4)
+        self.assertEqual(res["succeeded"], 2)
+        self.assertEqual(res["failed"], 2)
+        self.assertEqual(res["duplicates"], 0)
+        by_md5 = {row["md5"]: row for row in res["results"]}
+        self.assertTrue(by_md5[md5_a]["ok"])
+        self.assertFalse(by_md5[missing]["ok"])
+        self.assertFalse(by_md5[md5_c]["ok"])
+        self.assertIn("生成数据", by_md5[md5_c]["error"])
+        self.assertTrue(by_md5[md5_b]["ok"])
+        calls = [c["payload"] for c in self.caps.calls if c["name"] == "asset.contribute"]
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["positive"], "a cat, masterpiece")
+        self.assertEqual(calls[1]["positive"], "b dog")
+        self.assertEqual(calls[1]["model"], "other.safetensors")
+        self.assertEqual(calls[0]["slug"], "batch-style")
+        self.assertEqual(calls[1]["tags"], ["批量"])
+        self.assertFalse(calls[0]["keep_original"])
+        self.assertEqual(base64.b64decode(calls[1]["image_b64"]), png_b)
+        self.assertEqual(self.invoke("item", query={"md5": md5_a})["ingested_asset_id"], by_md5[md5_a]["id"])
+        self.assertEqual(self.invoke("item", query={"md5": md5_b})["ingested_asset_id"], by_md5[md5_b]["id"])
+        for payload in ({"md5s": [], "targets": ["promptlib"]},
+                        {"md5s": ["bad"], "targets": ["promptlib"]},
+                        {"md5s": [md5_a] * 41, "targets": ["promptlib"]},
+                        {"md5s": [md5_a], "targets": []},
+                        {"md5s": [md5_a], "targets": ["promptlib"], "keep_original": "yes"}):
+            with self.subTest(payload=payload):
+                with self.assertRaises(CliError):
+                    self.invoke("ingest/batch", payload)
+        self.caps.enabled.discard("asset.contribute")
+        with self.assertRaises(CliError) as caught:
+            self.invoke("ingest/batch", {"md5s": [md5_a], "targets": ["promptlib"]})
+        self.assertEqual(caught.exception.code, "unavailable")
+
     def test_ingest_without_intake_unavailable(self):
         md5, _ = self.seed_collected()
         self.caps.enabled.discard("asset.contribute")
@@ -1175,6 +1553,52 @@ class RegressionTests(Isolated):
         self.assertEqual(job["failed"], 1, job)
         self.assertEqual(job["kept"], 1, job)
         self.assertEqual(self.invoke("items", query={})["items"][0]["md5"], md5_good)
+
+    def test_http_error_detail_and_fatal_account_error(self):
+        msg, fatal = self.qce._http_error_message(500, b'{"result": -2, "message": "native query failed"}')
+        self.assertTrue(fatal)
+        self.assertIn("result=-2", msg)
+        self.assertIn("登录账号已加入目标群", msg)
+        msg, fatal = self.qce._http_error_message(500, b"result=2004007: reach max retry time limit!")
+        self.assertFalse(fatal)
+        self.assertIn("result=2004007", msg)
+        self.assertIn("毫秒", msg)
+        msg, fatal = self.qce._http_error_message(500, b'{"error": "boom"}')
+        self.assertFalse(fatal)
+        self.assertIn("HTTP 500", msg)
+        self.assertNotIn("登录账号", msg)
+        # result=-2 直接失败，不再切分重试
+        now = int(time.time() * 1000)
+        self.http.messages[GROUP] = [message("e1", now - 1000, [])]
+        self.http.qce_fail = True
+        self.http.qce_error = (500, {"result": -2, "message": "native query failed"})
+        self.config()
+        self.invoke("start", {"mode": "days", "days": 0.1})
+        job = self.wait_job()
+        self.assertEqual(job["state"], "error", job)
+        self.assertIn("result=-2", job["error"])
+        self.assertIn("登录账号已加入目标群", job["error"])
+        self.assertEqual(self.http.error_calls, 1)
+        # 2004007 非致命：记录带错误码的日志，任务不出现致命错误
+        self.http.error_calls = 0
+        self.http.qce_error = (500, {"result": 2004007, "message": "reach max retry time limit!"})
+        self.invoke("start", {"mode": "days", "days": 0.1})
+        job2 = self.wait_job()
+        self.assertEqual(job2["state"], "done", job2)
+        self.assertGreaterEqual(self.http.error_calls, 1)
+        self.assertTrue(any("result=2004007" in line and "毫秒" in line
+                            for line in self.invoke("status")["logs"]))
+        # OneBot 返回失败时在日志里保留 retcode 原因
+        self.http.qce_fail = False
+        self.http.error_calls = 0
+        png = png_bytes(api_graph("rkey cat"), None)
+        md5 = self.seed_image(png, origin="/img/rkey.png")
+        self.http.onebot_error = {"status": "failed", "retcode": 100, "message": "user not in group"}
+        self.http.messages[GROUP] = [message("r1", now - 1000, [pic_element(md5, len(png), origin="/img/rkey.png")])]
+        job3 = self.run_simple_collect(days=0.1)
+        self.assertEqual(job3["state"], "done", job3)
+        logs = self.invoke("status")["logs"]
+        self.assertTrue(any("OneBot 取 rkey 失败" in line and "retcode=100" in line for line in logs))
 
     def test_auth_failure_aborts_job(self):
         now = int(time.time() * 1000)

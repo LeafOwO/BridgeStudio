@@ -87,6 +87,9 @@
     maskOn: true, badgesAlways: false,
     promptOffset: 0, promptTotal: 0, promptQ: '',
     workflowOffset: 0, workflowTotal: 0, workflowQ: '',
+    fileGroup: '', fileQ: '', fileExt: '', fileMinMb: '', fileMaxMb: '', fileSort: 'latest', fileSpecial: false,
+    files: [], fileOffset: 0, fileTotal: 0, fileLimit: 50, fileSelected: {},
+    pending: { job: false, files: false, dl: false },
     lightbox: { items: [], index: 0, detail: null, revealed: {}, seq: 0,
       zoom: { scale: 1, x: 0, y: 0, dragging: false } },
     ingest: null,
@@ -122,6 +125,12 @@
   function running() {
     var job = state.status && state.status.job;
     return !!(job && (job.state === 'running' || job.state === 'cancelling'));
+  }
+  function busy() {
+    if (running()) return true;
+    var filesJob = state.status && state.status.files_job;
+    var dlJob = state.status && state.status.file_download_job;
+    return !!((filesJob && filesJob.state === 'running') || (dlJob && dlJob.state === 'running'));
   }
 
   // ---------- status & rendering shell ----------
@@ -164,7 +173,47 @@
       $('jobLogs').textContent = (s.logs || []).slice().reverse().join('\n');
     }
     renderGroupOptions();
+    renderFileGroupOptions();
+    renderFileJob();
+    renderFileDownloadState();
     renderRunWorkflowOptions(s.config && s.config.run_workflow);
+  }
+
+  function renderFileGroupOptions() {
+    var groups = (state.status && state.status.config && state.status.config.groups) || [];
+    var select = $('fileGroupFilter');
+    if (!select) return;
+    var current = state.fileGroup;
+    clear(select);
+    select.appendChild(new Option('全部群', ''));
+    groups.forEach(function (g) { select.appendChild(new Option(g.name + '（' + g.code + '）', g.code)); });
+    if (groups.some(function (g) { return g.code === current; })) select.value = current;
+    else { select.value = ''; state.fileGroup = ''; }
+  }
+
+  function renderFileJob() {
+    var box = $('fileStatus');
+    if (!box || !state.status) return;
+    var fj = state.status.files_job || {};
+    var dj = state.status.file_download_job || {};
+    var bits = [];
+    if (fj.state && fj.state !== 'idle') {
+      var text = '扫描：' + fj.state + (fj.current ? ' · ' + fj.current : '') +
+        (fj.groups_total ? ' · 群 ' + (fj.groups_done || 0) + '/' + fj.groups_total : '') +
+        (fj.files ? ' · 文件 ' + fj.files : '') + (fj.new ? ' · 新增 ' + fj.new : '');
+      if (fj.error) text += ' · 错误：' + fj.error;
+      if ((fj.errors || []).length) text += ' · ' + fj.errors[fj.errors.length - 1];
+      bits.push(text);
+    }
+    if (dj.state && dj.state !== 'idle') {
+      var text2 = '下载：' + dj.state + (dj.current ? ' · ' + dj.current : '') + ' · ' +
+        (dj.done || 0) + '/' + (dj.total || 0) + (dj.failed ? ' · 失败 ' + dj.failed : '');
+      if (dj.error) text2 += ' · 错误：' + dj.error;
+      bits.push(text2);
+    }
+    box.textContent = bits.join(' ｜ ');
+    var cancelBtn = $('fileCancelBtn');
+    if (cancelBtn) cancelBtn.disabled = !((fj.state === 'running') || (dj.state === 'running'));
   }
 
   function renderGroupOptions() {
@@ -205,14 +254,51 @@
     $('jobBox').hidden = true;
   }
 
+  function jobState(status, kind) {
+    if (!status) return undefined;
+    var box = kind === 'job' ? status.job : kind === 'files' ? status.files_job : status.file_download_job;
+    return box && box.state;
+  }
+
+  function adoptStatus(next, kind) {
+    state.status = next;
+    renderStatus();
+    if (L.jobTerminal(jobState(next, kind))) {
+      state.pending[kind] = false;
+      if (kind === 'job') refreshActive().catch(fail);
+      else if (state.tab === 'files') loadGroupFiles(true).catch(fail);
+    } else {
+      state.pending[kind] = true;
+    }
+    scheduleStatusPoll();
+  }
+
   async function refreshStatus(force, retry) {
     if (retry) state.authStopped = false;
     if (state.authStopped) return;
     try {
+      var prevJob = jobState(state.status, 'job');
+      var prevFiles = jobState(state.status, 'files');
+      var prevDl = jobState(state.status, 'dl');
       var s = await api('status');
+      var nextJob = jobState(s, 'job');
+      var nextFiles = jobState(s, 'files');
+      var nextDl = jobState(s, 'dl');
+      var ended = {
+        job: L.jobEnded(prevJob, nextJob) || (state.pending.job && L.jobTerminal(nextJob)),
+        files: L.jobEnded(prevFiles, nextFiles) || (state.pending.files && L.jobTerminal(nextFiles)),
+        dl: L.jobEnded(prevDl, nextDl) || (state.pending.dl && L.jobTerminal(nextDl)),
+      };
+      if (L.jobTerminal(nextJob)) state.pending.job = false;
+      if (L.jobTerminal(nextFiles)) state.pending.files = false;
+      if (L.jobTerminal(nextDl)) state.pending.dl = false;
       state.status = s;
       renderStatus();
       if (force) await refreshActive();
+      else {
+        if (ended.job) await refreshActive();
+        if ((ended.files || ended.dl) && state.tab === 'files') await loadGroupFiles(true);
+      }
       scheduleStatusPoll();
     } catch (err) {
       renderStatusError(err);
@@ -223,7 +309,7 @@
   function scheduleStatusPoll() {
     if (state.authStopped) return;
     if (state.timers.status) clearTimeout(state.timers.status);
-    state.timers.status = setTimeout(function () { refreshStatus(false); }, running() ? 2500 : 15000);
+    state.timers.status = setTimeout(function () { refreshStatus(false); }, busy() ? 2500 : 15000);
   }
 
   async function refreshActive() {
@@ -232,6 +318,7 @@
     if (state.tab === 'recipes') return loadRecipes();
     if (state.tab === 'stats') return loadStats();
     if (state.tab === 'trash') return loadTrash();
+    if (state.tab === 'files') return refreshFiles();
     await loadFacets();
     return loadItems(true);
   }
@@ -245,10 +332,11 @@
     else if (name === 'recipes') view = 'recipes';
     else if (name === 'stats') view = 'stats';
     else if (name === 'trash') view = 'trash';
+    else if (name === 'files') view = 'files';
     Array.prototype.forEach.call(document.querySelectorAll('.tabs button[data-tab]'), function (b) {
       b.classList.toggle('on', b.getAttribute('data-tab') === name);
     });
-    ['viewGallery', 'viewPrompts', 'viewWorkflows', 'viewRecipes', 'viewStats', 'viewTrash'].forEach(function (id) {
+    ['viewGallery', 'viewPrompts', 'viewWorkflows', 'viewRecipes', 'viewStats', 'viewTrash', 'viewFiles'].forEach(function (id) {
       $(id).hidden = id !== 'view' + view.charAt(0).toUpperCase() + view.slice(1);
     });
     refreshActive().catch(fail);
@@ -291,6 +379,7 @@
     if (f.to) p.set('to', String(new Date(f.to + 'T23:59:59').getTime()));
     if (state.tab === 'favorites') p.set('favorite', '1');
     if (state.tab === 'bookmarks') p.set('bookmarked', '1');
+    if (state.tab === 'starred') p.set('special', '1');
     p.set('limit', String(state.limit));
     p.set('offset', String(extraOffset !== undefined ? extraOffset : state.offset));
     return p;
@@ -305,7 +394,7 @@
       state.total = data.total || 0;
       renderGrid();
       renderPager();
-      $('galleryInfo').textContent = state.total ? ('共 ' + state.total + ' 张' + (state.tab === 'favorites' ? ' · 收藏' : state.tab === 'bookmarks' ? ' · 书签' : '')) : '暂无符合条件的图片';
+      $('galleryInfo').textContent = state.total ? ('共 ' + state.total + ' 张' + (state.tab === 'favorites' ? ' · 收藏' : state.tab === 'bookmarks' ? ' · 书签' : state.tab === 'starred' ? ' · 特别关心' : '')) : '暂无符合条件的图片';
     } catch (err) { $('galleryInfo').textContent = ''; fail(err); }
   }
 
@@ -360,6 +449,8 @@
       var prompt = el('div', 'card-prompt', item.preview || '（无正向提示词）');
       var meta = el('div', 'card-meta chips');
       if (item.source) meta.appendChild(el('span', 'chip', item.source));
+      if (item.starred) meta.appendChild(el('span', 'chip fav', '特别关心'));
+      if (item.sender_qq) meta.appendChild(el('span', 'chip', 'QQ ' + item.sender_qq));
       if (item.model) meta.appendChild(el('span', 'chip', L.shortModel(item.model, 22)));
       (item.loras || []).slice(0, 3).forEach(function (name) { meta.appendChild(el('span', 'chip lora', name.replace(/^.*[\\/]/, ''))); });
       if ((item.loras || []).length > 3) meta.appendChild(el('span', 'chip', '+' + (item.loras.length - 3)));
@@ -534,7 +625,7 @@
     var info = el('div', 'meta-group');
     info.appendChild(el('h4', '', '来源'));
     info.appendChild(metaLine('群', groupName(item.group_code) + '（' + item.group_code + '）'));
-    info.appendChild(metaLine('发送者', item.sender || '—'));
+    info.appendChild(metaLine('发送者', (item.sender || '—') + (item.sender_qq ? '（QQ ' + item.sender_qq + '）' : '') + (item.starred ? ' · 特别关心' : '')));
     info.appendChild(metaLine('时间', L.formatTime(item.msg_time)));
     info.appendChild(metaLine('文件', item.file + ' · ' + L.formatSize(item.size)));
     if (item.ingested_asset_id) info.appendChild(metaLine('统一资源', '#' + item.ingested_asset_id));
@@ -708,6 +799,68 @@
       $('ingestStatus').textContent = '入库失败：' + (err.message || '未知错误');
     } finally {
       $('ingestConfirm').disabled = false;
+    }
+  }
+
+  // ---------- batch ingest ----------
+  async function openBatchIngest() {
+    var list = selectedItems();
+    if (!list.length) { notify('请先勾选图片', true); return; }
+    try {
+      var libraries = await getLibraries();
+      $('batchIngestSlug').value = '';
+      $('batchIngestTags').value = '';
+      $('batchIngestKeep').checked = true;
+      $('batchIngestStatus').textContent = '已选 ' + list.length + ' 张；每张图片使用各自的提示词、底模与 LoRA 元数据。';
+      var targets = $('batchIngestTargets');
+      clear(targets);
+      targets.appendChild(el('div', 'muted', libraries.length ? '选择目标库：' : '没有可用的目标库，请先在画风档案库中配置库。'));
+      libraries.forEach(function (lib) {
+        if (lib.enabled === false) return;
+        var label = el('label', 'check');
+        var cb = el('input'); cb.type = 'checkbox'; cb.value = String(lib.id || ''); cb.dataset.lib = '1';
+        if (lib.default) cb.checked = true;
+        label.appendChild(cb);
+        label.appendChild(el('span', '', (lib.name || lib.id) + '（' + (lib.type || '') + '）'));
+        targets.appendChild(label);
+      });
+      if (!$('batchIngestDialog').open) $('batchIngestDialog').showModal();
+    } catch (err) { fail(err); }
+  }
+  async function confirmBatchIngest() {
+    var list = selectedItems();
+    if (!list.length) { notify('请先勾选图片', true); return; }
+    var targets = Array.prototype.slice.call(document.querySelectorAll('#batchIngestTargets input[data-lib]:checked')).map(function (x) { return x.value; });
+    if (!targets.length) { $('batchIngestStatus').textContent = '请至少选择一个目标库。'; return; }
+    var tags = $('batchIngestTags').value.split(/[,，、;；\n]/).map(function (s) { return s.trim(); }).filter(Boolean);
+    $('batchIngestConfirm').disabled = true;
+    $('batchIngestStatus').textContent = '正在批量入库…';
+    try {
+      var res = await api('ingest/batch', {
+        md5s: list.map(function (it) { return it.md5; }),
+        targets: targets,
+        slug: $('batchIngestSlug').value,
+        tags: tags,
+        keep_original: $('batchIngestKeep').checked,
+      });
+      (res.results || []).forEach(function (row) {
+        if (!row.ok) return;
+        state.items.forEach(function (x) { if (x.md5 === row.md5) x.ingested_asset_id = row.id; });
+      });
+      var message = '完成：成功 ' + res.succeeded + ' 张' + (res.duplicates ? '（重复 ' + res.duplicates + '）' : '') + '，失败 ' + res.failed + ' 张。';
+      if (res.failed) {
+        var reasons = (res.results || []).filter(function (row) { return !row.ok; }).slice(0, 3)
+          .map(function (row) { return row.md5.slice(0, 8) + '：' + row.error; });
+        message += ' ' + reasons.join('；');
+      }
+      $('batchIngestStatus').textContent = message;
+      notify('批量入库完成：成功 ' + res.succeeded + ' 张，失败 ' + res.failed + ' 张', !!res.failed);
+      renderGrid();
+      await refreshStatus(false);
+    } catch (err) {
+      $('batchIngestStatus').textContent = '批量入库失败：' + (err.message || '未知错误');
+    } finally {
+      $('batchIngestConfirm').disabled = false;
     }
   }
 
@@ -931,6 +1084,7 @@
         head.appendChild(el('strong', '', t.md5));
         head.appendChild(el('span', 'chip', t.group_name || t.group_code));
         head.appendChild(el('span', 'chip', t.sender || '未知'));
+        if (t.sender_qq) head.appendChild(el('span', 'chip', 'QQ ' + t.sender_qq));
         head.appendChild(el('span', 'chip', L.formatTime(t.msg_time)));
         head.appendChild(el('span', 'chip', L.formatSize(t.size)));
         row.appendChild(head);
@@ -942,6 +1096,151 @@
         row.appendChild(actions);
         host.appendChild(row);
       });
+    } catch (err) { fail(err); }
+  }
+
+  // ---------- group files ----------
+  async function refreshFiles() {
+    await loadFileGroups();
+    await loadGroupFiles(true);
+  }
+  async function loadFileGroups() {
+    try {
+      var data = await api('files/groups');
+      var groups = data.groups || [];
+      var configured = (state.status && state.status.config && state.status.config.groups) || [];
+      var byCode = {};
+      configured.forEach(function (g) {
+        byCode[g.code] = { group_code: g.code, group_name: g.name || g.code, count: 0 };
+      });
+      groups.forEach(function (g) {
+        var row = byCode[g.group_code] || { group_code: g.group_code, group_name: g.group_name || g.group_code, count: 0 };
+        row.group_name = g.group_name || row.group_name;
+        row.count = g.count || 0;
+        byCode[g.group_code] = row;
+      });
+      var merged = configured.map(function (g) { return byCode[g.code]; }).concat(
+        groups.filter(function (g) {
+          return !configured.some(function (c) { return c.code === g.group_code; });
+        }).map(function (g) { return byCode[g.group_code]; }));
+      var select = $('fileGroupFilter');
+      var current = state.fileGroup;
+      clear(select);
+      select.appendChild(new Option('全部群', ''));
+      merged.forEach(function (g) {
+        var label = (g.group_name || g.group_code) + (g.count ? '（' + g.count + '）' : '');
+        select.appendChild(new Option(label, g.group_code));
+      });
+      if (merged.some(function (g) { return g.group_code === current; })) select.value = current;
+      else { select.value = ''; state.fileGroup = ''; }
+    } catch (e) { /* optional */ }
+  }
+  function selectedFileIds() {
+    return Object.keys(state.fileSelected).map(function (k) { return Number(k); })
+      .filter(function (n) { return Number.isInteger(n) && n > 0; });
+  }
+  function renderFileDownloadState() {
+    var btn = $('fileDownloadBtn');
+    if (!btn) return;
+    var count = selectedFileIds().length;
+    var job = state.status && state.status.file_download_job;
+    var dlRunning = !!(job && job.state === 'running');
+    btn.textContent = count ? ('下载所选（' + count + '）') : '下载所选';
+    btn.disabled = !count || dlRunning;
+  }
+  async function loadGroupFiles(reset) {
+    if (reset) state.fileOffset = 0;
+    var p = new URLSearchParams();
+    if (state.fileGroup) p.set('group', state.fileGroup);
+    if (state.fileQ) p.set('q', state.fileQ);
+    if (state.fileExt) p.set('ext', state.fileExt.replace(/^\./, ''));
+    if (state.fileMinMb !== '') {
+      var minMb = Number(state.fileMinMb);
+      if (Number.isFinite(minMb) && minMb >= 0) p.set('min_size', String(Math.round(minMb * 1048576)));
+    }
+    if (state.fileMaxMb !== '') {
+      var maxMb = Number(state.fileMaxMb);
+      if (Number.isFinite(maxMb) && maxMb >= 0) p.set('max_size', String(Math.round(maxMb * 1048576)));
+    }
+    if (state.fileSort) p.set('sort', state.fileSort);
+    if (state.fileSpecial) p.set('special', '1');
+    p.set('limit', String(state.fileLimit));
+    p.set('offset', String(state.fileOffset));
+    try {
+      var data = await api('files?' + p.toString());
+      state.files = data.items || [];
+      state.fileTotal = data.total || 0;
+      renderFileList();
+      var pages = L.pageCount(state.fileTotal, state.fileLimit);
+      var page = Math.floor(state.fileOffset / state.fileLimit) + 1;
+      $('filePageInfo').textContent = '第 ' + page + ' / ' + pages + ' 页 · 共 ' + state.fileTotal + ' 个文件';
+      $('filePrevBtn').disabled = state.fileOffset <= 0;
+      $('fileNextBtn').disabled = state.fileOffset + state.fileLimit >= state.fileTotal;
+    } catch (err) { fail(err); }
+  }
+  function renderFileList() {
+    var host = $('fileList');
+    clear(host);
+    if (!state.files.length) {
+      host.appendChild(el('p', 'muted', state.fileTotal ? '没有符合筛选条件的群文件。' : '暂无群文件索引；先在设置里配置群与 OneBot 地址，再点「扫描群文件」。'));
+      renderFileDownloadState();
+      return;
+    }
+    var starred = (state.status && state.status.config && state.status.config.starred) || [];
+    state.files.forEach(function (f) {
+      var row = el('article', 'crow');
+      var head = el('div', 'crow-head');
+      var label = el('label', 'check');
+      var cb = el('input');
+      cb.type = 'checkbox';
+      cb.checked = !!state.fileSelected[f.id];
+      cb.setAttribute('aria-label', '选择群文件 ' + f.name);
+      cb.addEventListener('change', function () {
+        if (cb.checked) state.fileSelected[f.id] = true; else delete state.fileSelected[f.id];
+        renderFileDownloadState();
+      });
+      label.appendChild(cb);
+      head.appendChild(label);
+      head.appendChild(el('strong', '', f.name));
+      head.appendChild(el('span', 'chip', f.group_name || f.group_code));
+      if (f.folder_path) head.appendChild(el('span', 'chip', f.folder_path));
+      if (f.uploader_qq && starred.indexOf(f.uploader_qq) >= 0) head.appendChild(el('span', 'chip fav', '特别关心'));
+      if (f.uploader_qq) head.appendChild(el('span', 'chip', 'QQ ' + f.uploader_qq));
+      if (f.uploader_name) head.appendChild(el('span', 'chip', f.uploader_name));
+      head.appendChild(el('span', 'chip', L.formatSize(f.size)));
+      var stamp = f.upload_time || f.modify_time;
+      if (stamp) head.appendChild(el('span', 'chip', L.formatTime(stamp)));
+      if (f.downloaded) head.appendChild(el('span', 'chip fav', '已下载'));
+      if (f.gone) head.appendChild(el('span', 'chip', '已失效'));
+      row.appendChild(head);
+      if (f.downloaded && f.downloaded_path) row.appendChild(el('div', 'crow-body', f.downloaded_path));
+      host.appendChild(row);
+    });
+    renderFileDownloadState();
+  }
+  async function scanGroupFiles() {
+    try {
+      var body = state.fileGroup ? { group: state.fileGroup } : {};
+      var status = await api('files/scan', body);
+      notify('群文件扫描已开始');
+      adoptStatus(status, 'files');
+    } catch (err) { fail(err); }
+  }
+  async function downloadSelectedFiles() {
+    var ids = selectedFileIds();
+    if (!ids.length) { notify('请先勾选群文件', true); return; }
+    if (ids.length > 20) { notify('一次最多下载 20 个群文件', true); return; }
+    try {
+      var status = await api('files/download', { ids: ids });
+      notify('已开始下载 ' + ids.length + ' 个群文件');
+      adoptStatus(status, 'dl');
+    } catch (err) { fail(err); }
+  }
+  async function cancelFileJobs() {
+    try {
+      await api('files/cancel', {});
+      notify('已请求取消群文件任务');
+      await refreshStatus(false);
     } catch (err) { fail(err); }
   }
 
@@ -975,6 +1274,8 @@
     $('cfgCollectWorkflows').checked = cfg.collect_workflows !== false;
     $('cfgCollectPrompts').checked = !!cfg.collect_prompts;
     $('cfgKeywords').value = (cfg.prompt_keywords || []).join('，');
+    $('cfgBlacklist').value = (cfg.blacklist || []).join('，');
+    $('cfgStarred').value = (cfg.starred || []).join('，');
     renderRunWorkflowOptions(cfg.run_workflow || '');
     if (cfg.run_workflow) $('cfgRunWorkflow').value = cfg.run_workflow;
     renderGroupRows(cfg.groups || []);
@@ -999,6 +1300,8 @@
       collect_workflows: $('cfgCollectWorkflows').checked,
       collect_prompts: $('cfgCollectPrompts').checked,
       prompt_keywords: L.parseKeywords($('cfgKeywords').value),
+      blacklist: L.parseQQList($('cfgBlacklist').value),
+      starred: L.parseQQList($('cfgStarred').value),
       run_workflow: $('cfgRunWorkflow').value,
     };
     $('saveConfigBtn').disabled = true;
@@ -1091,17 +1394,14 @@
     if (raw.indexOf('days:') === 0) { body.mode = 'days'; body.days = Number(raw.slice(5)); }
     try {
       var status = await api('start', body);
-      state.status = status;
-      renderStatus();
+      adoptStatus(status, 'job');
       notify('采集任务已开始');
-      scheduleStatusPoll();
     } catch (err) { fail(err); }
   }
   async function cancelCollect() {
     try {
       var status = await api('cancel', {});
-      state.status = status;
-      renderStatus();
+      adoptStatus(status, 'job');
       notify('已请求取消');
     } catch (err) { fail(err); }
   }
@@ -1217,6 +1517,9 @@
 
     $('ingestConfirm').addEventListener('click', confirmIngest);
     $('ingestClose').addEventListener('click', function () { $('ingestDialog').close(); });
+    $('batchIngest').addEventListener('click', openBatchIngest);
+    $('batchIngestConfirm').addEventListener('click', confirmBatchIngest);
+    $('batchIngestClose').addEventListener('click', function () { $('batchIngestDialog').close(); });
     $('runWorkflow').addEventListener('change', updateRunNote);
     $('runConfirm').addEventListener('click', confirmRun);
     $('runClose').addEventListener('click', function () { $('runDialog').close(); });
@@ -1234,6 +1537,42 @@
     $('workflowNext').addEventListener('click', function () { if (state.workflowOffset + 20 < state.workflowTotal) { state.workflowOffset += 20; loadCandidates('workflow', false); } });
     $('recipesRefresh').addEventListener('click', loadRecipes);
     $('trashRefresh').addEventListener('click', loadTrash);
+    $('fileGroupFilter').addEventListener('change', function () {
+      state.fileGroup = this.value; state.fileSelected = {}; loadGroupFiles(true);
+    });
+    $('fileSearch').addEventListener('input', function () {
+      clearTimeout(state.timers.fileSearch);
+      state.timers.fileSearch = setTimeout(function () {
+        state.fileQ = $('fileSearch').value.trim(); loadGroupFiles(true);
+      }, 350);
+    });
+    $('fileExt').addEventListener('change', function () {
+      state.fileExt = $('fileExt').value.trim(); loadGroupFiles(true);
+    });
+    $('fileMinMb').addEventListener('change', function () {
+      state.fileMinMb = $('fileMinMb').value.trim(); loadGroupFiles(true);
+    });
+    $('fileMaxMb').addEventListener('change', function () {
+      state.fileMaxMb = $('fileMaxMb').value.trim(); loadGroupFiles(true);
+    });
+    $('fileSort').addEventListener('change', function () {
+      state.fileSort = this.value; loadGroupFiles(true);
+    });
+    $('fileSpecial').addEventListener('change', function () {
+      state.fileSpecial = this.checked; loadGroupFiles(true);
+    });
+    $('fileScanBtn').addEventListener('click', scanGroupFiles);
+    $('fileDownloadBtn').addEventListener('click', downloadSelectedFiles);
+    $('fileCancelBtn').addEventListener('click', cancelFileJobs);
+    $('fileRefreshBtn').addEventListener('click', function () { refreshFiles().catch(fail); });
+    $('filePrevBtn').addEventListener('click', function () {
+      if (state.fileOffset <= 0) return;
+      state.fileOffset = Math.max(0, state.fileOffset - state.fileLimit); loadGroupFiles(false);
+    });
+    $('fileNextBtn').addEventListener('click', function () {
+      if (state.fileOffset + state.fileLimit >= state.fileTotal) return;
+      state.fileOffset += state.fileLimit; loadGroupFiles(false);
+    });
 
     $('settingsCloseBtn').addEventListener('click', function () { $('settingsDialog').close(); });
     $('saveConfigBtn').addEventListener('click', saveSettings);

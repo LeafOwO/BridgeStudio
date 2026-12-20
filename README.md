@@ -1,14 +1,14 @@
 <div align="center">
 
-<h1>🌉 Bridge Studio <sub>0.21.5 · 实验版</sub></h1>
+<h1>🌉 Bridge Studio <sub>0.21.6 · 实验版</sub></h1>
 
 <p><strong>本地优先的 ComfyUI 素材管理与创作工作台</strong><br>
 把图片参数、图库、提示词、画风、LoRA、工作流和队列收进一个可在本机运行的工作台。</p>
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
-[![Version 0.21.5 实验版](https://img.shields.io/badge/version-0.21.5%20%E5%AE%9E%E9%AA%8C%E7%89%88-2ea44f?style=flat-square)](CHANGELOG.md)
+[![Version 0.21.6 实验版](https://img.shields.io/badge/version-0.21.6%20%E5%AE%9E%E9%AA%8C%E7%89%88-2ea44f?style=flat-square)](CHANGELOG.md)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-[![tests: 716 Python · 201 JS](https://img.shields.io/badge/tests-716%20Python%20%C2%B7%20201%20JS-6f42c1?style=flat-square)](tests/run_release.py)
+[![tests: 731 Python · 203 JS](https://img.shields.io/badge/tests-731%20Python%20%C2%B7%20203%20JS-6f42c1?style=flat-square)](tests/run_release.py)
 [![29 plugins](https://img.shields.io/badge/plugins-29-8b5cf6?style=flat-square)](docs/features.md)
 [![Windows portable | Web UI](https://img.shields.io/badge/Windows-portable%20%7C%20Web%20UI-0078D6?style=flat-square&logo=windows&logoColor=white)](docs/quickstart.md)
 
@@ -41,9 +41,18 @@ Bridge Studio 是一个**本地优先（local-first）**的 ComfyUI 周边工作
 - 📚 **离线可用、可维护**：根目录内置中文离线手册与给 AI 的纯文本指南，文档、测试、发行白名单和卸载器均有独立校验流程。
 
 <a id="release"></a>
-## 0.21.5 群聊采集器独立版（实验版）
+## 0.21.6 群聊采集增强（实验版）
 
-> 本版为**实验版**：新增群聊采集器独立版插件（`qqcollect`，试验版），并一并包含 0.21.4 的内置 MIMI 工作流、节点兼容目录与多模式字段扩展。
+> 本版为**实验版**：按真实反馈修复群聊采集器，并新增黑名单/特别关心、NovelAI V4–V5 元数据与群文件扫描。
+
+- **群聊采集器 · 独立版（`qqcollect` 1.1.0，试验版）**：新增批量快捷入库（≤40 张/次，逐张复核并返回失败原因）；采集/群文件任务结束后自动刷新面板；QCE/OneBot 错误带 `result`/retcode 与可行动提示；新增黑名单 QQ（采集跳过并隐藏已有图片/候选）与特别关心 QQ（图库独立页、卡片标记、群文件按上传者筛选）；新增「群文件」页，经 NapCat 扩展接口扫描列目录并支持断点续传、rkey 重取与 `file_id` 失效重列；支持 NovelAI V4/V5 元数据（Comment/iTXt/stealth 隐藏元数据）并支持快捷入库、批量入库与一键跑图。详见 [插件说明](plugins/qqcollect/README.md)。
+- **群聊采集器 · AstrBot 插件版（`qqinbox` 1.1.0）**：AstrBot 适配器 1.1.0 事件附带发送者 QQ；采集箱支持黑名单（接收时拒绝且隐藏已有候选）与特别关心（★/只看特别关心），设置持久化；支持 NovelAI V4/V5 元数据复核入库。
+- **画风档案库（`intake` 1.9.0）**：元数据解析支持 NovelAI V4/V5（Comment/iTXt/stealth_pnginfo/stealth_pngcomp、角色提示词、模型/采样/尺寸/LoRA 权重），扫描、入库与导出同步支持。
+- **文档与安全**：更新 QCE 上游链接/安装说明与排查硬条件；状态目录新增群文件下载（`.state/qqcollect/group_files/`）与采集箱过滤配置（`.state/qqinbox/filters.json`），分享前请勿打包私人目录。
+
+## 0.21.5 群聊采集器独立版（历史）
+
+> 0.21.5 为上一实验版：新增群聊采集器独立版插件（`qqcollect`，试验版），并包含 0.21.4 的内置 MIMI 工作流、节点兼容目录与多模式字段扩展。
 
 - **群聊采集器 · 独立版（`qqcollect` 1.0.0，试验版）**：新增独立插件（不依赖 AstrBot），读取本机 QCE 只读消息接口与 OneBot rkey，按群增量/定时收集带生成元数据的 QQ 群图；归档图片内嵌工作流、文本消息工作流 JSON 与零散提示词候选；面板支持搜索/筛选/灯箱/配方/统计/收藏书签/待删恢复/批量；与画风档案库（快捷入库）、收藏与标记（来源类型 `qqcollect` 单向镜像）、出图（一键跑图）和抽取器联动。需要启用画风档案库（intake）做元数据识别；只收录 ComfyUI / A1111 生成元数据，详见 [插件说明](plugins/qqcollect/README.md)。已有「群聊采集箱（`qqinbox`）」保留为群聊采集器 · AstrBot 插件版。
 - **内置 MIMI 工作流（两份，均不含任何个人 LoRA 配置与触发词）**：`mimi_moss_k2`（MIMI · MOSS+K2 日用整理版）提供三张运行模式图（双采 MOSS→K2、MOSS 单采、K2 单采），支持主提示词、质量前缀、ResolutionSelector 画幅、MOSS/K2 两套模型与采样参数、SLG、保存开关与前缀与显存清理；使用公开自定义节点时在描述与 `custom_nodes` 中留下下载地址（ComfyUI-KJNodes https://github.com/kijai/ComfyUI-KJNodes 、ComfyUI-Easy-Use https://github.com/yolain/ComfyUI-Easy-Use ）。`mimi_moss_k2_native`（MIMI · MOSS+K2 全原生节点版）是仅使用 ComfyUI 核心节点（`StringConcatenate` 拼接质量前缀、无任何自定义节点与保存开关门）的同功能版本。个人 LoRA 节点、便签、`ImpactInt` 内部编号、前端分组节点均不进入内置图。
@@ -137,8 +146,8 @@ Windows 后台模式仅保留托盘图标，不发送气泡或悬浮提示。本
 - **抽取器终端（`extractor`）**：提示词库多库浏览与抽取（可选一个或多个库），自动扫描 `intake` 已选库目录；支持导入、槽位渲染与统一提交。
 - **收藏与标记（`annotations`）**：跨库收藏、颜色、标签、备注、文案翻译与定位；来源插件自己的收藏保持不变；翻译属于外发能力，需要明确确认。
 - **Civitai 中心（`civitai_hub`）**：检索图片/模型、查看提示词与参数、模型候选、工作流预览与生成映射；归库、生成、每日账号操作均需明确确认；镜像站点可选，仅在本机管理员界面配置账号并按需选择代理，密钥用当前 Windows 用户 DPAPI 保护。
-- **群聊采集器 · 独立版（`qqcollect`）**：试验版；本机 QCE/OneBot 只读增量采集带生成元数据的群图与提示词/工作流候选，支持快捷入库、收藏镜像、一键跑图；状态在 `.state/qqcollect/`，仅本机管理员可用。
-- **群聊采集器 · AstrBot 插件版（`qqinbox`，群聊采集箱）**：默认关闭；配合同机 AstrBot 适配器，按允许群清单、专用端口与共享密钥 HMAC 签名接收 QQ 新事件；仅处理新事件不读历史，待审候选保存在内存，复核文本与图片后再选择库入库。
+- **群聊采集器 · 独立版（`qqcollect`，试验版）**：试验版；本机 QCE/OneBot 只读增量采集带生成元数据的群图（ComfyUI / A1111 / NovelAI V4–V5）与提示词/工作流候选，支持批量入库、收藏镜像、一键跑图、按 QQ 黑名单/特别关心与 NapCat 群文件扫描下载；状态在 `.state/qqcollect/`，仅本机管理员可用。
+- **群聊采集器 · AstrBot 插件版（`qqinbox`，群聊采集箱）**：默认关闭；配合同机 AstrBot 适配器，按允许群清单、专用端口与共享密钥 HMAC 签名接收 QQ 新事件；仅处理新事件不读历史，支持按发送者 QQ 黑名单/特别关心并持久化过滤设置，待审候选保存在内存，复核文本与图片后再选择库入库。
 
 ### 自动化与平台
 
@@ -194,9 +203,9 @@ flowchart LR
 
 ### 方式一：Windows 便携版（推荐）
 
-1. 从可信发行渠道取得 `BridgeStudio-v0.21.5-win64.zip` 与独立 `SHA256SUMS`，在下载目录核对摘要：
+1. 从可信发行渠道取得 `BridgeStudio-v0.21.6-win64.zip` 与独立 `SHA256SUMS`，在下载目录核对摘要：
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.5-win64.zip
+   Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.6-win64.zip
    ```
 2. 将 ZIP 解压到**新的本地 NTFS 目录**；不要在压缩包内直接运行，不要覆盖正在使用的实例，也不要放在网络共享或链接目录。
 3. 双击 `Bridge Studio.exe`（需要 .NET Framework 4.8 与 Microsoft Edge WebView2 Evergreen Runtime）或运行 `启动面板.cmd`（使用系统浏览器）。二者选其一，不要重复启动。
@@ -204,7 +213,7 @@ flowchart LR
    ```powershell
    .\runtime\python.exe -I -B -X utf8 py/main.py --version
    ```
-   应输出 `agent-bridge 0.21.5`。
+   应输出 `agent-bridge 0.21.6`。
 
 ### 方式二：从源码运行
 
@@ -312,14 +321,14 @@ ComfyUI 工作流分两种格式：**UI JSON** 保存画布布局与节点位置
 | `image` | 1.1.0 | 图片素材：上传本地图片到 ComfyUI input 目录 |
 | `gallery` | 2.1.0 | 统一图库：多目录、索引、元数据、标签、收藏、回收站、快照复用、一键重抽 |
 | `viewer` | 1.5.0 | 图库查看器：拖图解析、六分类元数据、快捷入库/复制/推送 |
-| `intake` | 1.8.0 | 画风档案库：元数据解析、多库分类、去重、预览、统一资源与一键生成配方 |
+| `intake` | 1.9.0 | 画风档案库：元数据解析（ComfyUI/A1111/NovelAI V4–V5）、多库分类、去重、预览、统一资源与一键生成配方 |
 | `extractor` | 2.5.0 | 抽取器终端：多库提示词浏览/抽取、槽位渲染、统一提交；支持从画师与图鉴加入标签 |
 | `tag_library` | 1.0.0 | 画师与图鉴：本地标签库浏览、五类取数、校对状态、数据导入、Anima 外部词库本地导入与抽取器联动 |
 | `annotations` | 1.1.0 | 收藏与标记：跨库收藏、颜色/标签/备注、按需翻译 |
 | `lora_hub` | 1.0.0 | LoRA 中心：本地索引、来源匹配、安装、管理器联动、画风配栈 |
 | `civitai_hub` | 1.0.0 | Civitai 中心：检索、提示词/模型、工作流预览、确认式联动 |
-| `qqcollect` | 1.0.0 | 群聊采集器 · 独立版（试验版）：QCE/OneBot 增量采集、快捷入库、收藏与一键跑图 |
-| `qqinbox` | 1.0.0 | 群聊采集器 · AstrBot 插件版（群聊采集箱）：AstrBot 本机 HMAC 接收、逐项复核与入库 |
+| `qqcollect` | 1.1.0 | 群聊采集器 · 独立版（试验版）：QCE/OneBot 增量采集（含 NovelAI V4–V5）、批量入库、黑名单/特别关心、群文件扫描下载与一键跑图 |
+| `qqinbox` | 1.1.0 | 群聊采集器 · AstrBot 插件版（群聊采集箱）：AstrBot 本机 HMAC 接收、逐项复核与入库、黑名单/特别关心过滤 |
 | `agent_gateway` | 1.0.0 | Agent 命令入口：JSON/JSONL 标准流，不启动网络服务 |
 | `meta` | 1.1.0 | 框架信息：插件列表、加载错误、生效配置 |
 | `web` | 1.1.0 | Web 界面：启动手机可访问的单页界面 |
@@ -353,7 +362,7 @@ Bridge Studio 按「本机可信个人电脑」设计默认体验，但把网络
 
 - Civitai 账号仅在本机管理员界面配置；密钥使用当前 Windows 用户 DPAPI 保护，可选代理；不要把账号密钥写入工作流、截图或日志。
 - 翻译、外部站点检索、模型查询、图片预览与 ComfyUI 联机可能把正文、提示词、参数或素材发送到外部服务；纯离线使用不要触发这些操作。
-- 群聊采集器 · AstrBot 插件版（`qqinbox`）默认关闭，只处理允许群的新事件；待审候选保存在内存，重启前应处理需要保留的内容。独立版（`qqcollect`）只读本机 QCE/OneBot 并使用本机管理员路由，采集状态与图片保存在 `.state/qqcollect/`，其中含群号/群名/提示词，分享前请勿打包。
+- 群聊采集器 · AstrBot 插件版（`qqinbox`）默认关闭，只处理允许群的新事件；待审候选保存在内存，重启前应处理需要保留的内容；黑名单/特别关心过滤配置保存在 `.state/qqinbox/filters.json`。独立版（`qqcollect`）只读本机 QCE/OneBot 并使用本机管理员路由，采集状态、图片、群文件下载与过滤/特别关心配置保存在 `.state/qqcollect/`，其中含群号/群名/提示词，分享前请勿打包。
 
 ### 保留数据的卸载器
 
@@ -442,7 +451,7 @@ python -I -B -X utf8 tools/build_manual.py
 python -I -B -X utf8 tools/build_manual.py --out "$env:TEMP\bridge-manual-review"
 ```
 
-- 当前发布回归基线：**716 Python tests · 201 JS tests · 52 JS syntax checks**，无跳过；`tests/run_release.py` 会在 `tests/` 下的临时隔离目录复制公开源码，清空 `AGENT_BRIDGE_*` 等环境变量后逐套件执行。
+- 当前发布回归基线：**731 Python tests · 203 JS tests · 52 JS syntax checks**，无跳过；`tests/run_release.py` 会在 `tests/` 下的临时隔离目录复制公开源码，清空 `AGENT_BRIDGE_*` 等环境变量后逐套件执行。
 - 完整回归需要 Node.js、Python 依赖与 Windows x64 桌面构建环境（`windows-full` profile）；缺失桌面条件时使用 `standard` profile。便携运行时为固定 CPython 3.14.7 x64（详见 [docs/release.md](docs/release.md)）。
 - 单插件开发与约束见 [docs/plugin-dev.md](docs/plugin-dev.md)；新插件必须登记到 `tools/source_release.py` 的公开白名单，并补充正常、拒绝、恢复与回滚测试。
 - 修改行为或文档后，同步 `docs/` Markdown、根目录离线手册与发行白名单；不要在真实使用中的实例目录里运行构建或测试。
@@ -457,5 +466,5 @@ python -I -B -X utf8 tools/build_manual.py --out "$env:TEMP\bridge-manual-review
 ---
 
 <div align="center">
-<sub>Bridge Studio 0.21.5 · Studio 负责组织和提交，ComfyUI 负责生成。</sub>
+<sub>Bridge Studio 0.21.6 · Studio 负责组织和提交，ComfyUI 负责生成。</sub>
 </div>

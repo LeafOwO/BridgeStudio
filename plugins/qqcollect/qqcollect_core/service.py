@@ -19,10 +19,11 @@ from agentbridge import media_meta, plugins, registry
 from agentbridge.output import CliError
 
 from . import config as cfg_mod
-from . import integration, qce, textscan, thumbs
+from . import groupfiles, integration, qce, textscan, thumbs
 from .store import Store
 
 MAX_IMAGES = 8 * 1024 * 1024
+MAX_BATCH_INGEST = 40
 _EXT_TYPE = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
 _GROUP = re.compile(r"^[1-9][0-9]{0,19}$")
 _MD5 = re.compile(r"^[0-9a-f]{32}$")
@@ -81,6 +82,12 @@ class CollectorService:
         self._scheduler: threading.Thread | None = None
         self._retired = False
         self._rkey_lock = threading.Lock()
+        self._file_job: dict | None = None
+        self._file_cancel: threading.Event | None = None
+        self._file_thread: threading.Thread | None = None
+        self._dl_job: dict | None = None
+        self._dl_cancel: threading.Event | None = None
+        self._dl_thread: threading.Thread | None = None
         if self.config.get("auto_enabled"):
             self._ensure_scheduler()
 
@@ -110,6 +117,34 @@ class CollectorService:
     def _group_names(self) -> dict[str, str]:
         return {g["code"]: g["name"] for g in self.config.get("groups") or []}
 
+    def _blacklist(self) -> list[str]:
+        return list(self.config.get("blacklist") or [])
+
+    def _starred(self) -> list[str]:
+        return list(self.config.get("starred") or [])
+
+    def _is_blacklisted(self, sender_qq: str) -> bool:
+        return bool(sender_qq) and sender_qq in (self.config.get("blacklist") or [])
+
+    def _visible_item(self, item: dict | None) -> bool:
+        return bool(item) and not self._is_blacklisted(str(item.get("sender_qq") or ""))
+
+    def _file_job_snapshot(self) -> dict:
+        with self._lock:
+            if not self._file_job:
+                return {"state": "idle"}
+            snap = json.loads(json.dumps(self._file_job, ensure_ascii=False))
+        snap["running"] = snap.get("state") == "running"
+        return snap
+
+    def _dl_job_snapshot(self) -> dict:
+        with self._lock:
+            if not self._dl_job:
+                return {"state": "idle"}
+            snap = json.loads(json.dumps(self._dl_job, ensure_ascii=False))
+        snap["running"] = snap.get("state") == "running"
+        return snap
+
     def _group_info(self) -> list[dict]:
         cursors = self.store.cursors()
         out = []
@@ -120,9 +155,11 @@ class CollectorService:
         return out
 
     def status(self) -> dict:
-        counts = self.store.counts()
+        counts = self.store.counts(self._blacklist())
         return {
             "job": self._job_snapshot(),
+            "files_job": self._file_job_snapshot(),
+            "file_download_job": self._dl_job_snapshot(),
             "logs": self.recent_logs(),
             "counts": counts,
             "groups": self._group_info(),
@@ -223,7 +260,7 @@ class CollectorService:
             "groups_total": len(codes), "groups_done": 0,
             "messages": 0, "image_candidates": 0, "prefix_passed": 0, "prefix_skipped": 0,
             "downloaded": 0, "kept": 0, "no_metadata": 0, "too_large": 0, "unsupported_format": 0,
-            "failed": 0, "duplicates": 0, "prompts_added": 0, "workflows_added": 0,
+            "failed": 0, "duplicates": 0, "blacklisted": 0, "prompts_added": 0, "workflows_added": 0,
             "workflow_too_large": 0, "text_too_long": 0, "recheck_dropped": 0,
             "error": "", "cancelled": False,
         }
@@ -248,6 +285,10 @@ class CollectorService:
         self._retired = True
         if self._cancel is not None:
             self._cancel.set()
+        if self._file_cancel is not None:
+            self._file_cancel.set()
+        if self._dl_cancel is not None:
+            self._dl_cancel.set()
         self._scheduler_stop.set()
 
     # ---- 任务执行 ----
@@ -425,6 +466,15 @@ class CollectorService:
             if self.store.image_exists(md5, include_deleted=True):
                 self._bump(job, "duplicates")
                 continue
+            qqs = [str(q) for q in (rec.get("sender_qqs") or []) if q]
+            if not qqs and rec.get("sender_qq"):
+                qqs = [str(rec["sender_qq"])]
+            allowed = next((q for q in qqs if not self._is_blacklisted(q)), "")
+            if qqs and not allowed:
+                self._bump(job, "blacklisted")
+                continue
+            if allowed and allowed != str(rec.get("sender_qq") or ""):
+                rec = dict(rec, sender_qq=allowed)
             if int(rec.get("size") or 0) > MAX_IMAGES:
                 self._bump(job, "too_large")
                 continue
@@ -437,18 +487,24 @@ class CollectorService:
         def prefix_one(item):
             md5, rec = item
             try:
-                return md5, rec, qce.fetch_prefix(cfg, rec, rkey_box, log=self._log, cancel_event=cancel), True
+                prefix = qce.fetch_prefix(cfg, rec, rkey_box, log=self._log, cancel_event=cancel)
+                force = False
+                if (prefix is not None and not qce.prefix_has_meta(prefix)
+                        and qce.prefix_needs_tail(prefix)):
+                    tail = qce.fetch_tail(cfg, rec, rkey_box, log=self._log, cancel_event=cancel)
+                    force = True if tail is None else qce.tail_has_meta(tail)
+                return md5, rec, prefix, True, force
             except qce.Cancelled:
                 raise
             except Exception:  # noqa: BLE001
-                return md5, rec, None, False
+                return md5, rec, None, False, False
 
         def prefix_done(result):
-            md5, rec, prefix, ok = result
+            md5, rec, prefix, ok, force = result
             if not ok:
                 self._bump(job, "failed")
                 return
-            if prefix is not None and not qce.prefix_has_meta(prefix):
+            if not force and prefix is not None and not qce.prefix_has_meta(prefix):
                 self._bump(job, "prefix_skipped")
             else:
                 passed.append((md5, rec))
@@ -566,6 +622,7 @@ class CollectorService:
         record = {
             "group_code": code, "file": filename, "ext": ext, "size": len(data),
             "w": width, "h": height, "time": int(rec.get("time") or 0), "sender": str(rec.get("sender") or ""),
+            "sender_qq": str(rec.get("sender_qq") or ""),
         }
         inserted = self.store.insert_image(md5, record, meta)
         if not inserted:
@@ -583,6 +640,7 @@ class CollectorService:
                     "workflow", _sha256(wf["raw"]), wf["format"], wf["raw"],
                     {"nodes": wf["nodes"]}, title=wf["title"], image_md5=md5,
                     group_code=code, sender=str(rec.get("sender") or ""), msg_time=int(rec.get("time") or 0),
+                    sender_qq=str(rec.get("sender_qq") or ""),
                 )
                 if inserted_wf:
                     self._bump(job, "workflows_added")
@@ -603,6 +661,10 @@ class CollectorService:
             mid = item["msg_id"]
             if mid in seen:
                 continue
+            if self._is_blacklisted(str(item.get("sender_qq") or "")):
+                self._bump(job, "blacklisted")
+                processed.append(mid)
+                continue
             text = item["text"].strip()
             if not text:
                 processed.append(mid)
@@ -617,6 +679,7 @@ class CollectorService:
                             "workflow", _sha256(wf["raw"]), wf["format"], wf["raw"], {"nodes": wf["nodes"]},
                             title=textscan.workflow_title(wf["format"], wf["nodes"]),
                             group_code=code, sender=item["sender"], msg_time=item["time"],
+                            sender_qq=item.get("sender_qq") or "",
                         )
                         if inserted:
                             self._bump(job, "workflows_added")
@@ -667,6 +730,7 @@ class CollectorService:
                 "prompt", _sha256(body), "text", body, meta,
                 title=(meta.get("positive") or body)[:60], group_code=code,
                 sender=item["sender"], msg_time=item["time"],
+                sender_qq=item.get("sender_qq") or "",
             )
             if inserted:
                 self._bump(job, "prompts_added")
@@ -726,10 +790,12 @@ class CollectorService:
     # ---- 图库查询 ----
     def _format_item(self, item: dict, names: dict[str, str]) -> dict:
         positive = str(item.get("positive") or "")
+        sender_qq = str(item.get("sender_qq") or "")
         return {
             "md5": item["md5"], "group_code": item["group_code"], "group_name": names.get(item["group_code"], item["group_code"]),
             "file": item["file"], "ext": item["ext"], "size": item["size"], "width": item["width"],
             "height": item["height"], "msg_time": item["msg_time"], "sender": item["sender"],
+            "sender_qq": sender_qq, "starred": bool(sender_qq and sender_qq in self._starred()),
             "source": item["source"], "category": item["category"], "model": item["model"],
             "preview": positive[:160], "loras": item.get("loras") or [], "favorite": bool(item.get("favorite")),
             "bookmarked": bool(item.get("bookmarked")), "ingested_asset_id": item.get("ingested_asset_id"),
@@ -747,14 +813,14 @@ class CollectorService:
         return out
 
     def list_items(self, *, group="", q="", source="", model="", lora="", favorite=False, bookmarked=False,
-                   from_ms=None, to_ms=None, sort="latest", limit=48, offset=0) -> dict:
+                   from_ms=None, to_ms=None, sort="latest", limit=48, offset=0, special=False) -> dict:
         if group and not _GROUP.fullmatch(group):
             raise CliError("bad_param", "群号无效。")
         for key, value, cap in (("q", q, 128), ("source", source, 64), ("model", model, 256), ("lora", lora, 256)):
             if not isinstance(value, str) or len(value) > cap:
                 raise CliError("bad_param", f"筛选字段 {key} 无效。")
-        if type(favorite) is not bool or type(bookmarked) is not bool:
-            raise CliError("bad_param", "收藏筛选必须是布尔值。")
+        if type(favorite) is not bool or type(bookmarked) is not bool or type(special) is not bool:
+            raise CliError("bad_param", "收藏 / 书签 / 特别关心筛选必须是布尔值。")
         if from_ms is not None and (type(from_ms) is not int or from_ms < 0):
             raise CliError("bad_param", "起始时间无效。")
         if to_ms is not None and (type(to_ms) is not int or to_ms < 0):
@@ -768,6 +834,7 @@ class CollectorService:
         items, total = self.store.list_images(
             group=group, q=q, source=source, model=model, lora=lora, favorite=favorite,
             bookmarked=bookmarked, from_ms=from_ms, to_ms=to_ms, sort=sort, limit=limit, offset=offset,
+            blacklist=self._blacklist(), starred=self._starred() if special else None,
         )
         names = self._group_names()
         return {"items": [self._format_item(i, names) for i in items], "total": total, "offset": offset, "limit": limit}
@@ -776,24 +843,24 @@ class CollectorService:
         if not _is_md5(md5):
             raise CliError("bad_param", "图片标识无效。")
         item = self.store.image(md5)
-        if not item:
+        if not item or not self._visible_item(item):
             raise CliError("not_found", "图片不存在或已移入待删箱。")
         return self._image_detail(item, self._group_names())
 
     def facets(self, group: str = "") -> dict:
         if group and not _GROUP.fullmatch(group):
             raise CliError("bad_param", "群号无效。")
-        return self.store.facets(group)
+        return self.store.facets(group, blacklist=self._blacklist())
 
     def recipes(self, group: str = "") -> list[dict]:
         if group and not _GROUP.fullmatch(group):
             raise CliError("bad_param", "群号无效。")
-        return self.store.recipes(group)
+        return self.store.recipes(group, blacklist=self._blacklist())
 
     def stats(self, group: str = "") -> dict:
         if group and not _GROUP.fullmatch(group):
             raise CliError("bad_param", "群号无效。")
-        return self.store.stats(group)
+        return self.store.stats(group, blacklist=self._blacklist())
 
     def media(self, md5: str, kind: str) -> tuple[str, bytes]:
         if not _is_md5(md5):
@@ -801,7 +868,7 @@ class CollectorService:
         if kind not in ("thumb", "original"):
             raise CliError("bad_param", "媒体类型只支持 thumb / original。")
         item = self.store.image(md5)
-        if not item:
+        if not item or not self._visible_item(item):
             raise CliError("not_found", "图片不存在或已移入待删箱。")
         if kind == "thumb":
             path = self.root / "thumbs" / f"{md5}.jpg"
@@ -821,8 +888,10 @@ class CollectorService:
             raise CliError("bad_param", "图片标识无效。")
         if type(enabled) is not bool:
             raise CliError("bad_param", "收藏开关必须是布尔值。")
-        marks = self.store.set_mark(md5, "favorite", enabled)
         item = self.store.image(md5)
+        if not item or not self._visible_item(item):
+            raise CliError("not_found", "图片不存在或已移入待删箱。")
+        marks = self.store.set_mark(md5, "favorite", enabled)
         mirror = integration.mirror_favorite(item["group_code"], md5, marks["favorite"])
         return {"md5": md5, **marks, "mirrored": mirror.get("mirrored"), "reason": mirror.get("reason", "")}
 
@@ -831,6 +900,9 @@ class CollectorService:
             raise CliError("bad_param", "图片标识无效。")
         if type(enabled) is not bool:
             raise CliError("bad_param", "书签开关必须是布尔值。")
+        item = self.store.image(md5)
+        if not item or not self._visible_item(item):
+            raise CliError("not_found", "图片不存在或已移入待删箱。")
         marks = self.store.set_mark(md5, "bookmarked", enabled)
         return {"md5": md5, **marks}
 
@@ -838,7 +910,7 @@ class CollectorService:
         if not _is_md5(md5):
             raise CliError("bad_param", "图片标识无效。")
         item = self.store.image(md5)
-        if not item:
+        if not item or not self._visible_item(item):
             raise CliError("not_found", "图片不存在或已移入待删箱。")
         name = self._move_to_trash(item["group_code"], item["file"], md5)
         return {"md5": md5, "trash_name": name}
@@ -847,7 +919,7 @@ class CollectorService:
         if group and not _GROUP.fullmatch(group):
             raise CliError("bad_param", "群号无效。")
         names = self._group_names()
-        rows = self.store.list_trash(group)
+        rows = self.store.list_trash(group, blacklist=self._blacklist())
         items = []
         for row in rows:
             items.append({
@@ -855,7 +927,8 @@ class CollectorService:
                 "group_name": names.get(row["group_code"], row["group_code"]),
                 "file": row["file"], "ext": row["ext"], "size": row["size"],
                 "width": row["width"], "height": row["height"], "msg_time": row["msg_time"],
-                "sender": row["sender"], "deleted_at": row["deleted_at"], "trash_name": row["trash_name"],
+                "sender": row["sender"], "sender_qq": row.get("sender_qq") or "",
+                "deleted_at": row["deleted_at"], "trash_name": row["trash_name"],
             })
         return {"items": items}
 
@@ -864,6 +937,8 @@ class CollectorService:
             raise CliError("bad_param", "图片标识无效。")
         item = self.store.image(md5, include_deleted=True)
         if not item or item.get("deleted_at") is None or not item.get("trash_name"):
+            raise CliError("not_found", "待删记录不存在。")
+        if not self._visible_item(item):
             raise CliError("not_found", "待删记录不存在。")
         trash_name = item["trash_name"]
         if Path(trash_name).name != trash_name:
@@ -945,7 +1020,7 @@ class CollectorService:
         if not _is_md5(md5):
             raise CliError("bad_param", "图片标识无效。")
         item = self.store.image(md5)
-        if not item:
+        if not item or not self._visible_item(item):
             raise CliError("not_found", "图片不存在或已移入待删箱。")
         _path, raw = self._usable_image(item)
         result = integration.inspect_image(raw)
@@ -961,7 +1036,7 @@ class CollectorService:
         if not _is_md5(md5):
             raise CliError("bad_param", "图片标识无效。")
         item = self.store.image(md5)
-        if not item:
+        if not item or not self._visible_item(item):
             raise CliError("not_found", "图片不存在或已移入待删箱。")
         _path, raw = self._usable_image(item)
         result = integration.inspect_image(raw)
@@ -979,6 +1054,66 @@ class CollectorService:
             self.store.set_image_ingested(md5, saved["id"])
         return saved
 
+    def ingest_batch(self, body: dict) -> dict:
+        raw = body.get("md5s")
+        if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_BATCH_INGEST:
+            raise CliError("bad_param", f"批量入库一次需要 1–{MAX_BATCH_INGEST} 张图片。")
+        md5s = []
+        for value in raw:
+            if not _is_md5(value):
+                raise CliError("bad_param", "图片标识无效。")
+            if value not in md5s:
+                md5s.append(value)
+        keep = body.get("keep_original", False)
+        if type(keep) is not bool:
+            raise CliError("bad_param", "keep_original 必须是布尔值。")
+        if not integration._has("asset.inspect", integration.INTAKE) or not integration._has(
+                "asset.contribute", integration.INTAKE):
+            raise CliError("unavailable", "请先启用画风档案库插件（intake）并确认其入库能力可用。")
+        common = self._clean_contribute_fields(body, {})
+        results = []
+        succeeded = failed = duplicates = 0
+        for md5 in md5s:
+            item = self.store.image(md5)
+            if not item or not self._visible_item(item):
+                failed += 1
+                results.append({"md5": md5, "ok": False, "error": "图片不存在或已移入待删箱。"})
+                continue
+            try:
+                _path, raw_data = self._usable_image(item)
+                result = integration.inspect_image(raw_data)
+                if result.get("has_metadata") is not True or not result.get("matched"):
+                    raise CliError("bad_param", "这张图片没有可复核的生成数据，不能快捷入库。")
+                meta = self._meta_from_inspect(result)
+                fields = {**common, "positive": meta["positive"], "negative": meta["negative"],
+                          "model": meta["model"], "groups": meta["groups"], "sampler": meta["sampler"],
+                          "size": meta["size"]}
+                saved = integration.contribute({**fields, "keep_original": keep,
+                                                "image_b64": base64.b64encode(raw_data).decode("ascii")})
+            except CliError as exc:
+                if exc.code in ("unavailable", "capability_not_found"):
+                    raise
+                failed += 1
+                results.append({"md5": md5, "ok": False, "error": exc.message})
+                continue
+            except Exception as exc:  # noqa: BLE001
+                failed += 1
+                results.append({"md5": md5, "ok": False, "error": "入库失败：" + type(exc).__name__})
+                continue
+            if not isinstance(saved.get("id"), int):
+                failed += 1
+                results.append({"md5": md5, "ok": False, "error": "入库服务未返回编号。"})
+                continue
+            self.store.set_image_ingested(md5, saved["id"])
+            succeeded += 1
+            if saved.get("duplicate"):
+                duplicates += 1
+            results.append({"md5": md5, "ok": True, "id": saved["id"],
+                            "duplicate": bool(saved.get("duplicate")),
+                            "preview_ready": bool(saved.get("preview_ready"))})
+        return {"results": results, "total": len(md5s), "succeeded": succeeded,
+                "failed": failed, "duplicates": duplicates}
+
     def candidate_list(self, *, kind: str = "", q: str = "", limit: int = 50, offset: int = 0) -> dict:
         if kind and kind not in ("prompt", "workflow"):
             raise CliError("bad_param", "候选类型只支持 prompt / workflow。")
@@ -988,7 +1123,8 @@ class CollectorService:
             raise CliError("bad_param", "每页数量必须是 1–120。")
         if type(offset) is not int or not 0 <= offset <= 1000000:
             raise CliError("bad_param", "分页偏移无效。")
-        items, total = self.store.list_candidates(kind=kind, q=q, limit=limit, offset=offset)
+        items, total = self.store.list_candidates(kind=kind, q=q, limit=limit, offset=offset,
+                                                  blacklist=self._blacklist())
         names = self._group_names()
         for item in items:
             item["group_name"] = names.get(item.get("group_code") or "", item.get("group_code") or "")
@@ -998,7 +1134,7 @@ class CollectorService:
         if type(cid) is not int or cid <= 0:
             raise CliError("bad_param", "候选编号无效。")
         item = self.store.candidate(cid)
-        if not item:
+        if not item or not self._visible_item(item):
             raise CliError("not_found", "候选不存在或已删除。")
         item["group_name"] = self._group_names().get(item.get("group_code") or "", item.get("group_code") or "")
         item["meta"] = {k: item.get("meta", {}).get(k) for k in
@@ -1046,6 +1182,9 @@ class CollectorService:
     def candidate_delete(self, cid: int) -> dict:
         if type(cid) is not int or cid <= 0:
             raise CliError("bad_param", "候选编号无效。")
+        item = self.store.candidate(cid)
+        if not item or not self._visible_item(item):
+            raise CliError("not_found", "候选不存在或已删除。")
         if not self.store.delete_candidate(cid):
             raise CliError("not_found", "候选不存在或已删除。")
         return {"id": cid, "deleted": True}
@@ -1055,7 +1194,7 @@ class CollectorService:
         if type(cid) is not int or cid <= 0:
             raise CliError("bad_param", "候选编号无效。")
         item = self.store.candidate(cid)
-        if not item:
+        if not item or not self._visible_item(item):
             raise CliError("not_found", "候选不存在或已删除。")
         if item.get("kind") != "prompt":
             raise CliError("bad_param", "只有提示词候选可以快捷入库；工作流暂不直接入库。")
@@ -1083,7 +1222,7 @@ class CollectorService:
         if not isinstance(library_id, str) or len(library_id) > 200:
             raise CliError("bad_param", "抽取器库标识无效。")
         item = self.store.candidate(cid)
-        if not item:
+        if not item or not self._visible_item(item):
             raise CliError("not_found", "候选不存在或已删除。")
         if item.get("kind") != "prompt":
             raise CliError("bad_param", "只有提示词候选可以保存到抽取器。")
@@ -1108,7 +1247,7 @@ class CollectorService:
         if not _is_md5(md5):
             raise CliError("bad_param", "图片标识无效。")
         item = self.store.image(md5)
-        if not item:
+        if not item or not self._visible_item(item):
             raise CliError("not_found", "图片不存在或已移入待删箱。")
         workflow = body.get("workflow")
         if not isinstance(workflow, str) or not workflow or not registry.valid_id(workflow):
@@ -1161,3 +1300,233 @@ class CollectorService:
                     params[key] = seed
         result = integration.submit_run(workflow, params)
         return result
+
+    # ---- 群文件扫描与下载 ----
+    def file_scan(self, body: dict) -> dict:
+        group = body.get("group") or ""
+        if not isinstance(group, str):
+            raise CliError("bad_param", "群号无效。")
+        groups = list(self.config.get("groups") or [])
+        if group:
+            selected = [g for g in groups if g["code"] == group]
+            if not selected:
+                raise CliError("bad_param", "所选群不在配置中。")
+            groups = selected
+        if not groups:
+            raise CliError("bad_param", "请先在设置里添加至少一个 QQ 群。")
+        with self._lock:
+            if self._file_job and self._file_job.get("state") == "running":
+                raise CliError("bad_param", "已有群文件扫描正在运行。")
+            cancel = threading.Event()
+            self._file_cancel = cancel
+            self._file_job = {
+                "state": "running", "started_at": int(time.time()), "ended_at": None,
+                "groups_total": len(groups), "groups_done": 0, "group": group,
+                "current": "", "current_group": "", "files": 0, "new": 0, "errors": [],
+                "error": "", "cancelled": False,
+            }
+            thread = threading.Thread(target=self._run_file_scan, args=(groups, self.config, cancel),
+                                      daemon=True, name="qqcollect-filescan")
+            self._file_thread = thread
+        self._log("开始扫描群文件：" + ("指定群 " + group if group else f"{len(groups)} 个群"))
+        thread.start()
+        return self.status()
+
+    def _run_file_scan(self, groups: list[dict], cfg: dict, cancel: threading.Event) -> None:
+        job = self._file_job
+        total_files = total_new = 0
+        try:
+            for idx, group in enumerate(groups, 1):
+                if cancel.is_set():
+                    break
+                self._update_file_job(current=group["name"], current_group=group["code"])
+                self._log(f"扫描群文件：{group['name']}")
+                base_files, base_new = total_files, total_new
+
+                def progress(files, new, base_files=base_files, base_new=base_new):
+                    self._update_file_job(files=base_files + files, new=base_new + new)
+
+                try:
+                    result = groupfiles.scan_group(cfg, self.store, group["code"], group["name"],
+                                                   cancel=cancel, on_progress=progress)
+                except groupfiles.GroupFileError as exc:
+                    with self._lock:
+                        if self._file_job is job:
+                            job["errors"].append(f"{group['name']}：{str(exc)[:200]}")
+                    self._log(f"群文件扫描失败（{group['name']}）：{str(exc)[:200]}")
+                    continue
+                total_files += result["files"]
+                total_new += result["new"]
+                self._update_file_job(groups_done=idx, files=total_files, new=total_new)
+            with self._lock:
+                if self._file_job is job:
+                    if cancel.is_set():
+                        job["state"] = "cancelled"
+                        job["cancelled"] = True
+                    else:
+                        job["state"] = "done"
+                    job["ended_at"] = int(time.time())
+            self._log("群文件扫描结束：" + job["state"])
+        except Exception as exc:  # noqa: BLE001
+            with self._lock:
+                if self._file_job is job:
+                    job["state"] = "error"
+                    job["error"] = "内部错误：" + type(exc).__name__
+                    job["ended_at"] = int(time.time())
+            self._log("群文件扫描异常：" + type(exc).__name__)
+
+    def _update_file_job(self, **values) -> None:
+        with self._lock:
+            if self._file_job is not None:
+                self._file_job.update(values)
+
+    def list_group_files(self, *, group="", q="", uploader="", ext="", min_size=None, max_size=None,
+                         from_ms=None, to_ms=None, sort="latest", limit=50, offset=0, special=False) -> dict:
+        if group and not _GROUP.fullmatch(group):
+            raise CliError("bad_param", "群号无效。")
+        if uploader and not _GROUP.fullmatch(uploader):
+            raise CliError("bad_param", "上传者 QQ 无效。")
+        if ext and not re.fullmatch(r"[A-Za-z0-9]{1,10}", ext):
+            raise CliError("bad_param", "扩展名无效。")
+        if not isinstance(q, str) or len(q) > 128:
+            raise CliError("bad_param", "搜索词无效。")
+        for label, value in (("最小大小", min_size), ("最大大小", max_size), ("起始时间", from_ms),
+                             ("结束时间", to_ms)):
+            if value is not None and (type(value) is not int or value < 0):
+                raise CliError("bad_param", f"{label}无效。")
+        if sort not in ("latest", "oldest", "name", "size", "uploader"):
+            raise CliError("bad_param", "排序方式不支持。")
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise CliError("bad_param", "每页数量必须是 1–200。")
+        if type(offset) is not int or not 0 <= offset <= 1000000:
+            raise CliError("bad_param", "分页偏移无效。")
+        if type(special) is not bool:
+            raise CliError("bad_param", "特别关心筛选必须是布尔值。")
+        items, total = self.store.list_group_files(
+            group=group, q=q, uploader=uploader, ext=ext,
+            min_size=min_size or 0, max_size=max_size or 0,
+            from_ms=from_ms or 0, to_ms=to_ms or 0, sort=sort, limit=limit, offset=offset,
+            blacklist=self._blacklist(), starred=self._starred() if special else None,
+        )
+        return {"items": items, "total": total, "offset": offset, "limit": limit}
+
+    def group_file_groups(self) -> dict:
+        return {"groups": self.store.group_file_groups(blacklist=self._blacklist()),
+                "files_job": self._file_job_snapshot(), "file_download_job": self._dl_job_snapshot()}
+
+    def start_file_download(self, body: dict) -> dict:
+        ids = body.get("ids")
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= 20
+                or any(type(v) is not int or v <= 0 for v in ids)):
+            raise CliError("bad_param", "请选择 1–20 个群文件。")
+        ids = list(dict.fromkeys(ids))
+        known_total = 0
+        for file_pk in ids:
+            record = self.store.group_file(file_pk)
+            if record and not self._visible_group_file(record):
+                raise CliError("not_found", "群文件不存在或已隐藏。")
+            if record:
+                size = int(record.get("size") or 0)
+                if size > groupfiles.MAX_GROUP_FILE_BYTES:
+                    raise CliError("bad_param", "所选群文件超过单文件下载上限。")
+                known_total += size
+        if known_total > groupfiles.MAX_GROUP_DOWNLOAD_TOTAL:
+            raise CliError("bad_param", "所选群文件总量超过单次下载上限。")
+        with self._lock:
+            if self._dl_job and self._dl_job.get("state") == "running":
+                raise CliError("bad_param", "已有群文件下载任务正在运行。")
+            cancel = threading.Event()
+            self._dl_cancel = cancel
+            self._dl_job = {
+                "state": "running", "started_at": int(time.time()), "ended_at": None,
+                "total": len(ids), "done": 0, "failed": 0, "skipped": 0, "current": "",
+                "results": [], "error": "", "cancelled": False,
+            }
+            thread = threading.Thread(target=self._run_file_download, args=(ids, self.config, cancel),
+                                      daemon=True, name="qqcollect-filedl")
+            self._dl_thread = thread
+        self._log(f"开始下载群文件：{len(ids)} 个")
+        thread.start()
+        return self.status()
+
+    def cancel_file_jobs(self) -> dict:
+        with self._lock:
+            if self._file_cancel is not None:
+                self._file_cancel.set()
+            if self._dl_cancel is not None:
+                self._dl_cancel.set()
+        return self.status()
+
+    def _visible_group_file(self, record: dict | None) -> bool:
+        return bool(record) and not self._is_blacklisted(str(record.get("uploader_qq") or ""))
+
+    def _run_file_download(self, ids: list[int], cfg: dict, cancel: threading.Event) -> None:
+        job = self._dl_job
+        dest_root = self.root / "group_files"
+        done = failed = skipped = 0
+        budget = groupfiles.MAX_GROUP_DOWNLOAD_TOTAL
+        results: list[dict] = []
+        try:
+            for file_pk in ids:
+                if cancel.is_set():
+                    break
+                record = self.store.group_file(file_pk)
+                if not record or not self._visible_group_file(record):
+                    failed += 1
+                    results.append({"id": file_pk, "ok": False, "error": "群文件不在索引中或已隐藏。"})
+                    self._update_dl_job(done=done, failed=failed, skipped=skipped)
+                    continue
+                size = int(record.get("size") or 0)
+                if budget <= 0 or size > budget or size > groupfiles.MAX_GROUP_FILE_BYTES:
+                    failed += 1
+                    results.append({"id": file_pk, "ok": False, "error": "群文件超过单次或单文件下载上限。"})
+                    self._update_dl_job(done=done, failed=failed, skipped=skipped, results=results[-20:])
+                    continue
+                self._update_dl_job(current=record["name"])
+                try:
+                    path = groupfiles.download_file(
+                        cfg, self.store, record, dest_root, cancel=cancel,
+                        max_bytes=min(groupfiles.MAX_GROUP_FILE_BYTES, budget))
+                    done += 1
+                    results.append({"id": file_pk, "ok": True, "path": path})
+                    try:
+                        actual = Path(path).stat().st_size
+                    except OSError:
+                        actual = size
+                    budget -= max(0, int(actual))
+                    self._log(f"群文件已下载：{record['name']}")
+                except groupfiles.DownloadCancelled:
+                    skipped += 1
+                    results.append({"id": file_pk, "ok": False, "error": "已取消"})
+                    break
+                except groupfiles.GroupFileError as exc:
+                    failed += 1
+                    results.append({"id": file_pk, "ok": False, "error": str(exc)[:200]})
+                    self._log(f"群文件下载失败（{record['name']}）：{str(exc)[:160]}")
+                except Exception as exc:  # noqa: BLE001
+                    failed += 1
+                    results.append({"id": file_pk, "ok": False, "error": "内部错误：" + type(exc).__name__})
+                self._update_dl_job(done=done, failed=failed, skipped=skipped,
+                                    results=results[-20:])
+            with self._lock:
+                if self._dl_job is job:
+                    job.update(done=done, failed=failed, skipped=skipped, results=results[-20:])
+                    if cancel.is_set():
+                        job["state"] = "cancelled"
+                        job["cancelled"] = True
+                    else:
+                        job["state"] = "done"
+                    job["ended_at"] = int(time.time())
+            self._log(f"群文件下载结束：成功 {done}，失败 {failed}")
+        except Exception as exc:  # noqa: BLE001
+            with self._lock:
+                if self._dl_job is job:
+                    job["state"] = "error"
+                    job["error"] = "内部错误：" + type(exc).__name__
+                    job["ended_at"] = int(time.time())
+            self._log("群文件下载异常：" + type(exc).__name__)
+
+    def _update_dl_job(self, **values) -> None:
+        with self._lock:
+            if self._dl_job is not None:
+                self._dl_job.update(values)

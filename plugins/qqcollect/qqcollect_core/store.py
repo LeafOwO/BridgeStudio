@@ -10,8 +10,13 @@ from pathlib import Path
 from agentbridge import sqlite_util
 from agentbridge.output import CliError
 
-_SCHEMA_KEY = "qqcollect.v1"
+_SCHEMA_KEY = "qqcollect.v2"
 _ESCAPE = "\\"
+
+
+def _marks(values) -> tuple[str, list]:
+    rows = [str(v) for v in values]
+    return ",".join("?" * len(rows)), rows
 
 
 def _like(raw: str) -> str:
@@ -58,6 +63,7 @@ class Store:
             height INTEGER NOT NULL DEFAULT 0,
             msg_time INTEGER NOT NULL DEFAULT 0,
             sender TEXT NOT NULL DEFAULT '',
+            sender_qq TEXT NOT NULL DEFAULT '',
             source TEXT NOT NULL DEFAULT '',
             category TEXT NOT NULL DEFAULT '',
             model TEXT NOT NULL DEFAULT '',
@@ -91,6 +97,7 @@ class Store:
             image_md5 TEXT,
             group_code TEXT NOT NULL DEFAULT '',
             sender TEXT NOT NULL DEFAULT '',
+            sender_qq TEXT NOT NULL DEFAULT '',
             msg_time INTEGER NOT NULL DEFAULT 0,
             created_at INTEGER NOT NULL,
             ingested_asset_id INTEGER,
@@ -110,6 +117,33 @@ class Store:
             seen_at INTEGER NOT NULL,
             PRIMARY KEY(group_code, msg_id)
         )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS group_files (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_code TEXT NOT NULL,
+            group_name TEXT NOT NULL DEFAULT '',
+            folder_id TEXT NOT NULL DEFAULT '',
+            folder_path TEXT NOT NULL DEFAULT '',
+            file_id TEXT NOT NULL DEFAULT '',
+            busid INTEGER NOT NULL DEFAULT 0,
+            name TEXT NOT NULL,
+            size INTEGER NOT NULL DEFAULT 0,
+            uploader_qq TEXT NOT NULL DEFAULT '',
+            uploader_name TEXT NOT NULL DEFAULT '',
+            upload_time INTEGER NOT NULL DEFAULT 0,
+            modify_time INTEGER NOT NULL DEFAULT 0,
+            downloaded_at INTEGER NOT NULL DEFAULT 0,
+            downloaded_path TEXT NOT NULL DEFAULT '',
+            gone INTEGER NOT NULL DEFAULT 0,
+            scanned_at INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(group_code, folder_path, name, size)
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_group_files_group ON group_files(group_code, id DESC)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_group_files_name ON group_files(name)")
+        for table, column, ddl in (("images", "sender_qq", "TEXT NOT NULL DEFAULT ''"),
+                                   ("candidates", "sender_qq", "TEXT NOT NULL DEFAULT ''")):
+            columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+            if column not in columns:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
 
     @contextmanager
     def _db(self, write: bool = False):
@@ -156,12 +190,13 @@ class Store:
         with self._db(True) as db:
             cur = db.execute(
                 """INSERT OR IGNORE INTO images(
-                    md5,group_code,file,ext,size,width,height,msg_time,sender,source,category,model,
+                    md5,group_code,file,ext,size,width,height,msg_time,sender,sender_qq,source,category,model,
                     positive,negative,lora_text,meta_json,created_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (md5, record["group_code"], record["file"], record["ext"], int(record.get("size") or 0),
                  int(record.get("w") or 0), int(record.get("h") or 0), int(record.get("time") or 0),
-                 str(record.get("sender") or ""), str(meta.get("source") or ""), str(meta.get("category") or ""),
+                 str(record.get("sender") or ""), str(record.get("sender_qq") or ""),
+                 str(meta.get("source") or ""), str(meta.get("category") or ""),
                  model, positive, negative, lora_text,
                  json.dumps(meta, ensure_ascii=False), now),
             )
@@ -173,18 +208,30 @@ class Store:
 
     def list_images(self, *, group: str = "", q: str = "", source: str = "", model: str = "", lora: str = "",
                     favorite: bool = False, bookmarked: bool = False, from_ms: int | None = None,
-                    to_ms: int | None = None, sort: str = "latest", limit: int = 48, offset: int = 0):
+                    to_ms: int | None = None, sort: str = "latest", limit: int = 48, offset: int = 0,
+                    blacklist: list[str] | None = None, starred: list[str] | None = None):
         where = ["i.deleted_at IS NULL"]
         args: list = []
+        if blacklist:
+            marks, values = _marks(blacklist)
+            where.append(f"i.sender_qq NOT IN ({marks})")
+            args.extend(values)
+        if starred is not None:
+            if not starred:
+                return [], 0
+            marks, values = _marks(starred)
+            where.append(f"i.sender_qq IN ({marks})")
+            args.extend(values)
         if group:
             where.append("i.group_code=?")
             args.append(group)
         if q:
             where.append("(i.positive LIKE ? ESCAPE '\\' OR i.negative LIKE ? ESCAPE '\\' "
-                         "OR i.sender LIKE ? ESCAPE '\\' OR i.md5 LIKE ? ESCAPE '\\' "
-                         "OR i.model LIKE ? ESCAPE '\\' OR i.lora_text LIKE ? ESCAPE '\\')")
+                         "OR i.sender LIKE ? ESCAPE '\\' OR i.sender_qq LIKE ? ESCAPE '\\' "
+                         "OR i.md5 LIKE ? ESCAPE '\\' OR i.model LIKE ? ESCAPE '\\' "
+                         "OR i.lora_text LIKE ? ESCAPE '\\')")
             like = _like(q)
-            args.extend([like] * 6)
+            args.extend([like] * 7)
         if source:
             where.append("i.source=?")
             args.append(source)
@@ -218,7 +265,7 @@ class Store:
         with self._db() as db:
             total = db.execute("SELECT COUNT(*) " + base, args).fetchone()[0]
             rows = db.execute(
-                "SELECT i.md5,i.group_code,i.file,i.ext,i.size,i.width,i.height,i.msg_time,i.sender,"
+                "SELECT i.md5,i.group_code,i.file,i.ext,i.size,i.width,i.height,i.msg_time,i.sender,i.sender_qq,"
                 "i.source,i.category,i.model,i.positive,i.negative,i.lora_text,i.ingested_asset_id,"
                 "i.created_at,COALESCE(m.favorite,0) AS favorite,COALESCE(m.bookmarked,0) AS bookmarked "
                 + base + " ORDER BY " + order + " LIMIT ? OFFSET ?",
@@ -234,9 +281,13 @@ class Store:
             items.append(item)
         return items, total
 
-    def facets(self, group: str = "") -> dict:
+    def facets(self, group: str = "", blacklist: list[str] | None = None) -> dict:
         args = []
         where = "deleted_at IS NULL"
+        if blacklist:
+            marks, values = _marks(blacklist)
+            where += f" AND sender_qq NOT IN ({marks})"
+            args.extend(values)
         if group:
             where += " AND group_code=?"
             args.append(group)
@@ -261,9 +312,13 @@ class Store:
             "total": len(rows), "min_time": min(times) if times else 0, "max_time": max(times) if times else 0,
         }
 
-    def recipes(self, group: str = "", limit: int = 100) -> list[dict]:
+    def recipes(self, group: str = "", limit: int = 100, blacklist: list[str] | None = None) -> list[dict]:
         args = []
         where = "deleted_at IS NULL"
+        if blacklist:
+            marks, values = _marks(blacklist)
+            where += f" AND sender_qq NOT IN ({marks})"
+            args.extend(values)
         if group:
             where += " AND group_code=?"
             args.append(group)
@@ -276,9 +331,13 @@ class Store:
         return [{"model": r["model"] or "未知", "loras": _split_loras(r["lora_text"]),
                  "count": int(r["count"]), "last_time": int(r["last_time"] or 0)} for r in rows]
 
-    def stats(self, group: str = "") -> dict:
+    def stats(self, group: str = "", blacklist: list[str] | None = None) -> dict:
         args = []
         where = "deleted_at IS NULL"
+        if blacklist:
+            marks, values = _marks(blacklist)
+            where += f" AND sender_qq NOT IN ({marks})"
+            args.extend(values)
         if group:
             where += " AND group_code=?"
             args.append(group)
@@ -347,15 +406,19 @@ class Store:
                  positive, negative, lora_text, json.dumps(meta, ensure_ascii=False), md5),
             )
 
-    def list_trash(self, group: str = "") -> list[dict]:
+    def list_trash(self, group: str = "", blacklist: list[str] | None = None) -> list[dict]:
         where = "deleted_at IS NOT NULL"
         args = []
+        if blacklist:
+            marks, values = _marks(blacklist)
+            where += f" AND sender_qq NOT IN ({marks})"
+            args.extend(values)
         if group:
             where += " AND group_code=?"
             args.append(group)
         with self._db() as db:
             rows = db.execute(
-                "SELECT md5,group_code,file,ext,size,width,height,msg_time,sender,deleted_at,trash_name "
+                "SELECT md5,group_code,file,ext,size,width,height,msg_time,sender,sender_qq,deleted_at,trash_name "
                 "FROM images WHERE " + where + " ORDER BY deleted_at DESC, md5 LIMIT 2000", args
             ).fetchall()
         return [dict(r) for r in rows]
@@ -372,35 +435,40 @@ class Store:
     # ---- 候选（提示词 / 工作流） ----
     def add_candidate(self, kind: str, sha256: str, fmt: str, content: str, meta: dict | None = None, *,
                       title: str = "", image_md5: str | None = None, group_code: str = "",
-                      sender: str = "", msg_time: int = 0) -> tuple[bool, int | None]:
+                      sender: str = "", msg_time: int = 0, sender_qq: str = "") -> tuple[bool, int | None]:
         now = int(time.time())
         with self._db(True) as db:
             cur = db.execute(
                 """INSERT OR IGNORE INTO candidates(kind,sha256,format,content,meta_json,title,image_md5,
-                       group_code,sender,msg_time,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                       group_code,sender,sender_qq,msg_time,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (kind, sha256, fmt, content, json.dumps(meta or {}, ensure_ascii=False), title[:200],
-                 image_md5, group_code, sender[:128], int(msg_time or 0), now),
+                 image_md5, group_code, sender[:128], str(sender_qq or "")[:20], int(msg_time or 0), now),
             )
             inserted = cur.rowcount == 1
             row = db.execute("SELECT id FROM candidates WHERE kind=? AND sha256=?", (kind, sha256)).fetchone()
             return inserted, int(row["id"]) if row else None
 
-    def list_candidates(self, *, kind: str = "", q: str = "", limit: int = 50, offset: int = 0):
+    def list_candidates(self, *, kind: str = "", q: str = "", limit: int = 50, offset: int = 0,
+                        blacklist: list[str] | None = None):
         where = ["1=1"]
         args: list = []
+        if blacklist:
+            marks, values = _marks(blacklist)
+            where.append(f"sender_qq NOT IN ({marks})")
+            args.extend(values)
         if kind:
             where.append("kind=?")
             args.append(kind)
         if q:
             where.append("(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' OR sender LIKE ? ESCAPE '\\' "
-                         "OR group_code LIKE ? ESCAPE '\\')")
+                         "OR sender_qq LIKE ? ESCAPE '\\' OR group_code LIKE ? ESCAPE '\\')")
             like = _like(q)
-            args.extend([like] * 4)
+            args.extend([like] * 5)
         clause = " AND ".join(where)
         with self._db() as db:
             total = db.execute("SELECT COUNT(*) FROM candidates WHERE " + clause, args).fetchone()[0]
             rows = db.execute(
-                "SELECT id,kind,sha256,format,title,image_md5,group_code,sender,msg_time,created_at,"
+                "SELECT id,kind,sha256,format,title,image_md5,group_code,sender,sender_qq,msg_time,created_at,"
                 "ingested_asset_id,length(content) AS content_length,substr(content,1,160) AS preview "
                 "FROM candidates WHERE " + clause + " ORDER BY id DESC LIMIT ? OFFSET ?",
                 args + [int(limit), int(offset)],
@@ -477,12 +545,167 @@ class Store:
             )
             return cur.rowcount
 
-    def counts(self) -> dict:
+    def counts(self, blacklist: list[str] | None = None) -> dict:
+        image_where = "deleted_at IS NULL"
+        trash_where = "deleted_at IS NOT NULL"
+        candidate_where = ""
+        file_where = ""
+        args: list = []
+        if blacklist:
+            marks, values = _marks(blacklist)
+            image_where += f" AND sender_qq NOT IN ({marks})"
+            trash_where += f" AND sender_qq NOT IN ({marks})"
+            candidate_where = f" AND sender_qq NOT IN ({marks})"
+            file_where = f" AND uploader_qq NOT IN ({marks})"
+            args = values * 5
         with self._db() as db:
             row = db.execute(
-                "SELECT (SELECT COUNT(*) FROM images WHERE deleted_at IS NULL) AS images,"
-                " (SELECT COUNT(*) FROM images WHERE deleted_at IS NOT NULL) AS trash,"
-                " (SELECT COUNT(*) FROM candidates WHERE kind='prompt') AS prompts,"
-                " (SELECT COUNT(*) FROM candidates WHERE kind='workflow') AS workflows"
+                "SELECT (SELECT COUNT(*) FROM images WHERE " + image_where + ") AS images,"
+                " (SELECT COUNT(*) FROM images WHERE " + trash_where + ") AS trash,"
+                " (SELECT COUNT(*) FROM candidates WHERE kind='prompt'" + candidate_where + ") AS prompts,"
+                " (SELECT COUNT(*) FROM candidates WHERE kind='workflow'" + candidate_where + ") AS workflows,"
+                " (SELECT COUNT(*) FROM group_files WHERE 1=1" + file_where + ") AS group_files",
+                args,
             ).fetchone()
-        return {k: int(row[k] or 0) for k in ("images", "trash", "prompts", "workflows")}
+        return {k: int(row[k] or 0) for k in ("images", "trash", "prompts", "workflows", "group_files")}
+
+    # ---- 群文件 ----
+    def upsert_group_file(self, item: dict) -> bool:
+        now = int(time.time() * 1000)
+        keys = (item["group_code"], item["folder_path"], item["name"], int(item["size"]))
+        with self._db(True) as db:
+            row = db.execute(
+                "SELECT id FROM group_files WHERE group_code=? AND folder_path=? AND name=? AND size=?", keys
+            ).fetchone()
+            if row:
+                db.execute(
+                    "UPDATE group_files SET group_name=?, folder_id=?, file_id=?, busid=?, uploader_qq=?, "
+                    "uploader_name=?, upload_time=?, modify_time=?, gone=0, scanned_at=? WHERE id=?",
+                    (item["group_name"], item["folder_id"], item["file_id"], int(item["busid"]),
+                     item["uploader_qq"], item["uploader_name"], int(item["upload_time"]),
+                     int(item["modify_time"]), now, row["id"]),
+                )
+                return False
+            db.execute(
+                "INSERT INTO group_files(group_code,group_name,folder_id,folder_path,file_id,busid,name,size,"
+                "uploader_qq,uploader_name,upload_time,modify_time,scanned_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (item["group_code"], item["group_name"], item["folder_id"], item["folder_path"],
+                 item["file_id"], int(item["busid"]), item["name"], int(item["size"]),
+                 item["uploader_qq"], item["uploader_name"], int(item["upload_time"]),
+                 int(item["modify_time"]), now),
+            )
+            return True
+
+    def group_file(self, file_pk: int) -> dict | None:
+        with self._db() as db:
+            row = db.execute("SELECT * FROM group_files WHERE id=?", (int(file_pk),)).fetchone()
+        return dict(row) if row else None
+
+    def list_group_files(self, *, group: str = "", q: str = "", uploader: str = "", ext: str = "",
+                         min_size: int = 0, max_size: int = 0, from_ms: int = 0, to_ms: int = 0,
+                         sort: str = "latest", limit: int = 50, offset: int = 0,
+                         blacklist: list[str] | None = None, starred: list[str] | None = None):
+        where = ["1=1"]
+        args: list = []
+        if blacklist:
+            marks, values = _marks(blacklist)
+            where.append(f"uploader_qq NOT IN ({marks})")
+            args.extend(values)
+        if starred is not None:
+            if not starred:
+                return [], 0
+            marks, values = _marks(starred)
+            where.append(f"uploader_qq IN ({marks})")
+            args.extend(values)
+        if group:
+            where.append("group_code=?")
+            args.append(group)
+        if uploader:
+            where.append("uploader_qq=?")
+            args.append(uploader)
+        if ext:
+            where.append("lower(name) LIKE ? ESCAPE '\\'")
+            args.append("%." + str(ext).lower().replace(_ESCAPE, _ESCAPE + _ESCAPE).replace("%", _ESCAPE + "%")
+                        .replace("_", _ESCAPE + "_"))
+        if q:
+            where.append("(name LIKE ? ESCAPE '\\' OR folder_path LIKE ? ESCAPE '\\' "
+                         "OR uploader_name LIKE ? ESCAPE '\\' OR uploader_qq LIKE ? ESCAPE '\\' "
+                         "OR group_name LIKE ? ESCAPE '\\' OR group_code LIKE ? ESCAPE '\\')")
+            like = _like(q)
+            args.extend([like] * 6)
+        if min_size:
+            where.append("size>=?")
+            args.append(int(min_size))
+        if max_size:
+            where.append("size<=?")
+            args.append(int(max_size))
+        if from_ms:
+            where.append("MAX(upload_time, modify_time)>=?")
+            args.append(int(from_ms))
+        if to_ms:
+            where.append("MAX(upload_time, modify_time)<=?")
+            args.append(int(to_ms))
+        order = {
+            "latest": "MAX(upload_time, modify_time) DESC, id DESC",
+            "oldest": "MAX(upload_time, modify_time) ASC, id DESC",
+            "name": "name COLLATE NOCASE ASC, id DESC",
+            "size": "size DESC, id DESC",
+            "uploader": "uploader_name COLLATE NOCASE ASC, id DESC",
+        }.get(sort)
+        if not order:
+            raise CliError("bad_param", "排序方式不支持。")
+        clause = " AND ".join(where)
+        with self._db() as db:
+            total = db.execute("SELECT COUNT(*) FROM group_files WHERE " + clause, args).fetchone()[0]
+            rows = db.execute(
+                "SELECT id,group_code,group_name,folder_id,folder_path,file_id,busid,name,size,uploader_qq,"
+                "uploader_name,upload_time,modify_time,downloaded_at,downloaded_path,gone,scanned_at "
+                "FROM group_files WHERE " + clause + " ORDER BY " + order + " LIMIT ? OFFSET ?",
+                args + [int(limit), int(offset)],
+            ).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["downloaded"] = bool(item["downloaded_at"])
+            item["gone"] = bool(item["gone"])
+            items.append(item)
+        return items, int(total)
+
+    def update_group_file_ref(self, file_pk: int, file_id: str, busid: int) -> None:
+        with self._db(True) as db:
+            db.execute("UPDATE group_files SET file_id=?, busid=?, gone=0 WHERE id=?",
+                       (str(file_id), int(busid), int(file_pk)))
+
+    def mark_group_file_gone(self, file_pk: int) -> None:
+        with self._db(True) as db:
+            db.execute("UPDATE group_files SET gone=1 WHERE id=?", (int(file_pk),))
+
+    def mark_group_files_gone(self, group_code: str, before_ms: int) -> int:
+        with self._db(True) as db:
+            cur = db.execute("UPDATE group_files SET gone=1 WHERE group_code=? AND scanned_at<?",
+                             (str(group_code), int(before_ms)))
+            return cur.rowcount
+
+    def set_group_file_downloaded(self, file_pk: int, path: str, when: int) -> None:
+        with self._db(True) as db:
+            db.execute("UPDATE group_files SET downloaded_at=?, downloaded_path=?, gone=0 WHERE id=?",
+                       (int(when), str(path), int(file_pk)))
+
+    def group_file_groups(self, blacklist: list[str] | None = None) -> list[dict]:
+        where = "1=1"
+        args: list = []
+        if blacklist:
+            marks, values = _marks(blacklist)
+            where += f" AND g.uploader_qq NOT IN ({marks})"
+            args.extend(values)
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT g.group_code, "
+                "(SELECT g2.group_name FROM group_files g2 WHERE g2.group_code=g.group_code "
+                " ORDER BY g2.scanned_at DESC, g2.id DESC LIMIT 1) AS group_name, "
+                "COUNT(*) AS count, SUM(CASE WHEN g.downloaded_at>0 THEN 1 ELSE 0 END) AS downloaded "
+                "FROM group_files g WHERE " + where + " GROUP BY g.group_code "
+                "ORDER BY count DESC, g.group_code", args
+            ).fetchall()
+        return [{"group_code": r["group_code"], "group_name": r["group_name"] or r["group_code"],
+                 "count": int(r["count"] or 0), "downloaded": int(r["downloaded"] or 0)} for r in rows]

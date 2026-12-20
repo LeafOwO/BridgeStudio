@@ -10,7 +10,10 @@ _PREFIX = "/api/qqcollect/"
 _GET = {
     "status": set(),
     "items": {"group", "q", "source", "model", "lora", "favorite", "bookmarked", "from", "to", "sort",
-              "limit", "offset"},
+              "limit", "offset", "special"},
+    "files": {"group", "q", "uploader", "ext", "min_size", "max_size", "from", "to", "sort", "limit",
+              "offset", "special"},
+    "files/groups": set(),
     "item": {"md5"},
     "media": {"md5", "kind"},
     "facets": {"group"},
@@ -35,11 +38,15 @@ _POST = {
     "ingest/preview": {"md5"},
     "ingest": {"md5", "targets", "positive", "negative", "model", "groups", "sampler", "size", "slug", "tags",
                "keep_original"},
+    "ingest/batch": {"md5s", "targets", "slug", "tags", "keep_original"},
     "prompts/import": {"kind", "text"},
     "prompts/delete": {"id"},
     "prompts/ingest": {"id", "targets", "positive", "negative", "model", "groups", "sampler", "size", "slug", "tags"},
     "prompts/save_extractor": {"id", "library_id"},
     "run": {"md5", "workflow", "positive", "negative", "seed_mode"},
+    "files/scan": {"group"},
+    "files/download": {"ids"},
+    "files/cancel": set(),
 }
 
 
@@ -107,6 +114,18 @@ def setup(ctx):
             from_ms=_int_query(q.get("from"), "from"), to_ms=_int_query(q.get("to"), "to"),
             sort=q.get("sort", "latest"), limit=_int_query(q.get("limit"), "limit", 48),
             offset=_int_query(q.get("offset"), "offset", 0),
+            special=_bool_query(q.get("special"), "special"),
+        )
+
+    def _files(q):
+        return service.list_group_files(
+            group=q.get("group", ""), q=q.get("q", ""), uploader=q.get("uploader", ""),
+            ext=q.get("ext", ""), min_size=_int_query(q.get("min_size"), "min_size"),
+            max_size=_int_query(q.get("max_size"), "max_size"),
+            from_ms=_int_query(q.get("from"), "from"), to_ms=_int_query(q.get("to"), "to"),
+            sort=q.get("sort", "latest"), limit=_int_query(q.get("limit"), "limit", 50),
+            offset=_int_query(q.get("offset"), "offset", 0),
+            special=_bool_query(q.get("special"), "special"),
         )
 
     def _item(q):
@@ -152,6 +171,8 @@ def setup(ctx):
         "prompt": _prompt,
         "extractor_libraries": lambda q: service.extractor_libraries(),
         "run/targets": lambda q: service.run_targets(),
+        "files": _files,
+        "files/groups": lambda q: service.group_file_groups(),
     }
     post_handlers = {
         "config": lambda b: service.save_config(b),
@@ -163,11 +184,15 @@ def setup(ctx):
         "restore": lambda b: service.restore_image(b.get("md5", "")),
         "ingest/preview": lambda b: service.ingest_preview(b.get("md5", "")),
         "ingest": lambda b: service.ingest(b),
+        "ingest/batch": lambda b: service.ingest_batch(b),
         "prompts/import": lambda b: service.candidate_import(b.get("kind", ""), b.get("text", "")),
         "prompts/delete": _prompts_delete,
         "prompts/ingest": lambda b: service.candidate_ingest(b),
         "prompts/save_extractor": _save_extractor,
         "run": lambda b: service.run_submit(b),
+        "files/scan": lambda b: service.file_scan(b),
+        "files/download": lambda b: service.start_file_download(b),
+        "files/cancel": lambda b: service.cancel_file_jobs(),
     }
     for name, allowed in _GET.items():
         ctx.register_route("GET", _PREFIX + name, guard(get_handlers[name], "GET", allowed))

@@ -5,11 +5,13 @@ import base64
 import binascii
 import hashlib
 import json
+import os
 import re
 import secrets
 import threading
 import time
 from collections import Counter, OrderedDict
+from pathlib import Path
 
 from agentbridge import plugins
 from agentbridge.output import CliError
@@ -19,6 +21,22 @@ MAX_ITEMS = 120
 MAX_MEDIA = 48 * 1024 * 1024
 MAX_RECORD = 256 * 1024
 MAX_IMAGE = 8 * 1024 * 1024
+_QQ = re.compile(r'[1-9][0-9]{0,19}')
+
+
+def _qq_list(raw, label):
+    if not isinstance(raw, list) or len(raw) > 64:
+        raise CliError('bad_param', f'{label}最多 64 个 QQ 号。')
+    out = []
+    for item in raw:
+        if isinstance(item, int) and not isinstance(item, bool):
+            item = str(item)
+        if not isinstance(item, str) or not _QQ.fullmatch(item.strip()):
+            raise CliError('bad_param', f'{label}必须是 1–20 位数字 QQ 号且首位不为 0。')
+        text = item.strip()
+        if text not in out:
+            out.append(text)
+    return out
 
 
 def _cap(name, data):
@@ -58,16 +76,18 @@ def _media(value):
     return result, raw if result.get('has_metadata') else b''
 
 
-def _summary(row):
+def _summary(row, starred=()):
     meta = row['meta']
+    sender = row.get('sender', '')
     return dict(id=row['id'], group=row['group'], created=row['created'], kind=row['kind'],
                 title=(meta.get('positive') or meta.get('model') or 'LoRA 画风')[:124],
                 reason=meta.get('reason', ''), has_image=bool(meta.get('preview_b64')),
-                has_style=bool(meta.get('groups')), source=meta.get('source', ''))
+                has_style=bool(meta.get('groups')), source=meta.get('source', ''),
+                sender=sender, starred=bool(sender and sender in starred))
 
 
 class Inbox:
-    def __init__(self, slots=None):
+    def __init__(self, slots=None, state_dir=None):
         self.slots = slots if slots is not None else threading.BoundedSemaphore(2)
         self.lock = threading.RLock()
         self.lifecycle = threading.Lock()
@@ -82,13 +102,74 @@ class Inbox:
         self.payload_bytes = 0
         self.revision = 0
         self.busy = set()
+        self.blacklist: list[str] = []
+        self.starred: list[str] = []
+        self._filters_path = Path(state_dir) / 'filters.json' if state_dir else None
+        self._load_filters()
+
+    def _load_filters(self):
+        if self._filters_path is None:
+            return
+        try:
+            raw = json.loads(self._filters_path.read_text(encoding='utf-8-sig'))
+            if not isinstance(raw, dict):
+                return
+            blacklist = _qq_list(raw.get('blacklist', []), '黑名单')
+            starred = _qq_list(raw.get('starred', []), '特别关心')
+            if set(blacklist) & set(starred):
+                return
+            self.blacklist, self.starred = blacklist, starred
+        except (OSError, ValueError, CliError):
+            pass
+
+    def _write_filters_file(self, blacklist, starred):
+        if self._filters_path is None:
+            return
+        tmp = self._filters_path.with_name(
+            f'.filters.{os.getpid()}.{threading.get_ident()}.tmp')
+        try:
+            self._filters_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps({'blacklist': blacklist, 'starred': starred},
+                                      ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+            os.replace(tmp, self._filters_path)
+        finally:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+
+    def set_filters(self, body):
+        blacklist = _qq_list(body.get('blacklist', []), '黑名单')
+        starred = _qq_list(body.get('starred', []), '特别关心')
+        if set(blacklist) & set(starred):
+            raise CliError('bad_param', '同一个 QQ 号不能同时在黑名单与特别关心中。')
+        with self.lock:
+            if self.retired:
+                raise CliError('unavailable', '插件已重新加载，请刷新。')
+            try:
+                self._write_filters_file(blacklist, starred)
+            except OSError:
+                raise CliError('unavailable', '无法保存过滤设置，请检查状态目录权限。') from None
+            self.blacklist, self.starred = blacklist, starred
+            blocked = set(blacklist)
+            removed = [uid for uid, row in self.rows.items()
+                       if row.get('sender') and row.get('sender') in blocked]
+            for uid in removed:
+                self.payload_bytes -= len(self.rows.pop(uid)['raw'])
+            self.revision += 1
+        return self.status()
 
     def status(self):
         with self.lock:
             service = self.receiver
+            blocked = set(self.blacklist)
+            pending = sum(1 for r in self.rows.values()
+                          if not (r.get('sender') and r.get('sender') in blocked))
             out = dict(running=service is not None, groups=sorted(self.groups), port=self.port,
-                       pending=len(self.rows), revision=self.revision, counts=dict(self.stats),
-                       media_bytes=self.payload_bytes, max_items=MAX_ITEMS, max_bytes=MAX_MEDIA)
+                       pending=pending, revision=self.revision, counts=dict(self.stats),
+                       media_bytes=self.payload_bytes, max_items=MAX_ITEMS, max_bytes=MAX_MEDIA,
+                       blacklist=list(self.blacklist), starred=list(self.starred))
         out['transport'] = service.stats() if service else {}
         return out
 
@@ -162,6 +243,7 @@ class Inbox:
     def receive(self, event):
         group, run = event.get('group'), event.get('run')
         key = (group, event.get('id'))
+        sender = str(event.get('sender') or '')
         with self.lock:
             if not self.run or run != self.run or group not in self.groups:
                 return {'accepted': False}
@@ -172,6 +254,9 @@ class Inbox:
             if len(self.seen) > 2048:
                 self.seen.popitem(last=False)
             self.stats['received'] += 1
+            if sender and sender in self.blacklist:
+                self.stats['blacklisted'] += 1
+                return {'accepted': False}
             if event.get('unavailable'):
                 self.stats['unavailable'] += 1
                 return {'accepted': False}
@@ -199,13 +284,17 @@ class Inbox:
         with self.lock:
             if run != self.run:
                 return {'accepted': False}
+            if sender and sender in self.blacklist:
+                self.stats['blacklisted'] += 1
+                return {'accepted': False}
             if any(r['group'] == group and r['digest'] == digest for r in self.rows.values()):
                 return self._skip(run, 'duplicate')
             if len(self.rows) >= MAX_ITEMS or self.payload_bytes + len(raw) > MAX_MEDIA:
                 return self._skip(run, 'full')
             uid = secrets.token_hex(12)
             self.rows[uid] = dict(id=uid, group=group, created=int(time.time()),
-                                  kind='image' if raw else 'text', raw=raw, digest=digest, meta=meta)
+                                  kind='image' if raw else 'text', raw=raw, digest=digest,
+                                  meta=meta, sender=sender)
             self.payload_bytes += len(raw)
             self.revision += 1
             self.stats['accepted'] += 1
@@ -220,16 +309,24 @@ class Inbox:
     def _get(self, uid):
         if not isinstance(uid, str) or uid not in self.rows:
             raise CliError('not_found', '候选已处理或已失效，请刷新列表。')
-        return self.rows[uid]
+        row = self.rows[uid]
+        sender = row.get('sender') or ''
+        if sender and sender in self.blacklist:
+            raise CliError('not_found', '候选已被黑名单过滤。')
+        return row
 
     def items(self):
         with self.lock:
-            return {'items': [_summary(r) for r in reversed(self.rows.values())], 'revision': self.revision}
+            blacklist = set(self.blacklist)
+            starred = set(self.starred)
+            rows = [r for r in reversed(self.rows.values())
+                    if not (r.get('sender') and r.get('sender') in blacklist)]
+            return {'items': [_summary(r, starred) for r in rows], 'revision': self.revision}
 
     def detail(self, uid):
         with self.lock:
             row = self._get(uid)
-            return {**_summary(row), 'meta': row['meta']}
+            return {**_summary(row, set(self.starred)), 'meta': row['meta']}
 
     def _discard(self, uid):
         self.payload_bytes -= len(self.rows.pop(uid)['raw'])

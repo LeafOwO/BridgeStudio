@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import io
 import json
 import struct
@@ -330,6 +331,147 @@ class ImageTests(unittest.TestCase):
                 release.set()
             self.assertEqual(first.result(), other.result())
             self.assertTrue(second.is_set())
+
+
+class NovelAITests(unittest.TestCase):
+    def meta(self, **extra):
+        data = {
+            "prompt": "1girl, castle, best quality",
+            "uc": "lowres, bad anatomy",
+            "steps": 28, "scale": 4.5, "seed": 123456,
+            "sampler": "k_euler_ancestral", "noise_schedule": "karras",
+            "width": 832, "height": 1216,
+            "model_name": "NovelAI Diffusion V5",
+            "v4_prompt": {"caption": {"base_caption": "1girl, castle, best quality",
+                                      "char_captions": [{"char_caption": "artist:test, solo"}]}},
+            "v4_negative_prompt": {"caption": {"base_caption": "lowres, bad anatomy"}},
+        }
+        data.update(extra)
+        return data
+
+    def test_nai_comment_metadata_and_import_fields(self):
+        meta = self.meta()
+        fields = [
+            chunk(b'tEXt', b'Title\0NovelAI generated image'),
+            chunk(b'tEXt', b'Software\0NovelAI'),
+            chunk(b'tEXt', b'Comment\0' + json.dumps(meta).encode()),
+            chunk(b'tEXt', b'Description\0plain prompt'),
+        ]
+        result = inspect_media(image_payload(png(*fields, size=(832, 1216))))
+        self.assertTrue(result['has_metadata'] and result['matched'])
+        self.assertEqual(result['source'], 'novelai')
+        self.assertEqual(result['reason'], 'NovelAI V5 绘图元数据')
+        self.assertEqual(result['model'], 'NovelAI Diffusion V5')
+        self.assertEqual(result['size'], [832, 1216])
+        self.assertEqual(result['positive'], '1girl, castle, best quality\nartist:test, solo')
+        self.assertEqual(result['negative'], 'lowres, bad anatomy')
+        self.assertEqual(result['sampler'],
+                         {'steps': 28, 'cfg': 4.5, 'sampler': 'k_euler_ancestral',
+                          'scheduler': 'karras', 'seed': 123456, 'seed_text': '123456'})
+        self.assertEqual(result['groups'], [])
+        self.assertTrue(result['preview_b64'])
+
+    def test_nai_itxt_and_stealth_pngcomp(self):
+        meta = self.meta()
+        payload = json.dumps(meta).encode()
+        itxt = chunk(b'iTXt', b'Comment\0\1\0\0\0' + zlib.compress(payload))
+        result = inspect_media(image_payload(png(itxt, size=(830, 1210))))
+        self.assertEqual(result['source'], 'novelai')
+        self.assertEqual(result['positive'], '1girl, castle, best quality\nartist:test, solo')
+        blob = gzip.compress(payload)
+        bits = []
+        for byte in b'stealth_pngcomp':
+            for shift in range(7, -1, -1):
+                bits.append((byte >> shift) & 1)
+        for byte in len(blob).to_bytes(4, 'big'):
+            for shift in range(7, -1, -1):
+                bits.append((byte >> shift) & 1)
+        for byte in blob:
+            for shift in range(7, -1, -1):
+                bits.append((byte >> shift) & 1)
+        width = 512
+        height = (len(bits) + width - 1) // width
+        raw = bytearray()
+        for y in range(height):
+            raw.append(0)
+            for x in range(width):
+                idx = y * width + x
+                bit = bits[idx] if idx < len(bits) else 0
+                raw.extend((0, 0, 0, 254 + bit))
+        stealth_png = (b'\x89PNG\r\n\x1a\n'
+                       + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 6, 0, 0, 0))
+                       + chunk(b'IDAT', zlib.compress(bytes(raw))) + chunk(b'IEND', b''))
+        result = inspect_media(image_payload(stealth_png))
+        self.assertTrue(result['has_metadata'] and result['matched'])
+        self.assertEqual(result['source'], 'novelai')
+        self.assertEqual(result['positive'], '1girl, castle, best quality\nartist:test, solo')
+        self.assertEqual(result['sampler']['seed'], 123456)
+        self.assertEqual(result['size'], [832, 1216])
+        plain = png(data=zlib.compress((b'\0' + b'\x80' * 320) * 120))
+        self.assertEqual(inspect_media(image_payload(plain))['source'], 'none')
+
+    def test_nai_lora_weights_and_bounds(self):
+        meta = self.meta(lora_unet_weights={"style.safetensors": 0.7, "off.safetensors": 0},
+                         lora_clip_weights={"style.safetensors": 0.3})
+        result = inspect_media(image_payload(png(chunk(b'tEXt', b'Comment\0' + json.dumps(meta).encode()),
+                                                 size=(832, 1216))))
+        self.assertEqual(result['source'], 'novelai')
+        self.assertEqual(result['groups'], [{'loras': [
+            {'name': 'style.safetensors', 'model_weight': 0.7, 'clip_weight': 0.3, 'active': True},
+            {'name': 'off.safetensors', 'model_weight': 0.0, 'clip_weight': 0.0, 'active': False},
+        ]}])
+        bad = self.meta(lora_unet_weights={"bad.safetensors": "nan"},
+                        lora_clip_weights={"onlyclip.safetensors": 0.4})
+        result = inspect_media(image_payload(png(chunk(b'tEXt', b'Comment\0' + json.dumps(bad).encode()),
+                                                 size=(832, 1216))))
+        self.assertEqual(result['source'], 'novelai')
+        self.assertEqual(result['groups'], [{'loras': [
+            {'name': 'onlyclip.safetensors', 'model_weight': 0.4, 'clip_weight': 0.4, 'active': True},
+        ]}])
+        huge = self.meta(prompt='x' * 20000,
+                         v4_prompt={"caption": {"base_caption": 'x' * 20000, "char_captions": []}})
+        result = inspect_media(image_payload(png(chunk(b'tEXt', b'Comment\0' + json.dumps(huge).encode()),
+                                                 size=(832, 1216))))
+        self.assertEqual(len(result['positive']), 16384)
+
+    def test_nai_empty_v4_negative_falls_back_to_uc(self):
+        meta = self.meta(v4_negative_prompt={"caption": {"base_caption": "   ", "char_captions": []}},
+                         uc='fallback negative words')
+        result = inspect_media(image_payload(png(chunk(b'tEXt', b'Comment\0' + json.dumps(meta).encode()),
+                                                 size=(832, 1216))))
+        self.assertEqual(result['source'], 'novelai')
+        self.assertEqual(result['negative'], 'fallback negative words')
+
+    def test_nai_rgb_stealth_rgbcomp(self):
+        meta = self.meta()
+        blob = gzip.compress(json.dumps(meta).encode())
+        bits = []
+        for byte in b'stealth_rgbcomp':
+            for shift in range(7, -1, -1):
+                bits.append((byte >> shift) & 1)
+        for byte in len(blob).to_bytes(4, 'big'):
+            for shift in range(7, -1, -1):
+                bits.append((byte >> shift) & 1)
+        for byte in blob:
+            for shift in range(7, -1, -1):
+                bits.append((byte >> shift) & 1)
+        width = 128
+        height = (len(bits) + width * 3 - 1) // (width * 3)
+        raw = bytearray()
+        index = 0
+        for _ in range(height):
+            raw.append(0)
+            for _ in range(width * 3):
+                raw.append(bits[index] if index < len(bits) else 0)
+                index += 1
+        rgb_png = (b'\x89PNG\r\n\x1a\n'
+                   + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+                   + chunk(b'IDAT', zlib.compress(bytes(raw))) + chunk(b'IEND', b''))
+        result = inspect_media(image_payload(rgb_png))
+        self.assertTrue(result['has_metadata'] and result['matched'])
+        self.assertEqual(result['source'], 'novelai')
+        self.assertEqual(result['positive'], '1girl, castle, best quality\nartist:test, solo')
+        self.assertEqual(result['sampler']['seed'], 123456)
 
 
 if __name__ == '__main__':

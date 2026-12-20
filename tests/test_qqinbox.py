@@ -25,7 +25,7 @@ HOST = '127.0.0.1'
 GROUP = '12345678'
 PREFIX = '/api/qqinbox/'
 GET = {'status', 'items', 'libraries'}
-POST = {'start', 'stop', 'detail', 'inspect', 'approve', 'discard', 'clear'}
+POST = {'start', 'stop', 'detail', 'inspect', 'approve', 'discard', 'clear', 'filters'}
 
 
 def setUpModule():
@@ -247,6 +247,52 @@ class InboxTests(Isolated):
         self.assertEqual(invoke(self.api['clear'], {'confirm': True})['pending'], 0)
         self.assertGreater(invoke(self.api['items'])['revision'], listing['revision'])
         self.write.assert_not_called()
+
+    def test_blacklist_and_starred_filters(self):
+        status = invoke(self.api['filters'], {'blacklist': ['12345'], 'starred': ['67890']})
+        self.assertEqual(status['blacklist'], ['12345'])
+        self.assertEqual(status['starred'], ['67890'])
+        for bad in ({'blacklist': ['0123']}, {'blacklist': ['abc']}, {'starred': ['12345'] * 65},
+                    {'blacklist': ['12345'], 'starred': ['12345']}, {'unknown': []}):
+            with self.subTest(bad=bad), self.error('bad_param'):
+                invoke(self.api['filters'], bad)
+        run = self.start()
+        blocked = dict(group=GROUP, run=run, id='1:0', sender='12345', image_b64='YWJj')
+        self.assertEqual(wire(self.settings, '/v1/event', blocked), {'accepted': False})
+        self.inspect.assert_not_called()
+        c1 = self.enqueue(run, 2, sender='67890', image_b64='YWJj')
+        c2 = self.enqueue(run, 3, sender='99999', image_b64='ZGVm')
+        by_id = {row['id']: row for row in invoke(self.api['items'])['items']}
+        self.assertTrue(by_id[c1]['starred'])
+        self.assertEqual(by_id[c1]['sender'], '67890')
+        self.assertFalse(by_id[c2]['starred'])
+        self.assertEqual(by_id[c2]['sender'], '99999')
+        detail = invoke(self.api['detail'], {'id': c1})
+        self.assertEqual(detail['sender'], '67890')
+        self.assertTrue(detail['starred'])
+        before = invoke(self.api['status'])
+        self.assertEqual((before['pending'], before['media_bytes']), (2, 6))
+        # 先接收后加黑名单：隐藏行立即移除并释放容量/原图字节，detail/approve 也不可访问
+        invoke(self.api['filters'], {'blacklist': ['99999'], 'starred': ['67890']})
+        after = invoke(self.api['status'])
+        self.assertEqual((after['pending'], after['media_bytes']), (1, 3))
+        self.assertEqual([row['id'] for row in invoke(self.api['items'])['items']], [c1])
+        with self.error('not_found'):
+            invoke(self.api['detail'], {'id': c2})
+        with self.error('not_found'):
+            invoke(self.api['approve'], dict(id=c2, confirm=True, targets=['prompts'], positive='x'))
+        with tempfile.TemporaryDirectory(dir=ROOT / 'tests', prefix='qa-qqinbox-filters-') as tmp:
+            box = self.module.Inbox(state_dir=Path(tmp))
+            box.set_filters({'blacklist': ['12345'], 'starred': ['67890']})
+            again = self.module.Inbox(state_dir=Path(tmp))
+            self.assertEqual((again.blacklist, again.starred), (['12345'], ['67890']))
+        with tempfile.TemporaryDirectory(dir=ROOT / 'tests', prefix='qa-qqinbox-badfilter-') as tmp:
+            blocker = Path(tmp) / 'not-a-dir'
+            blocker.write_text('x', encoding='utf-8')
+            box = self.module.Inbox(state_dir=blocker)
+            with self.error('unavailable'):
+                box.set_filters({'blacklist': ['12345'], 'starred': []})
+            self.assertEqual((box.blacklist, box.starred), ([], []))
 
     def test_late_inspection_cannot_enter_a_new_generation(self):
         box = self.controller()

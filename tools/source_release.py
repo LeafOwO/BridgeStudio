@@ -57,7 +57,7 @@ GROUPS = {
     'plugins/previz/data': 'projections.json poses.json views.json scenes.json modules.json render_modes.json sample_spec.json',
     'plugins/previz/static': 'index.html app.css projections.js engine.js app.js headless.html headless.js',
     'plugins/qqcollect': 'README.md',
-    'plugins/qqcollect/qqcollect_core': '__init__.py config.py store.py qce.py textscan.py service.py integration.py thumbs.py',
+    'plugins/qqcollect/qqcollect_core': '__init__.py config.py store.py qce.py textscan.py service.py integration.py thumbs.py groupfiles.py',
     'plugins/qqcollect/static': 'index.html app.css app.js logic.js',
     'plugins/tag_library': 'README.md',
     'plugins/tag_library/tag_library_core': '__init__.py errors.py taxonomy.py text.py db.py query.py decisions.py importers.py anima.py service.py',

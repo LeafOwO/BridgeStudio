@@ -99,6 +99,8 @@ def _png_field(kind, body, remaining):
 
 def _checked_png(raw):
     """校验完整块链，包括 IDAT 后的块。下游只看像素块和白名单明文 tEXt。"""
+    keep = (b'prompt', b'workflow', b'parameters', b'Comment', b'Description',
+            b'Software', b'Source', b'Title')
     clean = bytearray(raw[:8])
     fields = {}
     offset, remaining = 8, _MAX_METADATA
@@ -113,7 +115,7 @@ def _checked_png(raw):
         if kind in (b'tEXt', b'iTXt', b'zTXt', b'iCCP'):
             key, body, used = _png_field(kind, raw[offset + 8:end], remaining)
             remaining -= used
-            if kind != b'iCCP' and key in (b'prompt', b'workflow', b'parameters') and body:
+            if kind != b'iCCP' and key in keep and body:
                 fields[key] = body
         elif kind == b'IEND':
             _check(seen_data and length == 0 and end + 4 == len(raw))
@@ -228,12 +230,18 @@ def _image(encoded):
         _check(len(comment) <= _MAX_METADATA, '绘图元数据超过 2 MiB。')
         _check_numeric_runs(comment)
     parsed = metadata.parse_bytes(raw)
-    if parsed['ok'] and parsed['source'] in ('a1111', 'comfyui'):
+    if parsed['ok'] and parsed['source'] in ('a1111', 'comfyui', 'novelai'):
         positive, negative = _string(parsed['positive']), _string(parsed['negative'])
         groups = _groups(parsed['groups']) or _tag_groups(positive)
+        if parsed['source'] == 'novelai':
+            if positive or negative or groups:
+                model = str((parsed.get('model') or {}).get('unet') or '')
+                label = 'NovelAI V5' if 'V5' in model else ('NovelAI V4' if 'V4' in model else 'NovelAI')
+                return _result('novelai', label + ' 绘图元数据', positive=positive,
+                               negative=negative, groups=groups, parsed=parsed, preview=preview)
         # 有效 LoRA 本身就是绘图信息；仅 A1111 的普通正文需要额外采样证据。
-        if groups or ((positive or negative) and
-                      (parsed['source'] == 'comfyui' or _has_sampling_fields(parsed['sampler']))):
+        elif groups or ((positive or negative) and
+                        (parsed['source'] == 'comfyui' or _has_sampling_fields(parsed['sampler']))):
             label = 'A1111' if parsed['source'] == 'a1111' else 'ComfyUI'
             return _result(parsed['source'], label + ' 绘图元数据', positive=positive, negative=negative,
                            groups=groups, parsed=parsed, preview=preview)

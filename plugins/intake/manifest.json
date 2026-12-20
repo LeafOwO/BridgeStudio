@@ -1,7 +1,7 @@
 {
   "id": "intake",
   "name": "画风档案库",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "api": 2,
   "min_framework_version": "0.18.0",
   "description": "画风档案库（intake）：图片元数据解析、多库入库（自定义增删改/默认库/跨库去重）+ 画风/提示词浏览复制 + 推送到 ComfyUI 节点；含面板/生图/独立运行",

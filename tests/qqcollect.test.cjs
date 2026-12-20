@@ -74,6 +74,30 @@ test('group and keyword parsing are bounded and deduplicated', () => {
 });
 
 
+test('jobEnded detects running to terminal transitions', () => {
+  assert.equal(L.jobEnded('running', 'done'), true);
+  assert.equal(L.jobEnded('running', 'error'), true);
+  assert.equal(L.jobEnded('cancelling', 'cancelled'), true);
+  assert.equal(L.jobEnded('running', 'running'), false);
+  assert.equal(L.jobEnded('running', 'cancelling'), false);
+  assert.equal(L.jobEnded('done', 'running'), false);
+  assert.equal(L.jobEnded(null, 'done'), false);
+  assert.equal(L.jobEnded('running', null), false);
+  assert.equal(L.jobTerminal('done'), true);
+  assert.equal(L.jobTerminal('error'), true);
+  assert.equal(L.jobTerminal('cancelled'), true);
+  assert.equal(L.jobTerminal('running'), false);
+  assert.equal(L.jobTerminal('idle'), false);
+  assert.equal(L.jobTerminal(undefined), false);
+});
+
+test('parseQQList accepts numeric QQ values and deduplicates', () => {
+  assert.deepEqual(L.parseQQList('12345，87654321 12345\n10000;abc;01234'), ['12345', '87654321', '10000']);
+  assert.deepEqual(L.parseQQList('7 12345678901234567890'), ['7', '12345678901234567890']);
+  assert.deepEqual(L.parseQQList(''), []);
+  assert.equal(L.parseQQList(Array.from({length: 80}, (_, i) => String(10000 + i)).join(',')).length, 64);
+});
+
 test('joinRecipes keeps full prompt, negative, sampler and lora weights', () => {
   const long = 'p'.repeat(250);
   const a = { positive: long, negative: 'neg-word', model: 'm',

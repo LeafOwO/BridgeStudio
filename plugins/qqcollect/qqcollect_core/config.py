@@ -15,6 +15,8 @@ DEFAULTS = {
     "onebot_url": "http://127.0.0.1:3000",
     "qce_token_file": "~/.qq-chat-exporter/security.json",
     "groups": [],
+    "blacklist": [],
+    "starred": [],
     "auto_enabled": False,
     "auto_interval_minutes": 30,
     "collect_workflows": True,
@@ -24,6 +26,7 @@ DEFAULTS = {
 }
 
 _GROUP_CODE = re.compile(r"[1-9][0-9]{0,19}")
+_QQ_CODE = re.compile(r"[1-9][0-9]{0,19}")
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _KEYS = set(DEFAULTS)
 _LOCK = threading.Lock()
@@ -100,6 +103,21 @@ def clean_groups(raw) -> list[dict]:
     return out
 
 
+def clean_qq_list(raw, label: str) -> list[str]:
+    if not isinstance(raw, list) or len(raw) > 64:
+        raise _bad(f"{label}最多 64 个 QQ 号。")
+    out = []
+    for item in raw:
+        if isinstance(item, int) and not isinstance(item, bool):
+            item = str(item)
+        if not isinstance(item, str) or not _QQ_CODE.fullmatch(item.strip()):
+            raise _bad(f"{label}必须是 1–20 位数字 QQ 号且首位不为 0。")
+        text = item.strip()
+        if text not in out:
+            out.append(text)
+    return out
+
+
 def clean_keywords(raw) -> list[str]:
     if not isinstance(raw, list) or len(raw) > 20:
         raise _bad("提示词关键词最多 20 个。")
@@ -139,11 +157,17 @@ def validate(values: dict, current: dict | None = None) -> dict:
     if current:
         base.update({k: current[k] for k in _KEYS if k in current})
     merged = {**base, **values}
+    blacklist = clean_qq_list(merged.get("blacklist"), "黑名单")
+    starred = clean_qq_list(merged.get("starred"), "特别关心")
+    if set(blacklist) & set(starred):
+        raise _bad("同一个 QQ 号不能同时在黑名单与特别关心中。")
     out = {
         "qce_url": clean_url(merged.get("qce_url"), "QCE 地址"),
         "onebot_url": clean_url(merged.get("onebot_url"), "OneBot 地址"),
         "qce_token_file": clean_token_file(merged.get("qce_token_file")),
         "groups": clean_groups(merged.get("groups")),
+        "blacklist": blacklist,
+        "starred": starred,
         "auto_enabled": _clean_bool(merged.get("auto_enabled"), "自动增量"),
         "auto_interval_minutes": _clean_interval(merged.get("auto_interval_minutes")),
         "collect_workflows": _clean_bool(merged.get("collect_workflows"), "收集工作流"),

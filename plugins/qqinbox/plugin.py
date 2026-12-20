@@ -5,7 +5,7 @@ from .inbox import Inbox, _cap
 
 
 def setup(ctx):
-    box = Inbox(ctx.shared_limiter(2))
+    box = Inbox(ctx.shared_limiter(2), ctx.state_dir('qqinbox'))
     ctx.register_retire(box.retire)
     ctx.register_static('/plugin/qqinbox', 'static')
     ctx.register_panel(dict(id='qqinbox', title='群聊采集箱 · AstrBot 版', icon='▤', url='/plugin/qqinbox/', order=27))
@@ -40,6 +40,7 @@ def setup(ctx):
     route('status', box.status)
     route('items', box.items)
     route('libraries', lambda: _cap('libraries', {}))
+    route('filters', box.set_filters, {'blacklist', 'starred'})
     route('start', start, {'groups', 'secret', 'port'})
     route('stop', lambda body: box.stop(), set())
     route('detail', lambda body: box.detail(body.get('id')), {'id'})

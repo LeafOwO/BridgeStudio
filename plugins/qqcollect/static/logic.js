@@ -177,11 +177,30 @@
     return String(name || '').replace(/\x1f/g, '');
   }
 
+  function parseQQList(text) {
+    var out = [];
+    String(text || '').split(/[,，、;；\s]+/).forEach(function (part) {
+      var value = part.trim();
+      if (value && /^[1-9][0-9]{0,19}$/.test(value) && out.indexOf(value) < 0) out.push(value);
+    });
+    return out.slice(0, 64);
+  }
+
+  function jobEnded(previous, next) {
+    var active = { running: true, cancelling: true };
+    return !!(previous && active[previous] && next && !active[next]);
+  }
+
+  function jobTerminal(state) {
+    return state === 'done' || state === 'error' || state === 'cancelled';
+  }
+
   var exported = {
     formatTime: formatTime, formatSize: formatSize, shortModel: shortModel, normWeight: normWeight,
     loraLine: loraLine, flattenLoras: flattenLoras, recipeLines: recipeLines, recipeText: recipeText, joinRecipes: joinRecipes,
     loraTagsText: loraTagsText, jaccard: jaccard, itemLoraNames: itemLoraNames, similarItems: similarItems,
     parseGroups: parseGroups, parseKeywords: parseKeywords, pageCount: pageCount, escapeLoraName: escapeLoraName,
+    parseQQList: parseQQList, jobEnded: jobEnded, jobTerminal: jobTerminal,
   };
   if (root) root.QQCollectLogic = exported;
   if (typeof module !== 'undefined' && module.exports) module.exports = exported;

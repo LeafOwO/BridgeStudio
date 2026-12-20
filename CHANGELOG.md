@@ -1,5 +1,17 @@
 # 版本变更
 
+## 0.21.6（实验版）
+
+- **群聊采集器 · 独立版（`qqcollect` 1.1.0，试验版）**：
+  - 按真实用户反馈修复：新增「批量入库」（`POST /api/qqcollect/ingest/batch`，1–40 张/次，逐张复核、共享目标库/slug/标签、个别失败不拦截其余；完成自动刷新图库）；采集任务从运行变为完成后自动重载当前图库/列表；README 更正 QCE 上游链接为 `shuakami/qq-chat-exporter` 并补充 NapCat 插件安装说明、`startTime/endTime` 毫秒单位、登录账号须在群、桌面 QQ/NapCat 互斥与换号配置。
+  - QCE / OneBot 报错诊断：读取 HTTP 错误响应并展示 `result`/短消息（脱敏）；`result=-2` 直接失败并提示确认登录账号在目标群，`result=2004007` 提示窗口/毫秒问题；OneBot 取 rkey 失败在日志显示 retcode 原因。
+  - 新增配置 `blacklist`（黑名单 QQ）与 `starred`（特别关心 QQ）；采集时跳过黑名单发送者的图片与文本候选，查询层隐藏已有黑名单数据（图库/收藏/书签/配方/统计/待删/候选）；图库新增「特别关心」页，卡片与详情显示发送者 QQ 与特别关心标记；兼容旧数据库自动补 `sender_qq` 列。
+  - 新增「群文件」页（迁移自本机 qq-group-files）：通过 NapCat 扩展接口递归扫描群文件（深度 5、`file_count=1000`，每群上限 2000 目录/20000 文件）、搜索/筛选（群/上传者/扩展名/大小/时间）/排序/分页；后台下载所选（≤20 个/次，单文件 2 GiB、单批 8 GiB 上限，`.part` 断点续传、下载链接过期重取、`file_id` 失效重列目录、同名另存，保存到状态目录 `group_files/`，支持取消任务）；重新扫描未再出现的文件标记为已失效；群文件同样受黑名单隐藏与按上传者特别关心筛选。
+  - 元数据/收集支持 NovelAI V4/V5：PNG `Comment` JSON、iTXt/压缩块与 `stealth_pnginfo` / `stealth_pngcomp` 最低位隐藏元数据；前缀筛查识别 stealth 签名，并对 IDAT 之后的文本块做尾部探测补偿；解析提示词、负向词、角色提示词、模型、步数/CFG/采样器/调度器/种子、尺寸与 LoRA 权重，可快捷入库、批量入库与一键跑图。黑名单同时作用于直接接口（详情/媒体/入库/候选/跑图/删除/恢复）与标注深链。
+- **群聊采集器 · AstrBot 插件版（`qqinbox` 1.1.0）**：AstrBot 适配器 1.1.0 在签名事件附带数字 `sender`（发送者 QQ），接收端校验格式；支持黑名单 QQ（接收时拒绝并隐藏已有待审行）与特别关心 QQ（★ 标记、只看特别关心筛选），过滤设置持久化 `.state/qqinbox/filters.json`；同样支持 NovelAI V4/V5 元数据复核入库。
+- **画风档案库（`intake` 1.9.0）**：元数据解析新增 NovelAI V4/V5（`Comment`/iTXt/`stealth_pnginfo`/`stealth_pngcomp`，含角色提示词与 LoRA 权重）；PNG 安全检查白名单保留 NAI 文本块；来源标签显示 NovelAI；扫描入库/生成配方等路径无需额外改动即可使用。
+- 测试与文档：新增/更新批量入库、采集完成自动刷新逻辑、黑名单/特别关心、QCE 错误诊断、群文件扫描/下载/file_id 刷新、NovelAI tEXt/iTXt/stealth/角色提示词/LoRA、AstrBot sender 与过滤持久化回归；完整离线回归 731 Python / 203 JS / 52 语法，0 跳过；README/FOR_AI/docs/插件说明与离线手册同步。
+
 ## 0.21.5（实验版）
 
 - **新增「群聊采集器 · 独立版」插件（`qqcollect` 1.0.0，试验版）**：不依赖 AstrBot，直接读取本机 QCE 只读消息接口与 OneBot 图片 rkey；按群维护增量游标（首次从本月 1 日起，之后重叠 2 分钟续收），支持手动（增量/最近 N 天/本月全量/重查）与定时轮询；跳过表情包与长边 ≤768 小图，128 KiB 前缀筛查后下载，经 `intake.asset.inspect` 复核只保留带 ComfyUI / A1111 生成元数据的原图；任务窗口拉取失败或取消时不推进游标。新增面板 `/plugin/qqcollect/`：图库搜索/筛选/排序/分页/灯箱/配方面板与复制/相似配方/收藏书签/批量/待删恢复/NSFW 遮罩；收集并查看/复制/下载图片内嵌工作流与文本消息工作流 JSON、零散提示词候选（`collect_prompts` 默认关，可通过 `intake` 文本识别或关键词触发）；与 `intake`（快捷入库，含 LoRA 栈/采样/尺寸透传与原图保留选项）、`annotations`（新增来源类型 `qqcollect`，收藏单向镜像）、`run`（一键跑图仅映射默认变体活跃字段与种子）和 `extractor`（保存提示词候选）可选联动。QCE / OneBot 与 QQ 图片请求使用直连、禁代理、禁重定向的客户端；状态数据在 `.state/qqcollect/`，token 只存文件路径。只收录 ComfyUI / A1111，不移植 SwarmUI / NovelAI 解析；不接实时事件、不下载群文件、不迁移旧分享版数据；未在本机实跑真实 QCE/OneBot（离线模拟测试）。插件总数 29（13 核心 + 16 扩展），README/FOR_AI/docs/注释与离线手册同步。

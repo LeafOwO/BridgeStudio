@@ -281,7 +281,8 @@ class StudioBridge:
             if group not in self._groups:
                 return False
             sender, own = event.get_sender_id(), event.get_self_id()
-            if not sender or not own or str(sender) == str(own):
+            if (not sender or not own or str(sender) == str(own)
+                    or not re.fullmatch(r"[1-9][0-9]{0,19}", str(sender))):
                 return False
             number = event.message_obj.message_id
             if type(number) not in (int, str) or not re.fullmatch(r"[!-~]{1,126}", str(number)):
@@ -294,7 +295,8 @@ class StudioBridge:
         if self.pending >= 2:
             self.stats["dropped"] += 1
             return False
-        task = asyncio.get_running_loop().create_task(self._deliver(event, group, str(number)))
+        task = asyncio.get_running_loop().create_task(
+            self._deliver(event, group, str(number), str(sender)))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return True
@@ -313,7 +315,7 @@ class StudioBridge:
             timer.cancel()
             post.abort()
 
-    async def _deliver(self, event, group, number):
+    async def _deliver(self, event, group, number, sender):
         try:
             reply = await self._post(PERMIT, {"group": group, "challenge": secrets.token_hex(16)})
             if not reply or reply[0] in self._nonces:
@@ -325,13 +327,13 @@ class StudioBridge:
             if text is None:
                 self.stats["oversize_text"] += 1
             if text and text.strip():
-                await self._event(group, run, number + ":0", {"text": text})
+                await self._event(group, run, number + ":0", {"text": text}, sender)
             for index, image in enumerate(images, 1):
                 packet = await asyncio.get_running_loop().run_in_executor(
                     self._pool, _image_packet, image, self._root)
                 if "unavailable" in packet:
                     self.stats["unavailable"] += 1
-                await self._event(group, run, f"{number}:{index}", packet)
+                await self._event(group, run, f"{number}:{index}", packet, sender)
                 del packet
         except (OSError, http.client.HTTPException):
             self._retry_at = time.monotonic() + 3
@@ -340,8 +342,9 @@ class StudioBridge:
             # Never send exceptions containing paths, event data or peer responses to the logger.
             self.stats["invalid"] += 1
 
-    async def _event(self, group, run, segment, packet):
-        ok = await self._post(EVENT, {"group": group, "run": run, "id": segment, **packet})
+    async def _event(self, group, run, segment, packet, sender):
+        ok = await self._post(EVENT, {"group": group, "run": run, "id": segment,
+                                      "sender": sender, **packet})
         self.stats["sent" if ok else "rejected"] += 1
 
     async def close(self):

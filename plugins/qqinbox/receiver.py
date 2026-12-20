@@ -129,9 +129,13 @@ def _unique_object(pairs):
 
 
 def _validate_event(data):
-    fields = data.keys() - {'group', 'run', 'id'}
+    fields = data.keys() - {'group', 'run', 'id', 'sender'}
     msg_id = data.get('id')
     if not isinstance(msg_id, str) or not 1 <= len(msg_id) <= 128 or len(fields) != 1:
+        raise _Reject(400)
+    sender = data.get('sender')
+    if sender is not None and (not isinstance(sender, str)
+                               or not re.fullmatch(r'[1-9][0-9]{0,19}', sender)):
         raise _Reject(400)
     msg_id.encode('utf-8')  # Exclude lone surrogates from escaped JSON strings.
     field = fields.pop()

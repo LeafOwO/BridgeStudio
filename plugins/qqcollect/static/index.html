@@ -40,11 +40,13 @@
     <button type="button" data-tab="gallery" class="on">图库</button>
     <button type="button" data-tab="favorites">收藏</button>
     <button type="button" data-tab="bookmarks">书签</button>
+    <button type="button" data-tab="starred">特别关心</button>
     <button type="button" data-tab="prompts">提示词</button>
     <button type="button" data-tab="workflows">工作流</button>
     <button type="button" data-tab="recipes">配方</button>
     <button type="button" data-tab="stats">统计</button>
     <button type="button" data-tab="trash">待删 <span id="trashCount" class="muted"></span></button>
+    <button type="button" data-tab="files">群文件</button>
   </nav>
 
   <section id="viewGallery" class="view">
@@ -72,6 +74,7 @@
       <button id="batchBmOn" type="button">加书签</button>
       <button id="batchBmOff" type="button">取消书签</button>
       <button id="batchCopy" type="button">复制配方</button>
+      <button id="batchIngest" type="button" class="accent">批量入库</button>
       <button id="batchDelete" type="button" class="danger">移入待删</button>
       <button id="batchExit" type="button">退出批量</button>
     </div>
@@ -120,6 +123,28 @@
     <div class="toolbar"><span class="muted">移入待删箱的图片可恢复；原图文件保存在状态目录的 trash 下。</span><button id="trashRefresh" type="button">刷新</button></div>
     <div id="trashList" class="cards"></div>
   </section>
+
+  <section id="viewFiles" class="view" hidden>
+    <div class="toolbar">
+      <select id="fileGroupFilter" aria-label="群文件按群筛选"><option value="">全部群</option></select>
+      <input id="fileSearch" type="search" placeholder="搜索文件名 / 目录 / 上传者 / 群名" aria-label="搜索群文件">
+      <input id="fileExt" type="text" placeholder="扩展名（如 pdf）" aria-label="扩展名">
+      <input id="fileMinMb" type="number" min="0" step="0.1" placeholder="最小 MB" aria-label="最小大小 MB">
+      <input id="fileMaxMb" type="number" min="0" step="0.1" placeholder="最大 MB" aria-label="最大大小 MB">
+      <select id="fileSort" aria-label="群文件排序">
+        <option value="latest">最新优先</option><option value="oldest">最早优先</option>
+        <option value="name">按文件名</option><option value="size">按大小</option><option value="uploader">按上传者</option>
+      </select>
+      <label class="check"><input id="fileSpecial" type="checkbox"> 只看特别关心</label>
+      <button id="fileScanBtn" type="button">扫描群文件</button>
+      <button id="fileDownloadBtn" type="button" class="accent">下载所选</button>
+      <button id="fileCancelBtn" type="button" disabled>取消任务</button>
+      <button id="fileRefreshBtn" type="button">刷新</button>
+    </div>
+    <div id="fileStatus" class="muted" role="status"></div>
+    <div id="fileList" class="cards"></div>
+    <div class="pager"><button id="filePrevBtn" type="button">上一页</button><span id="filePageInfo" class="muted"></span><button id="fileNextBtn" type="button">下一页</button></div>
+  </section>
 </main>
 
 <dialog id="lightbox" class="lb">
@@ -150,6 +175,8 @@
     <label class="check"><input id="cfgCollectWorkflows" type="checkbox"> 收集工作流（图片内嵌 + 文本 JSON）</label>
     <label class="check"><input id="cfgCollectPrompts" type="checkbox"> 收集零散提示词（调用 intake 文本识别）</label>
     <label class="wide">提示词关键词（逗号分隔，文本以「关键词:」开头时强制收录） <input id="cfgKeywords" type="text"></label>
+    <label class="wide">黑名单 QQ（逗号分隔；这些 QQ 发的图片不进面板展示） <input id="cfgBlacklist" type="text" placeholder="例如 12345678，87654321"></label>
+    <label class="wide">特别关心 QQ（逗号分隔；图库有「特别关心」页，群文件可按上传者筛选） <input id="cfgStarred" type="text" placeholder="例如 12345678"></label>
     <label class="wide">一键跑图默认工作流 <select id="cfgRunWorkflow"><option value="">（未选择）</option></select></label>
   </div>
   <div class="row"><strong>QQ 群</strong><button id="addGroupBtn" type="button">＋ 添加群</button></div>
@@ -173,6 +200,19 @@
   </div>
   <p id="ingestStatus" class="muted" role="status"></p>
   <div class="dlg-actions"><button id="ingestConfirm" type="button" class="accent">确认入库</button><button id="ingestClose" type="button">取消</button></div>
+</dialog>
+
+<dialog id="batchIngestDialog" class="dlg">
+  <h2>批量快捷入库</h2>
+  <p class="muted">对选中的图片逐张复核生成元数据并入库；共享目标库、画风名与标签，提示词 / 底模 / LoRA 使用每张图片各自的元数据。</p>
+  <div class="form-grid">
+    <label class="wide">画风名（slug，可留空） <input id="batchIngestSlug" type="text"></label>
+    <label class="wide">标签（逗号分隔，可留空） <input id="batchIngestTags" type="text"></label>
+    <div class="wide" id="batchIngestTargets"></div>
+    <label class="check"><input id="batchIngestKeep" type="checkbox" checked> 同时保存原图（intake 复核有生成数据时）</label>
+  </div>
+  <p id="batchIngestStatus" class="muted" role="status"></p>
+  <div class="dlg-actions"><button id="batchIngestConfirm" type="button" class="accent">确认入库</button><button id="batchIngestClose" type="button">取消</button></div>
 </dialog>
 
 <dialog id="runDialog" class="dlg">

@@ -202,7 +202,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(raw), int(headers["Content-Length"]))
             if index:
                 packet = {"text": "红花\n叶"} if index == 1 else {"image_b64": B64}
-                self.assertEqual(data, {"group": GROUP, "run": RUN, "id": "7" * 126 + f":{index-1}", **packet})
+                self.assertEqual(data, {"group": GROUP, "run": RUN, "sender": "20", "id": "7" * 126 + f":{index-1}", **packet})
         self.assertEqual(self.client.stats, {"sent": 3})
 
     async def test_skip_before_admission(self):
@@ -306,7 +306,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(packets), 4)
         self.assertEqual(len(packets[0]["text"]), 16384)
         for i in (1, 2):
-            self.assertEqual(packets[i], dict(group=GROUP, run=RUN, id=f"301:{i}", unavailable=True))
+            self.assertEqual(packets[i], dict(group=GROUP, run=RUN, sender="20", id=f"301:{i}", unavailable=True))
         self.assertEqual(packets[3]["image_b64"], B64)
         self.assertEqual(self.client.stats["unavailable"], 2)
         self.assertEqual(self.client.stats["oversize_text"], 1)
@@ -353,9 +353,9 @@ class ReceiverTests(unittest.IsolatedAsyncioTestCase):
         denied.get_messages.assert_not_called()
         self.assertTrue(client.submit(message(plain("合成"), image(PNG), image("placeholder"))))
         await drained(client)
-        self.assertEqual(packets, [dict(group=GROUP, run=RUN, id="301:0", text="合成"),
-                                   dict(group=GROUP, run=RUN, id="301:1", image_b64=B64),
-                                   dict(group=GROUP, run=RUN, id="301:2", unavailable=True)])
+        self.assertEqual(packets, [dict(group=GROUP, run=RUN, sender="20", id="301:0", text="合成"),
+                                   dict(group=GROUP, run=RUN, sender="20", id="301:1", image_b64=B64),
+                                   dict(group=GROUP, run=RUN, sender="20", id="301:2", unavailable=True)])
         self.assertEqual(client.stats, {"denied": 1, "sent": 3, "unavailable": 1})
         self.assertEqual(peer.stats()["accepted"], 3)
 

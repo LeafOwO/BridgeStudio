@@ -50,6 +50,7 @@
   let running = false, switching = false, refreshing = false, request = 0;
   let rows = [], revision = -1, page = 0, draft = null, saving = false;
   let selection = 0, mediaVersion = 0, libVersion = 0;
+  let knownFilters = null;
   const pageSize = 10;
   const fields = ['positive', 'negative', 'model', 'slug', 'tags'];
   function configure(open) {
@@ -67,8 +68,16 @@
     try { await navigator.clipboard.writeText($('secret').value); notify('已复制配对密钥，仅粘贴到同机配套插件。'); }
     catch { $('secret').select(); notify('浏览器未允许自动复制，请按 Ctrl+C。', true); }
   };
+  function showFilters(state) {
+    const sig = JSON.stringify([state.blacklist || [], state.starred || []]);
+    if (sig === knownFilters) return;
+    knownFilters = sig;
+    $('blacklistQ').value = (state.blacklist || []).join(', ');
+    $('starredQ').value = (state.starred || []).join(', ');
+  }
   function showStatus(state) {
     running = state.running;
+    showFilters(state);
     $('status').textContent = running ? `接收中 · ${state.port}` : '已停用';
     $('status').classList.toggle('on', running);
     $('toggle').textContent = running ? '停止采集' : '开启采集';
@@ -77,9 +86,21 @@
     if (running || !$('groups').value) $('groups').value = state.groups.join(', ');
     if (running) $('port').value = state.port;
     const c = state.counts, t = state.transport;
-    $('stats').textContent = `待审 ${state.pending}/${state.max_items} · 原图 ${(state.media_bytes/1048576).toFixed(1)}/${state.max_bytes/1048576} MiB · 收到 ${c.received||0} · 重复 ${c.duplicate||0} · 闲聊 ${c.ignored||0} · 无元数据 ${c.no_metadata||0} · 取图失败 ${c.unavailable||0} · 解析失败 ${(c.failed||0)+(c.oversize||0)} · 已满 ${c.full||0}` +
+    $('stats').textContent = `待审 ${state.pending}/${state.max_items} · 原图 ${(state.media_bytes/1048576).toFixed(1)}/${state.max_bytes/1048576} MiB · 收到 ${c.received||0} · 重复 ${c.duplicate||0} · 闲聊 ${c.ignored||0} · 无元数据 ${c.no_metadata||0} · 取图失败 ${c.unavailable||0} · 黑名单 ${c.blacklisted||0} · 解析失败 ${(c.failed||0)+(c.oversize||0)} · 已满 ${c.full||0}` +
       (running ? ` · 准入 ${t.permits||0} · 拒绝 ${t.rejected||0} · 繁忙 ${t.busy||0}` : '');
   }
+  async function applyFilters() {
+    const clean = value => split(value.replace(/\s+/g, ','));
+    try {
+      const state = await api('filters', {
+        blacklist: clean($('blacklistQ').value), starred: clean($('starredQ').value)});
+      knownFilters = null;
+      showStatus(state);
+      notify('黑名单与特别关心已保存。');
+      await refresh(true);
+    } catch (err) { failure(err); }
+  }
+  $('applyFilters').onclick = applyFilters;
   async function refresh(force = false) {
     if (authStopped || switching || (!force && refreshing)) return;
     const stamp = ++request;
@@ -125,9 +146,11 @@
   };
   function render() {
     const group = $('filterGroup').value, kind = $('filterKind').value, term = $('search').value.toLowerCase().trim();
+    const onlyStar = $('filterStar').checked;
     const filtered = rows.filter(r => (!group || group === r.group) &&
       (!kind || (kind === 'style' ? r.has_style : kind === r.kind)) &&
-      `${r.group} ${r.title} ${r.reason}`.toLowerCase().includes(term));
+      (!onlyStar || r.starred) &&
+      `${r.group} ${r.sender || ''} ${r.title} ${r.reason}`.toLowerCase().includes(term));
     const pages = Math.max(1, Math.ceil(filtered.length/pageSize));
     page = Math.min(Math.max(0,page), pages - 1);
     $('count').textContent = filtered.length === rows.length ? rows.length : `${filtered.length}/${rows.length}`;
@@ -139,12 +162,13 @@
     for (const r of filtered.slice(page*pageSize, (page+1)*pageSize)) {
       const button = node('button', undefined, 'item' + (r.id === draft?.id ? ' selected' : ''));
       const time = new Date(r.created * 1000).toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'});
-      button.append(node('small', `${r.group} · ${r.has_image?'图':'词'}${r.has_style?' + LoRA':''} · ${time}`), node('b', r.title), node('small', r.reason));
+      button.append(node('small', `${r.starred ? '★ ' : ''}${r.group} · QQ ${r.sender || '未知'} · ${r.has_image?'图':'词'}${r.has_style?' + LoRA':''} · ${time}`), node('b', r.title), node('small', r.reason));
       button.onclick = () => choose(r.id);
       list.append(button);
     }
   }
   for (const key of ['filterGroup','filterKind','search']) $(key).oninput = () => { page = 0; render(); };
+  $('filterStar').onchange = () => { page = 0; render(); };
   $('prev').onclick = () => { --page; render(); };
   $('next').onclick = () => { ++page; render(); };
 
@@ -263,7 +287,7 @@
       draft = {id, dirty:false};
       $('editor').hidden = false; $('welcome').hidden = true;
       $('title').textContent = id ? '复核素材' : '手动新建';
-      $('origin').textContent = id ? `群 ${row.group} · ${m.reason} · ${m.source}` : '不需要启动采集。粘贴含 LoRA 的文字后可点击「从正向词提取」。';
+      $('origin').textContent = id ? `群 ${row.group} · QQ ${row.sender || '未知'} · ${m.reason} · ${m.source}` : '不需要启动采集。粘贴含 LoRA 的文字后可点击「从正向词提取」。';
       $('discard').textContent = id ? '忽略此条' : '取消新建';
       for (const key of fields) $(key).value = m[key] || '';
       $('params').textContent = [m.size?.[0] ? m.size.join(' × ') : '', s.steps && `${s.steps} 步`, s.cfg != null && `CFG ${s.cfg}`, s.sampler, s.scheduler, s.seed_text && `Seed ${s.seed_text}`].filter(Boolean).join(' · ');
