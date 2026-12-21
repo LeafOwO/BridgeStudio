@@ -197,16 +197,19 @@
     var fj = state.status.files_job || {};
     var dj = state.status.file_download_job || {};
     var bits = [];
+    if (state.status.recovered_files) bits.push('已恢复下载记录 ' + state.status.recovered_files + ' 条');
+    var labels = { running: '进行中', done: '完成', error: '失败', cancelled: '已取消' };
     if (fj.state && fj.state !== 'idle') {
-      var text = '扫描：' + fj.state + (fj.current ? ' · ' + fj.current : '') +
+      var text = '扫描：' + (labels[fj.state] || fj.state) + (fj.current ? ' · ' + fj.current : '') +
         (fj.groups_total ? ' · 群 ' + (fj.groups_done || 0) + '/' + fj.groups_total : '') +
         (fj.files ? ' · 文件 ' + fj.files : '') + (fj.new ? ' · 新增 ' + fj.new : '');
+      if (fj.pages) text += ' · ' + fj.pages + ' 页 · 完整目录 ' + (fj.directories || 0);
       if (fj.error) text += ' · 错误：' + fj.error;
       if ((fj.errors || []).length) text += ' · ' + fj.errors[fj.errors.length - 1];
       bits.push(text);
     }
     if (dj.state && dj.state !== 'idle') {
-      var text2 = '下载：' + dj.state + (dj.current ? ' · ' + dj.current : '') + ' · ' +
+      var text2 = '下载：' + (labels[dj.state] || dj.state) + (dj.current ? ' · ' + dj.current : '') + ' · ' +
         (dj.done || 0) + '/' + (dj.total || 0) + (dj.failed ? ' · 失败 ' + dj.failed : '');
       if (dj.error) text2 += ' · 错误：' + dj.error;
       bits.push(text2);

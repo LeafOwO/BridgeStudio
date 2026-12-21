@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import secrets
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -10,7 +11,7 @@ from pathlib import Path
 from agentbridge import sqlite_util
 from agentbridge.output import CliError
 
-_SCHEMA_KEY = "qqcollect.v2"
+_SCHEMA_KEY = "qqcollect.v3"
 _ESCAPE = "\\"
 
 
@@ -139,7 +140,13 @@ class Store:
         )""")
         db.execute("CREATE INDEX IF NOT EXISTS idx_group_files_group ON group_files(group_code, id DESC)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_group_files_name ON group_files(name)")
-        for table, column, ddl in (("images", "sender_qq", "TEXT NOT NULL DEFAULT ''"),
+        db.execute("""CREATE TABLE IF NOT EXISTS file_scans (
+            group_code TEXT PRIMARY KEY, batch TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS file_publications (
+            file_pk INTEGER PRIMARY KEY, version TEXT NOT NULL, relative_name TEXT NOT NULL,
+            digest TEXT NOT NULL, bytes INTEGER NOT NULL, device TEXT NOT NULL, inode TEXT NOT NULL)""")
+        for table, column, ddl in (("group_files", "sha256", "TEXT NOT NULL DEFAULT ''"),
+                                   ("images", "sender_qq", "TEXT NOT NULL DEFAULT ''"),
                                    ("candidates", "sender_qq", "TEXT NOT NULL DEFAULT ''")):
             columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
             if column not in columns:
@@ -570,31 +577,69 @@ class Store:
         return {k: int(row[k] or 0) for k in ("images", "trash", "prompts", "workflows", "group_files")}
 
     # ---- 群文件 ----
+    def begin_group_scan(self, group: str) -> str:
+        batch = secrets.token_hex(16)
+        with self._db(True) as db:
+            db.execute("INSERT OR REPLACE INTO file_scans(group_code,batch) VALUES(?,?)", (group, batch))
+        return batch
+
+    def finish_group_scan(self, group, batch, items, *, complete, cancel=None):
+        """整批提交，旧任务不能覆盖已开始的新扫描。"""
+        with self._db(True) as db:
+            claimed = db.execute("DELETE FROM file_scans WHERE group_code=? AND batch=?", (group, batch))
+            if not claimed.rowcount:
+                return None
+            if complete:
+                db.execute("UPDATE group_files SET gone=1 WHERE group_code=? AND gone=0", (group,))
+            added = 0
+            for item in items:
+                if item["group_code"] != group:
+                    raise ValueError("wrong scan group")
+                added += self._upsert_group_file(db, item)
+            if cancel is not None and cancel.is_set():
+                db.rollback()
+                return None
+            return added
+
     def upsert_group_file(self, item: dict) -> bool:
+        with self._db(True) as db:
+            return self._upsert_group_file(db, item)
+
+    @staticmethod
+    def _upsert_group_file(db, item: dict) -> bool:
         now = int(time.time() * 1000)
         keys = (item["group_code"], item["folder_path"], item["name"], int(item["size"]))
-        with self._db(True) as db:
-            row = db.execute(
-                "SELECT id FROM group_files WHERE group_code=? AND folder_path=? AND name=? AND size=?", keys
-            ).fetchone()
-            if row:
-                db.execute(
-                    "UPDATE group_files SET group_name=?, folder_id=?, file_id=?, busid=?, uploader_qq=?, "
-                    "uploader_name=?, upload_time=?, modify_time=?, gone=0, scanned_at=? WHERE id=?",
-                    (item["group_name"], item["folder_id"], item["file_id"], int(item["busid"]),
-                     item["uploader_qq"], item["uploader_name"], int(item["upload_time"]),
-                     int(item["modify_time"]), now, row["id"]),
-                )
-                return False
+        digest = item.get("sha256", "")
+        if not item.get("size_known", True) and db.execute(
+                "SELECT 1 FROM group_files WHERE group_code=? AND folder_path=? AND name=? AND size>0",
+                keys[:3]).fetchone():
+            return False
+        row = db.execute(
+            "SELECT id,sha256,uploader_qq,upload_time,modify_time FROM group_files "
+            "WHERE group_code=? AND folder_path=? AND name=? AND size=?", keys
+        ).fetchone()
+        if row:
+            if (any(row[k] != item[k] for k in ("uploader_qq", "upload_time", "modify_time"))
+                    or digest != row["sha256"]):
+                db.execute("UPDATE group_files SET downloaded_at=0, downloaded_path='' WHERE id=?",
+                           (row["id"],))
             db.execute(
-                "INSERT INTO group_files(group_code,group_name,folder_id,folder_path,file_id,busid,name,size,"
-                "uploader_qq,uploader_name,upload_time,modify_time,scanned_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (item["group_code"], item["group_name"], item["folder_id"], item["folder_path"],
-                 item["file_id"], int(item["busid"]), item["name"], int(item["size"]),
+                "UPDATE group_files SET group_name=?, folder_id=?, file_id=?, busid=?, uploader_qq=?, "
+                "uploader_name=?, upload_time=?, modify_time=?, sha256=?, gone=0, scanned_at=? WHERE id=?",
+                (item["group_name"], item["folder_id"], item["file_id"], int(item["busid"]),
                  item["uploader_qq"], item["uploader_name"], int(item["upload_time"]),
-                 int(item["modify_time"]), now),
+                 int(item["modify_time"]), digest, now, row["id"]),
             )
-            return True
+            return False
+        db.execute(
+            "INSERT INTO group_files(group_code,group_name,folder_id,folder_path,file_id,busid,name,size,"
+            "uploader_qq,uploader_name,upload_time,modify_time,sha256,scanned_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (item["group_code"], item["group_name"], item["folder_id"], item["folder_path"],
+             item["file_id"], int(item["busid"]), item["name"], int(item["size"]),
+             item["uploader_qq"], item["uploader_name"], int(item["upload_time"]),
+             int(item["modify_time"]), digest, now),
+        )
+        return True
 
     def group_file(self, file_pk: int) -> dict | None:
         with self._db() as db:
@@ -671,25 +716,51 @@ class Store:
             items.append(item)
         return items, int(total)
 
-    def update_group_file_ref(self, file_pk: int, file_id: str, busid: int) -> None:
+    _SAME_FILE = " WHERE id=? AND file_id=? AND uploader_qq=? AND upload_time=? AND modify_time=? AND sha256=?"
+
+    @staticmethod
+    def _file_version(record: dict) -> tuple:
+        return tuple(record[k] for k in ("id", "file_id", "uploader_qq", "upload_time", "modify_time", "sha256"))
+
+    def update_group_file_ref(self, record: dict, file_id: str, busid: int) -> bool:
         with self._db(True) as db:
-            db.execute("UPDATE group_files SET file_id=?, busid=?, gone=0 WHERE id=?",
-                       (str(file_id), int(busid), int(file_pk)))
+            return db.execute("UPDATE group_files SET file_id=?, busid=?" + self._SAME_FILE,
+                              (str(file_id), int(busid), *self._file_version(record))).rowcount == 1
 
     def mark_group_file_gone(self, file_pk: int) -> None:
         with self._db(True) as db:
             db.execute("UPDATE group_files SET gone=1 WHERE id=?", (int(file_pk),))
 
-    def mark_group_files_gone(self, group_code: str, before_ms: int) -> int:
+    def prepare_publication(self, record, relative, digest, stat):
         with self._db(True) as db:
-            cur = db.execute("UPDATE group_files SET gone=1 WHERE group_code=? AND scanned_at<?",
-                             (str(group_code), int(before_ms)))
-            return cur.rowcount
+            version = self._file_version(record)
+            if not db.execute("SELECT 1 FROM group_files" + self._SAME_FILE, version).fetchone():
+                return False
+            db.execute("INSERT INTO file_publications VALUES(?,?,?,?,?,?,?)",
+                       (record["id"], json.dumps(version), relative, digest, stat.st_size,
+                        str(stat.st_dev), str(stat.st_ino)))
+            return True
 
-    def set_group_file_downloaded(self, file_pk: int, path: str, when: int) -> None:
+    def publications(self, file_pk=None):
+        with self._db() as db:
+            if file_pk is None:
+                rows = db.execute("SELECT * FROM file_publications").fetchall()
+            else:
+                rows = db.execute("SELECT * FROM file_publications WHERE file_pk=?", (file_pk,)).fetchall()
+            return [dict(r) for r in rows]
+
+    def forget_publication(self, file_pk, relative):
         with self._db(True) as db:
-            db.execute("UPDATE group_files SET downloaded_at=?, downloaded_path=?, gone=0 WHERE id=?",
-                       (int(when), str(path), int(file_pk)))
+            db.execute("DELETE FROM file_publications WHERE file_pk=? AND relative_name=?", (file_pk, relative))
+
+    def set_group_file_downloaded(self, record: dict, path: str, when: int) -> bool:
+        with self._db(True) as db:
+            version = self._file_version(record)
+            changed = db.execute("UPDATE group_files SET downloaded_at=?, downloaded_path=?" + self._SAME_FILE,
+                                 (int(when), str(path), *version)).rowcount
+            db.execute("DELETE FROM file_publications WHERE file_pk=? AND version=?",
+                       (record["id"], json.dumps(version)))
+            return changed == 1
 
     def group_file_groups(self, blacklist: list[str] | None = None) -> list[dict]:
         where = "1=1"

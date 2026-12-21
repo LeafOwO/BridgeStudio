@@ -19,4 +19,18 @@ jobs:
       - run: python -m pip install --only-binary=:all: -r requirements.txt
       - run: python -I -B -X utf8 tools/build_manual.py
       - run: python -I -B -X utf8 tools/source_release.py --check
+      - name: Verify source ZIP and rebuild from a fresh extraction
+        shell: pwsh
+        run: |
+          $first = Join-Path $env:RUNNER_TEMP 'source.zip'
+          $second = Join-Path $env:RUNNER_TEMP 'rebuilt.zip'
+          $unpacked = Join-Path $env:RUNNER_TEMP 'source-rebuild'
+          python -I -B -X utf8 tools/source_release.py --out $first
+          if ($LASTEXITCODE) { throw 'Source build failed' }
+          python -I -B -X utf8 tools/verify_release.py $first
+          if ($LASTEXITCODE) { throw 'Source verification failed' }
+          Expand-Archive -LiteralPath $first -DestinationPath $unpacked
+          python -I -B -X utf8 (Join-Path $unpacked 'agent-bridge/tools/source_release.py') --out $second
+          if ($LASTEXITCODE) { throw 'Rebuild failed' }
+          if ((Get-FileHash $first).Hash -ne (Get-FileHash $second).Hash) { throw 'ZIPs differ' }
       - run: python -I -B -X utf8 tests/run_release.py

@@ -71,6 +71,12 @@ a { color: var(--accent); }
 .crow-title { font-weight: 600; color: #dce5fb; overflow-wrap: anywhere; }
 .crow-body { white-space: pre-wrap; max-height: 4.6em; overflow: hidden; color: #c5cee2; font-size: 12px; line-height: 1.5; }
 .crow-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+#fileList .crow-head > *, #fileList .crow-body, #fileStatus {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
 .stat-card { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 12px; }
 .stat-card h3 { margin: 0 0 8px; font-size: 14px; color: var(--accent2); }
@@ -109,6 +115,8 @@ dialog::backdrop { background: rgba(4, 6, 11, .72); }
 .notice.error { border-color: #7b3a3a; background: #3b2226; color: #ffd6d6; }
 .hint { color: var(--muted); font-size: 12px; }
 @media (max-width: 800px) {
+  #notices { top: auto; bottom: 16px; pointer-events: none; }
+  .notice { overflow-wrap: anywhere; }
   body { padding: 12px 12px 40px; }
   .form-grid { grid-template-columns: 1fr; }
   .lb-body { grid-template-columns: 1fr; }

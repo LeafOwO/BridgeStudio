@@ -57,7 +57,7 @@ GROUPS = {
     'plugins/previz/data': 'projections.json poses.json views.json scenes.json modules.json render_modes.json sample_spec.json',
     'plugins/previz/static': 'index.html app.css projections.js engine.js app.js headless.html headless.js',
     'plugins/qqcollect': 'README.md',
-    'plugins/qqcollect/qqcollect_core': '__init__.py config.py store.py qce.py textscan.py service.py integration.py thumbs.py groupfiles.py',
+    'plugins/qqcollect/qqcollect_core': '__init__.py config.py store.py qce.py textscan.py service.py integration.py thumbs.py groupfiles.py file_jobs.py transfers.py',
     'plugins/qqcollect/static': 'index.html app.css app.js logic.js',
     'plugins/tag_library': 'README.md',
     'plugins/tag_library/tag_library_core': '__init__.py errors.py taxonomy.py text.py db.py query.py decisions.py importers.py anima.py service.py',
@@ -73,6 +73,7 @@ GROUPS = {
     'tests': 'maintenance_smoke.py civitai_ui.test.cjs bridge-sdk.test.cjs shelf-keys.test.cjs test_builtin_workflows.py test_tray.py test_desktop_host_integration.py theme.test.cjs test_lorahub.py test_lorahub_catalog.py test_lorahub_files.py test_lorahub_manager.py test_lorahub_draft.py lorahub.test.cjs lorahub_draft.test.cjs run_release.py test_source.py test_studio.py test_assets.py test_rebuild.py test_workers.py test_plugin_package.py test_host.py test_intake_paths.py test_mix.py test_launcher.py test_inspector.py test_qqinbox.py test_qqreceiver.py test_astrbridge.py test_contribution.py test_inspect_media.py test_qqcollect.py test_qqcollect_http.py qqcollect.test.cjs studio.test.cjs qqinbox.test.cjs test_agent_gateway.py test_jobs.py jobs.test.cjs test_annotations.py annotations.test.cjs test_desktop_lifecycle.py test_reroll_http.py test_reroll_mapping.py test_reroll_queue.py test_reroll_drafts.py reroll.test.cjs test_gallery_shelf.py test_gallery_folders.py test_gallery_metadata.py test_gallery_drag.py media-shelf.test.cjs shelf-library.test.cjs test_merged_host.py offline.py test_setup_flow.py test_toolflow_import.py test_core_utils.py test_static_gates.py test_style_recipe.py test_update.py update-ui.test.cjs test_tag_library.py tag-library.test.cjs intake-gen.test.cjs test_previz.py previz.test.cjs previz-golden.json setup-wizard.test.cjs qa-ui-regressions.test.cjs test_lora_presets_api.py plugin-manage-ui.test.cjs test_plugin_management.py',
     'plugins/civitai_hub/tests': 'test_assets_link.py test_buzz.py test_client.py test_daily.py test_generate.py test_http.py test_media.py test_proxy.py',
 }
+GROUPS['tests'] += ' test_group_files.py test_release_privacy.py'
 
 
 def collect() -> dict[str, bytes]:
@@ -93,6 +94,9 @@ def collect() -> dict[str, bytes]:
 
 
 PRIVATE = {
+    'profile': r'(?i)(?:file:/{2,3}(?:[a-z]:/|localhost/)|[\\/](?:users|home)[\\/]+[\w.-]+[\\/]+)',
+    'url_auth': r'(?i)https?://[^/\s@"<>]+:[^/\s@"<>]+@',
+    'service_key': r'(?i)\b(?:AIza[\w-]{35}|glpat-[\w-]{20,}|npm_[a-z0-9]{30,})\b',
     'drive': r'(?i)(?<![\w])(?:[a-z]:[\\/])',
     'home': r'(?i)/(?:home|users)/[\w.-]+/',
     'lan': r'(?<![\d.])(?:192\.168|10\.\d+|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+(?![\d/])',

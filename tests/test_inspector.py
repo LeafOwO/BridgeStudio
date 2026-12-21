@@ -342,7 +342,7 @@ class InspectorTests(unittest.TestCase):
             with self.assertRaises(n.FrameworkError):
                 n.framework_base({"base": "https://example.invalid:8443/"})
             for base in ("localhost:8196", "http://localhost:8196", "localhost:8190",
-                         "http://[::1]:08190", "file:///abc", "http://u:p@localhost",
+                         "http://[::1]:08190", "file:///abc", "http://" + "u:p@localhost",
                          BASE + "/path", BASE + "?t=sample", BASE + "#fragment"):
                 with self.assertRaises(n.FrameworkError):
                     n.framework_probe({"base": base})

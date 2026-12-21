@@ -31,8 +31,8 @@ $py = Join-Path $pythonHome 'python.exe'
 $packages = Join-Path $pythonHome 'packages'
 $sdk = Read-Host '已核验的平铺 WebView2 SDK 目录'
 $out = Read-Host '源码外独立空目录'
-$sourceZip = Join-Path $out 'BridgeStudio-v0.21.6-source.zip'
-$portableZip = Join-Path $out 'BridgeStudio-v0.21.6-win64.zip'
+$sourceZip = Join-Path $out 'BridgeStudio-v0.21.7-source.zip'
+$portableZip = Join-Path $out 'BridgeStudio-v0.21.7-win64.zip'
 & $py -I -B -X utf8 tools/build_manual.py
 if ($LASTEXITCODE) { throw '请同步离线手册' }
 & $py -I -B -X utf8 tools/source_release.py --check
@@ -47,6 +47,8 @@ if ($LASTEXITCODE) { throw '便携构建失败' }
 if ($LASTEXITCODE) { throw '归档核验失败' }
 Get-FileHash -Algorithm SHA256 -Path $sourceZip,$portableZip
 ```
+
+单独交付源码时，可从可信的同版本源码树执行 `python -I -B -X utf8 tools/verify_release.py <源码包路径>` 核对源码与清单。只传一个参数不验证 Windows 便携包。对外发布两个包时仍须按上面的双参数命令验收。
 
 ## 在两个新解包目录验收
 

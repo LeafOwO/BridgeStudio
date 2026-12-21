@@ -1,14 +1,14 @@
 <div align="center">
 
-<h1>🌉 Bridge Studio <sub>0.21.6 · 实验版</sub></h1>
+<h1>🌉 Bridge Studio <sub>0.21.7 · 实验版</sub></h1>
 
 <p><strong>本地优先的 ComfyUI 素材管理与创作工作台</strong><br>
 把图片参数、图库、提示词、画风、LoRA、工作流和队列收进一个可在本机运行的工作台。</p>
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
-[![Version 0.21.6 实验版](https://img.shields.io/badge/version-0.21.6%20%E5%AE%9E%E9%AA%8C%E7%89%88-2ea44f?style=flat-square)](CHANGELOG.md)
+[![Version 0.21.7 实验版](https://img.shields.io/badge/version-0.21.7%20%E5%AE%9E%E9%AA%8C%E7%89%88-2ea44f?style=flat-square)](CHANGELOG.md)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-[![tests: 731 Python · 203 JS](https://img.shields.io/badge/tests-731%20Python%20%C2%B7%20203%20JS-6f42c1?style=flat-square)](tests/run_release.py)
+[![tests: 768 Python · 203 JS](https://img.shields.io/badge/tests-768%20Python%20%C2%B7%20203%20JS-6f42c1?style=flat-square)](tests/run_release.py)
 [![29 plugins](https://img.shields.io/badge/plugins-29-8b5cf6?style=flat-square)](docs/features.md)
 [![Windows portable | Web UI](https://img.shields.io/badge/Windows-portable%20%7C%20Web%20UI-0078D6?style=flat-square&logo=windows&logoColor=white)](docs/quickstart.md)
 
@@ -41,6 +41,12 @@ Bridge Studio 是一个**本地优先（local-first）**的 ComfyUI 周边工作
 - 📚 **离线可用、可维护**：根目录内置中文离线手册与给 AI 的纯文本指南，文档、测试、发行白名单和卸载器均有独立校验流程。
 
 <a id="release"></a>
+## 0.21.7 群文件一致性与恢复（实验版）
+
+- 群文件按群、按批次提交，未完成的分页保留旧记录。任务面板显示页数和完整目录数。
+- 断点续传核对强 ETag、本地断点和响应范围。上游提供 SHA-256 时会核对成品。程序中断后自动核对已保存但未登记的文件。
+- 源码包支持单独验包，持续集成增加解包重建比对。升级前请停掉旧实例，备份状态目录并使用新的解压目录。
+
 ## 0.21.6 群聊采集增强（实验版）
 
 > 本版为**实验版**：按真实反馈修复群聊采集器，并新增黑名单/特别关心、NovelAI V4–V5 元数据与群文件扫描。
@@ -203,9 +209,9 @@ flowchart LR
 
 ### 方式一：Windows 便携版（推荐）
 
-1. 从可信发行渠道取得 `BridgeStudio-v0.21.6-win64.zip` 与独立 `SHA256SUMS`，在下载目录核对摘要：
+1. 从可信发行渠道取得 `BridgeStudio-v0.21.7-win64.zip` 与独立 `SHA256SUMS`，在下载目录核对摘要：
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.6-win64.zip
+   Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.7-win64.zip
    ```
 2. 将 ZIP 解压到**新的本地 NTFS 目录**；不要在压缩包内直接运行，不要覆盖正在使用的实例，也不要放在网络共享或链接目录。
 3. 双击 `Bridge Studio.exe`（需要 .NET Framework 4.8 与 Microsoft Edge WebView2 Evergreen Runtime）或运行 `启动面板.cmd`（使用系统浏览器）。二者选其一，不要重复启动。
@@ -213,7 +219,7 @@ flowchart LR
    ```powershell
    .\runtime\python.exe -I -B -X utf8 py/main.py --version
    ```
-   应输出 `agent-bridge 0.21.6`。
+   应输出 `agent-bridge 0.21.7`。
 
 ### 方式二：从源码运行
 
@@ -451,7 +457,7 @@ python -I -B -X utf8 tools/build_manual.py
 python -I -B -X utf8 tools/build_manual.py --out "$env:TEMP\bridge-manual-review"
 ```
 
-- 当前发布回归基线：**731 Python tests · 203 JS tests · 52 JS syntax checks**，无跳过；`tests/run_release.py` 会在 `tests/` 下的临时隔离目录复制公开源码，清空 `AGENT_BRIDGE_*` 等环境变量后逐套件执行。
+- 当前发布回归基线：**768 Python tests · 203 JS tests · 52 JS syntax checks**，无跳过；`tests/run_release.py` 会在 `tests/` 下的临时隔离目录复制公开源码，清空 `AGENT_BRIDGE_*` 等环境变量后逐套件执行。
 - 完整回归需要 Node.js、Python 依赖与 Windows x64 桌面构建环境（`windows-full` profile）；缺失桌面条件时使用 `standard` profile。便携运行时为固定 CPython 3.14.7 x64（详见 [docs/release.md](docs/release.md)）。
 - 单插件开发与约束见 [docs/plugin-dev.md](docs/plugin-dev.md)；新插件必须登记到 `tools/source_release.py` 的公开白名单，并补充正常、拒绝、恢复与回滚测试。
 - 修改行为或文档后，同步 `docs/` Markdown、根目录离线手册与发行白名单；不要在真实使用中的实例目录里运行构建或测试。
@@ -466,5 +472,5 @@ python -I -B -X utf8 tools/build_manual.py --out "$env:TEMP\bridge-manual-review
 ---
 
 <div align="center">
-<sub>Bridge Studio 0.21.6 · Studio 负责组织和提交，ComfyUI 负责生成。</sub>
+<sub>Bridge Studio 0.21.7 · Studio 负责组织和提交，ComfyUI 负责生成。</sub>
 </div>

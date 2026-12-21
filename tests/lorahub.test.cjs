@@ -42,7 +42,7 @@ test('native manager requires independent literal HTTP loopback and exact path',
 
 test('HTTPS templates encode only a single query or path placeholder', () => {
   assert.equal(L.searchUrl('https://example.org/?q={q}', 'a &b'), 'https://example.org/?q=a%20%26b');
-  for (const s of ['http://example.org/{q}', 'https://{q}.org/', 'https://u:p@' + 'example.org/{q}', 'https://example.org/#{q}', 'https://example.org/{q}/{q}']) assert.throws(() => L.searchUrl(s, 'x'));
+  for (const s of ['http://example.org/{q}', 'https://{q}.org/', 'https://' + 'u:p@example.org/{q}', 'https://example.org/#{q}', 'https://example.org/{q}/{q}']) assert.throws(() => L.searchUrl(s, 'x'));
 });
 
 test('manager actions bind snapshot, verified version and local favorite only', () => {

@@ -136,14 +136,8 @@ _HTTP_HINTS = {
 
 
 def _http_error_message(status: int, raw: bytes) -> tuple[str, bool]:
-    result, message = _parse_error_payload(raw)
-    detail = ""
-    if result and message and message != result:
-        detail = f"result={result}：{message}"
-    elif result:
-        detail = f"result={result}"
-    elif message:
-        detail = message
+    result, _ = _parse_error_payload(raw)
+    detail = f"result={result}" if re.fullmatch(r"-?[0-9]{1,9}", result) else ""
     text = f"接口返回 HTTP {status}" + (f"（{detail}）" if detail else "")
     hint = _HTTP_HINTS.get(result)
     if hint:
@@ -352,8 +346,8 @@ def onebot_call(cfg: dict, action: str, params: dict, *, timeout: float = 30, op
         status = data.get("status")
         retcode = data.get("retcode")
         if status == "failed" or (retcode is not None and retcode not in (0, 1)):
-            message = data.get("message") or data.get("wording") or data.get("msg") or "未知错误"
-            raise CollectError(f"OneBot {action} 失败（retcode={retcode}）：{str(message)[:160]}")
+            code = str(retcode) if re.fullmatch(r"-?[0-9]{1,9}", str(retcode)) else "unknown"
+            raise CollectError(f"OneBot {action} 失败（retcode={code}）")
     return data
 
 

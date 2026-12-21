@@ -72,7 +72,7 @@ class Sites(unittest.TestCase):
         with patch.object(sites, '_get', side_effect=AssertionError):
             self.assertEqual(sites.match('manual', SHA, 'https://example.org/models/a')['matched_by'], 'manual')
             for url in ['http://example.org/', 'https://127.0.0.1/', 'https://example.org/?key=private',
-                        'https://user:pass@' + 'example.org/a', 'https://example.org/#key']:
+                        'https://' + 'u:p@example.org/a', 'https://example.org/#key']:
                 with self.assertRaises(CliError):
                     sites.match('manual', SHA, url)
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-bridge"
-version = "0.21.6"
+version = "0.21.7"
 description = "给本地 AI 用的 ComfyUI 控制层：CLI + 零依赖 Web 面板 + 插件"
 readme = "README.md"
 requires-python = ">=3.10"

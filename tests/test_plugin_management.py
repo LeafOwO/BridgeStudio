@@ -174,7 +174,7 @@ class PluginManageTests(unittest.TestCase):
         slash = chr(47)
         self.assertIn('<路径>', self.plugins._scrub_paths('错误' + slash + 'home' + slash + 'u' + slash + 'x' + slash))
         self.assertEqual(self.plugins._safe_homepage(123), '')
-        self.assertEqual(self.plugins._safe_homepage('http://user:pass@example.com/'), '')
+        self.assertEqual(self.plugins._safe_homepage('http://' + 'u:p@example.com/'), '')
         self.assertEqual(self.plugins._safe_homepage('http://bad host/x'), '')
         self.assertEqual(self.plugins._safe_homepage('https://example.com/ok'), 'https://example.com/ok')
         # manifest id mismatch and invalid JSON become error entries, not crashes

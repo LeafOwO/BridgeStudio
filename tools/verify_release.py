@@ -63,11 +63,14 @@ def check(path, profile, version, expected, runtime=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path)
-    parser.add_argument('windows', type=Path)
+    parser.add_argument('windows', nargs='?', type=Path, help='optional Windows portable package')
     args = parser.parse_args()
     version, files = source_release.checked_source()
     expected = {k: sha(b) for k, b in files.items()}
     check(args.source, 'source', version, expected)
+    if args.windows is None:
+        print('Source only. Compare the ZIP hash to a trusted release before use.')
+        return
     lock = json.loads(files['tools/runtime-win64.json'])
     expected.update({'runtime/' + k: v for k, v in lock['files'].items()})
     tree = ast.parse(files['companions/desktop/build.py'])

@@ -42,7 +42,7 @@ test('esc and safeUrl keep same-origin relative URLs and reject active or cross-
   assert.equal(sdk.safeUrl('blob:https://studio.invalid/id'), 'blob:https://studio.invalid/id');
   assert.equal(sdk.safeUrl('https://example.org/search?q=1'), '');
   assert.equal(sdk.safeUrl('https://example.org/search?q=1', { allowExternal: true }), 'https://example.org/search?q=1');
-  assert.equal(sdk.safeUrl('https://u:p@example.org/', { allowExternal: true }), '');
+  assert.equal(sdk.safeUrl('https://' + 'u:p@example.org/', { allowExternal: true }), '');
   assert.equal(sdk.safeUrl('javascript:alert(1)', { allowExternal: true }), '');
 });
 

@@ -47,6 +47,21 @@ class UpdateServiceTests(unittest.TestCase):
         self.assertFalse(update.is_newer("0.18.0-rc.1", "0.18.0"))
         self.assertFalse(update.is_newer("bad", "0.18.0"))
 
+    def test_prerelease_order_and_input_bounds(self):
+        for lower, higher in (("rc.2", "rc.10"), ("beta.20", "beta.a"), ("rc", "rc.1")):
+            self.assertTrue(update.is_newer("1-" + higher, "1.0-" + lower))
+            self.assertFalse(update.is_newer("1-" + lower, "1.0-" + higher))
+        for value in ("1.0-rc..2", "1-a.", "9" * 5000, 12, None):
+            self.assertIsNone(update.parse_version(value))
+
+    def test_reject_non_string_release_tag(self):
+        with patch.object(update.urllib.request, "urlopen") as fetch:
+            response = fetch.return_value.__enter__.return_value
+            response.status = 200
+            response.read.return_value = b'{"tag_name":99}'
+            with self.assertRaisesRegex(ValueError, 'invalid tag'):
+                update._fetch_latest_release()
+
     def test_success_and_unreachable_states(self):
         release_url = update.PROJECT_URL + "/releases/tag/v99.0.0"
         with patch.object(update, "_fetch_latest_release", return_value=("99.0.0", release_url)):

@@ -23,7 +23,7 @@ REQUEST_TIMEOUT = 4.0
 WAIT_TIMEOUT = 5.5
 MAX_RESPONSE_BYTES = 256 * 1024
 
-_VERSION_RE = re.compile(r"^[vV]?(\d+(?:\.\d+){0,3})(?:-([0-9A-Za-z.-]+))?$")
+_VERSION_RE = re.compile(r"[vV]?([0-9]+(?:\.[0-9]+){0,3})(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?")
 
 _lock = threading.Condition()
 _state = {
@@ -37,7 +37,9 @@ _thread: threading.Thread | None = None
 
 def parse_version(value) -> tuple[tuple[int, ...], str] | None:
     """解析 vX.Y.Z / X.Y.Z[-pre]；不合法返回 None。"""
-    match = _VERSION_RE.fullmatch(str(value or "").strip())
+    if not isinstance(value, str) or len(value) > 128:
+        return None
+    match = _VERSION_RE.fullmatch(value.strip())
     if not match:
         return None
     return tuple(int(part) for part in match.group(1).split(".")), match.group(2) or ""
@@ -62,7 +64,10 @@ def is_newer(latest, current) -> bool:
         return True
     if not rpre:
         return False
-    return lpre > rpre
+    def identifiers(pre):
+        return tuple((0, int(part)) if part.isdigit() else (1, part) for part in pre.split("."))
+
+    return identifiers(lpre) > identifiers(rpre)
 
 
 def _fetch_latest_release() -> tuple[str, str]:
@@ -83,10 +88,10 @@ def _fetch_latest_release() -> tuple[str, str]:
     payload = json.loads(raw.decode("utf-8"))
     if not isinstance(payload, dict):
         raise ValueError("invalid payload")
-    tag = str(payload.get("tag_name") or "").strip()
+    tag = payload.get("tag_name")
     if parse_version(tag) is None:
         raise ValueError("invalid tag")
-    latest = tag.lstrip("vV")
+    latest = tag.strip().lstrip("vV")
     url = payload.get("html_url")
     if not isinstance(url, str) or not url.startswith(PROJECT_URL + "/"):
         url = LATEST_RELEASE_URL

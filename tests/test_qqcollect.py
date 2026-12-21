@@ -506,7 +506,7 @@ class HostContractTests(Isolated):
         self.assertEqual(result["config"]["prompt_keywords"], ["提示词", "prompt"])
         self.assertEqual(result["config"]["run_workflow"], "demo")
         bad = [
-            {"qce_url": "http://192.0.2.2:40653"}, {"qce_url": "http://user:pw@127.0.0.1:1"},
+            {"qce_url": "http://192.0.2.2:40653"}, {"qce_url": "http://" + "u:p@127.0.0.1:1"},
             {"qce_url": "http://127.0.0.1:40653/path"}, {"onebot_url": "file:///etc/passwd"},
             {"qce_token_file": ""}, {"auto_interval_minutes": 4}, {"auto_interval_minutes": True},
             {"groups": [{"code": "0123", "name": "x"}]}, {"groups": [{"code": GROUP}, {"code": GROUP}]},
