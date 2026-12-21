@@ -310,8 +310,14 @@
     setText($('posLabel'), (index + 1) + ' / ' + state.filtered.length);
     var dl = $('btnDownload');
     if (dl) {
-      dl.href = withToken(item.url);
-      dl.setAttribute('download', item.name);
+      var dlHref = safeMediaUrl(withToken(item.url));
+      if (dlHref) {
+        dl.href = dlHref;
+        dl.setAttribute('download', item.name);
+      } else {
+        dl.removeAttribute('href');
+        dl.removeAttribute('download');
+      }
     }
     var prev = $('btnPrev');
     var next = $('btnNext');
@@ -342,11 +348,25 @@
     if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
   }
 
+  function safeMediaUrl(raw) {
+    var text = String(raw == null ? '' : raw).trim();
+    if (!text) return '';
+    if (window.BridgeSDK && typeof window.BridgeSDK.safeUrl === 'function') {
+      return String(window.BridgeSDK.safeUrl(text, { allowData: true, allowBlob: true, allowExternal: false }) || '');
+    }
+    if (/^blob:/i.test(text) || /^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(text)) return text;
+    if (/^\/(?!\/)/.test(text) && !/[\u0000-\u001f\\]/.test(text)) return text;
+    return '';
+  }
+
   function directItem(pathOrUrl) {
-    var value = String(pathOrUrl || '');
+    var value = String(pathOrUrl || '').trim();
     if (!value) return null;
-    var url = value;
-    if (!/^https?:|^\//i.test(value)) {
+    var url;
+    if (/^https?:/i.test(value) || /^\/(?!\/)/.test(value)) {
+      url = safeMediaUrl(value);
+      if (!url) return null;
+    } else {
       url = /(^|\/)(libraries|uploads|@style-image)\//i.test(value)
         ? '/api/intake/file?path=' + encodeURIComponent(value)
         : '/api/image?path=' + encodeURIComponent(value);

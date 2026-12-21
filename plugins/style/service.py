@@ -154,6 +154,8 @@ def resolve_style(name: str, _chain: tuple[str, ...] = (), _data: dict | None = 
             f"没有名为 {name} 的画风",
             data={"available": sorted(data)},
         )
+    if len(_chain) >= 32:
+        raise CliError(E_BAD_PARAM, "画风继承链过深（上限 32 层）")
     if name in _chain:
         raise CliError(E_BAD_PARAM, f"画风继承成环：{' → '.join([*_chain, name])}")
 

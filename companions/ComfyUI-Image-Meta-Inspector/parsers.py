@@ -238,27 +238,38 @@ def _text_total(out: dict[str, str]) -> int:
     return sum(len(value) for value in out.values())
 
 
-def _apply_png_text_chunk(ctype: bytes, chunk: bytes, out: dict[str, str]) -> None:
+def _apply_png_text_chunk(ctype: bytes, chunk: bytes, out: dict[str, str], budget=None) -> None:
+    """解压/解码单个文本块；共享 budget=[剩余字节]，重复同名块同样计费。"""
+    if budget is None:
+        budget = [MAX_PNG_TEXT_BYTES]
+    if budget[0] <= 0:
+        return
     if ctype == b"tEXt":
-        key, _, val = chunk.partition(b"\x00")
-        out[key.decode("latin1")] = _decode_text(val)
+        key, _, raw = chunk.partition(b"\x00")
     elif ctype == b"iTXt":
         # keyword\0 compflag(1) compmethod(1) langtag\0 transkeyword\0 text
         key, _, rest = chunk.partition(b"\x00")
-        if len(rest) >= 2:
-            comp_flag = rest[0:1]
-            rest = rest[2:]
-            try:
-                _, rest = rest.split(b"\x00", 1)
-                _, val = rest.split(b"\x00", 1)
-            except ValueError:
-                val = rest
-            if comp_flag == b"\x01":
-                val = _decompress_limited(val)
-            out[key.decode("latin1")] = _decode_text(val)
+        if len(rest) < 2:
+            return
+        comp_flag = rest[0:1]
+        rest = rest[2:]
+        try:
+            _, rest = rest.split(b"\x00", 1)
+            _, val = rest.split(b"\x00", 1)
+        except ValueError:
+            val = rest
+        raw = _decompress_limited(val, budget[0]) if comp_flag == b"\x01" else val
     elif ctype == b"zTXt":
         key, _, rest = chunk.partition(b"\x00")
-        out[key.decode("latin1")] = _decode_text(_decompress_limited(rest[1:]))
+        if len(rest) < 2:
+            return
+        raw = _decompress_limited(rest[1:], budget[0])
+    else:
+        return
+    if len(raw) > budget[0]:
+        return
+    budget[0] -= len(raw)
+    out[key.decode("latin1")] = _decode_text(raw)
 
 
 def read_png_text(data: bytes) -> dict[str, str]:
@@ -266,16 +277,19 @@ def read_png_text(data: bytes) -> dict[str, str]:
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         return out
     i = 8
-    while i + 12 <= len(data):
+    budget = [MAX_PNG_TEXT_BYTES]
+    chunks = 0
+    while i + 12 <= len(data) and budget[0] > 0 and chunks < 4096:
+        chunks += 1
         length = struct.unpack(">I", data[i:i + 4])[0]
+        if length > 32 * 1024 * 1024:
+            break
         ctype = data[i + 4:i + 8]
         chunk = data[i + 8:i + 8 + length]
         try:
-            _apply_png_text_chunk(ctype, chunk, out)
+            _apply_png_text_chunk(ctype, chunk, out, budget)
         except Exception:  # 坏块不影响其余元数据
             pass
-        if _text_total(out) > MAX_PNG_TEXT_BYTES:
-            break
         i += 12 + length
     return out
 
@@ -283,10 +297,13 @@ def read_png_text(data: bytes) -> dict[str, str]:
 def read_png_text_file(path: str) -> dict[str, str]:
     """流式扫 PNG 块：跳过 IDAT，tEXt 落在 IDAT 之后也能读到。"""
     out: dict[str, str] = {}
+    budget = [MAX_PNG_TEXT_BYTES]
+    chunks = 0
     with open(path, "rb") as fh:
         if fh.read(8) != b"\x89PNG\r\n\x1a\n":
             return out
-        while True:
+        while budget[0] > 0 and chunks < 4096:
+            chunks += 1
             head = fh.read(8)
             if len(head) < 8:
                 break
@@ -304,11 +321,9 @@ def read_png_text_file(path: str) -> dict[str, str]:
             fh.seek(4, 1)  # CRC
             if ctype in (b"tEXt", b"iTXt", b"zTXt"):
                 try:
-                    _apply_png_text_chunk(ctype, chunk, out)
+                    _apply_png_text_chunk(ctype, chunk, out, budget)
                 except Exception:
                     pass
-                if _text_total(out) > MAX_PNG_TEXT_BYTES:
-                    break
     return out
 
 
@@ -483,6 +498,8 @@ def _parse_kv(line: str) -> dict[str, str]:
 
 def parse_a1111(text: str) -> dict[str, Any]:
     raw = (text or "").replace("\r\n", "\n").strip("\n")
+    if len(raw) > 8 * 1024 * 1024:
+        raw = raw[:8 * 1024 * 1024]
     lines = raw.split("\n")
     settings_idx = None
     for i in range(len(lines) - 1, -1, -1):
@@ -491,6 +508,7 @@ def parse_a1111(text: str) -> dict[str, Any]:
             break
     body = "\n".join(lines[:settings_idx] if settings_idx is not None else lines)
     settings_line = lines[settings_idx] if settings_idx is not None else ""
+    settings_line = settings_line[:200_000]
 
     negative = ""
     m = re.search(r"^Negative prompt:", body, re.M)
@@ -649,10 +667,11 @@ def _distance_to(nodes: dict[str, dict], consumers: dict[str, list[tuple[str, st
                  hints: tuple[str, ...]) -> int:
     """从采样器出发向下游走，到第一个类名含 hints 的节点要几步（到不了算无穷大）。"""
     seen = {start}
-    frontier = [(start, 0)]
+    from collections import deque
+    frontier = deque([(start, 0)])
     best = 10 ** 6
     while frontier:
-        nid, dist = frontier.pop(0)
+        nid, dist = frontier.popleft()
         for cid, _ in consumers.get(nid, []):
             if cid in seen:
                 continue
@@ -894,7 +913,7 @@ def _loras_of_node(node: dict) -> list[dict[str, Any]]:
             stack = json.loads(text)
         except ValueError:
             try:
-                stack = ast.literal_eval(text)  # LoraManager 有时写 Python repr（单引号）
+                stack = ast.literal_eval(text[:200_000]) if len(text) <= 200_000 else None  # LoraManager 有时写 Python repr（单引号）
             except (ValueError, SyntaxError):
                 stack = None
     stack = _unwrap(stack)
@@ -1018,10 +1037,11 @@ def _sampler_bindings(nodes: dict[str, dict], nid: str) -> dict[str, Any]:
 def _upstream_sampler_ids(nodes: dict[str, dict], start_link: Any) -> list[str]:
     """从 latent/noise 入口向上游找所有采样器（用于判断段数与顺序）。"""
     out: list[str] = []
+    from collections import deque
     seen: set[str] = set()
-    queue: list[str] = [start_link[0]] if _is_link(start_link) else []
+    queue: deque = deque([start_link[0]]) if _is_link(start_link) else deque()
     while queue:
-        nid = queue.pop(0)
+        nid = queue.popleft()
         if nid in seen:
             continue
         seen.add(nid)
@@ -1036,10 +1056,11 @@ def _upstream_sampler_ids(nodes: dict[str, dict], start_link: Any) -> list[str]:
 
 def _save_prefix_of(nodes: dict[str, dict], consumers: dict[str, list[tuple[str, str]]], start: str) -> str | None:
     """向下游找 SaveImage/PreviewImage 的 filename_prefix，用来对上本机文件名。"""
+    from collections import deque
     seen = {start}
-    queue = [start]
+    queue = deque([start])
     while queue:
-        nid = queue.pop(0)
+        nid = queue.popleft()
         for cid, _ in consumers.get(nid, []):
             if cid in seen:
                 continue
@@ -1076,7 +1097,7 @@ def parse_comfy_prompt(graph: dict, filename_hint: str | None = None) -> dict[st
     sampler_ids.sort(key=lambda nid: (
         dist_save.get(nid, 10 ** 6),
         -len(latent_ups.get(nid) or []),
-        -int(nid) if nid.isdigit() else 0,
+        -int(nid) if nid.isascii() and nid.isdigit() else 0,
         -(bindings[nid].get("steps") or 0),
     ))
 

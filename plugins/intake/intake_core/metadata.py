@@ -185,39 +185,58 @@ def parse_png_text(data: bytes):
     """从 PNG 字节里取文本块；非 PNG 返回 None。
 
     ComfyUI 写 prompt/workflow；A1111 写 parameters；NovelAI 写 Comment/Description/
-    Software/Source/Title。键总是存在，缺失为空串。压缩块与总文本量都有上限，防解压炸弹。
+    Software/Source/Title。键总是存在，缺失为空串。先检查键名再解压；压缩块与总
+    文本量共享同一预算，防止重复/未知块绕过限制。
     """
     if not isinstance(data, (bytes, bytearray)) or bytes(data[:8]) != _PNG_SIG:
         return None
     out = {key: "" for key in _PNG_TEXT_KEYS}
     budget = MAX_PNG_TEXT_BYTES
+    chunks_seen = 0
     try:
         for ctype, body in _png_chunks(data):
+            chunks_seen += 1
+            if chunks_seen > 4096:
+                break
             if ctype not in (b"tEXt", b"zTXt", b"iTXt"):
                 continue
             if b"\x00" not in body:
                 continue
             key_raw, rest = body.split(b"\x00", 1)
             key = key_raw.decode("latin-1", "replace")
+            if key not in out:
+                continue  # 未知键不解压
+            if budget <= 0:
+                break
             try:
                 if ctype == b"tEXt":
-                    value = _text_value(rest)
+                    if len(rest) > budget:
+                        continue
+                    raw = rest
                 elif ctype == b"zTXt":
-                    value = _text_value(_decompress_limited(rest[1:]))
+                    if not rest or rest[0] != 0:
+                        continue
+                    raw = _decompress_limited(rest[1:], budget)
                 else:
+                    if len(rest) < 2:
+                        continue
                     comp_flag = rest[0]
+                    if rest[1] != 0:
+                        continue
                     # rest[1] = 压缩方法，随后 lang\0translated\0text
                     chunks = rest[2:].split(b"\x00", 2)
                     payload = chunks[2] if len(chunks) == 3 else b""
                     if comp_flag:
-                        payload = _decompress_limited(payload)
-                    value = _text_value(payload)
+                        payload = _decompress_limited(payload, budget)
+                    raw = payload
             except (zlib.error, IndexError):
                 continue
-            if key in out and value:
-                if len(value) > budget:
-                    continue
-                budget -= len(value)
+            used = len(raw)
+            if used > budget:
+                break
+            budget -= used
+            value = _text_value(raw)
+            if value:
                 out[key] = value
     except (struct.error, ValueError):
         return out
@@ -586,13 +605,25 @@ def _walk_model_chain(nodes: dict, start, acc: dict, res: dict, visited: set, de
     _walk_model_chain(nodes, _link(inputs.get("model"), nodes), acc, res, visited, depth + 1)
 
 
-def _collect_text(nodes: dict, start, res: dict, visited=frozenset(), depth: int = 0) -> str:
+MAX_TEXT_STEPS = 4096
+MAX_TEXT_OUTPUT = 1024 * 1024
+
+
+def _collect_text(nodes: dict, start, res: dict, visited=frozenset(), depth: int = 0,
+                  _state: dict | None = None) -> str:
     """从 conditioning 节点回溯提示词文本。
 
     认 CLIPTextEncode / easy positive|negative / JoinStringMulti / PrimitiveString：
     JoinStringMulti 只取实际存在的 string_N；easy 节点的同名字段若是连线则继续回溯。
+    共享步数预算 + 节点结果缓存，避免共享 DAG 指数展开。
     """
     if start is None:
+        return ""
+    if _state is None:
+        _state = {"steps": 0, "memo": {}}
+    _state["steps"] += 1
+    if _state["steps"] > MAX_TEXT_STEPS:
+        _warn(res, "text_budget_exceeded")
         return ""
     if depth > MAX_DEPTH:
         _warn(res, "text_depth_exceeded")
@@ -600,6 +631,14 @@ def _collect_text(nodes: dict, start, res: dict, visited=frozenset(), depth: int
     if start in visited:
         _warn(res, "text_cycle")
         return ""
+    memo = _state["memo"]
+    if start in memo:
+        return memo[start]
+
+    def _done(value: str) -> str:
+        value = value[:MAX_TEXT_OUTPUT]
+        memo[start] = value
+        return value
 
     node = nodes.get(start) or {}
     class_type = str(node.get("class_type") or "")
@@ -610,11 +649,11 @@ def _collect_text(nodes: dict, start, res: dict, visited=frozenset(), depth: int
     if "cliptextencode" in lowered:
         raw = inputs.get("text")
         if isinstance(raw, str) and raw.strip():
-            return raw.strip()
+            return _done(raw.strip())
         linked = _link(raw, nodes)
         if linked:
-            return _collect_text(nodes, linked, res, guarded, depth + 1)
-        return ""
+            return _done(_collect_text(nodes, linked, res, guarded, depth + 1, _state))
+        return _done("")
 
     # EasyUse 的「easy positive / easy negative」节点：正文在同名字段里，
     # 字段本身可能又是连线（例如再包一层 PrimitiveString），按引用继续回溯。
@@ -626,51 +665,54 @@ def _collect_text(nodes: dict, start, res: dict, visited=frozenset(), depth: int
     if easy_key:
         raw = inputs.get(easy_key)
         if isinstance(raw, str) and raw.strip():
-            return raw.strip()
+            return _done(raw.strip())
         linked = _link(raw, nodes)
         if linked:
-            return _collect_text(nodes, linked, res, guarded, depth + 1)
-        return ""
+            return _done(_collect_text(nodes, linked, res, guarded, depth + 1, _state))
+        return _done("")
 
     if lowered.startswith("joinstringmulti") or lowered.startswith("joinstring"):
         delimiter = inputs.get("delimiter")
         if not isinstance(delimiter, str):
             delimiter = " "
+        delimiter = delimiter[:32]
         keys = [k for k in inputs if _STRING_KEY_RE.fullmatch(k)]
         keys.sort(key=lambda k: int(_STRING_KEY_RE.fullmatch(k).group(1)))
         parts = []
+        total = 0
         for key in keys:
             value = inputs.get(key)
             if isinstance(value, str):
-                if value.strip():
-                    parts.append(value.strip())
-                continue
-            linked = _link(value, nodes)
-            if linked:
-                piece = _collect_text(nodes, linked, res, guarded, depth + 1)
-                if piece.strip():
-                    parts.append(piece.strip())
-        return delimiter.join(parts)
+                piece = value.strip()
+            else:
+                linked = _link(value, nodes)
+                piece = _collect_text(nodes, linked, res, guarded, depth + 1, _state).strip() if linked else ""
+            if piece:
+                parts.append(piece)
+                total += len(piece) + len(delimiter)
+                if total > MAX_TEXT_OUTPUT:
+                    break
+        return _done(delimiter.join(parts))
 
     if lowered.startswith("primitivestring") or lowered in ("string", "stringliteral"):
         value = inputs.get("value")
         if isinstance(value, str):
-            return value
+            return _done(value)
         linked = _link(value, nodes)
         if linked:
-            return _collect_text(nodes, linked, res, guarded, depth + 1)
-        return ""
+            return _done(_collect_text(nodes, linked, res, guarded, depth + 1, _state))
+        return _done("")
 
     for key in ("text", "value", "string", "prompt"):
         value = inputs.get(key)
         if isinstance(value, str) and value.strip():
-            return value.strip()
+            return _done(value.strip())
         linked = _link(value, nodes)
         if linked:
-            piece = _collect_text(nodes, linked, res, guarded, depth + 1)
+            piece = _collect_text(nodes, linked, res, guarded, depth + 1, _state)
             if piece:
-                return piece
-    return ""
+                return _done(piece)
+    return _done("")
 
 
 def _is_sampler(node: dict) -> bool:

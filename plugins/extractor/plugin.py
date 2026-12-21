@@ -415,11 +415,10 @@ def _api_import(ctx):
         raw = body.get("text")
         if path:
             _require_local_write(ctx)
-            fp = validate_fs_path(path)
-            if not fp.is_file():
-                raise TerminalCoreError(E_NOT_FOUND, f"文件不存在：{path[:200]}")
-            if fp.stat().st_size > store.limits()["max_import_bytes"]:
-                raise TerminalCoreError("LIMIT_EXCEEDED", "导入文件过大", http=413)
+            from agentbridge import pathsafe
+            fp = pathsafe.safe_local_file(path, max_bytes=store.limits()["max_import_bytes"], allow_state=True)
+            if fp is None:
+                raise TerminalCoreError(E_BAD_PATH, f"文件不存在或不允许读取：{path[:200]}")
             try:
                 raw = fp.read_text(encoding="utf-8-sig")
             except (OSError, UnicodeDecodeError) as exc:
@@ -618,6 +617,22 @@ def _api_data_root_post(ctx):
         target = validate_fs_path(raw)
         if not target.is_absolute():
             raise TerminalCoreError(E_BAD_PATH, "path 必须是绝对路径")
+        from agentbridge import pathsafe
+        if pathsafe.is_sensitive_path(target):
+            raise TerminalCoreError(E_BAD_PATH, "path 指向敏感目录或凭据文件")
+        probe_path = target
+        while True:
+            try:
+                if probe_path.exists():
+                    info = probe_path.lstat()
+                    if pathsafe.is_reparse_info(info):
+                        raise TerminalCoreError(E_BAD_PATH, "path 含符号链接或重解析点")
+                    break
+            except OSError:
+                raise TerminalCoreError(E_BAD_PATH, "path 不可访问") from None
+            if probe_path.parent == probe_path:
+                break
+            probe_path = probe_path.parent
         target = target.resolve()
         try:
             target.mkdir(parents=True, exist_ok=True)
@@ -806,15 +821,12 @@ def _register_capabilities(ctx) -> None:
         if not ctx.is_loopback():
             raise CliError("forbidden", "路径导入只允许本机")
         store, _root, _source = _get_store(ctx)
-        fp = Path(str(payload.get("path") or ""))
-        if not fp.is_file():
-            raise CliError("not_found", f"文件不存在：{fp}")
+        from agentbridge import pathsafe
+        fp = pathsafe.safe_local_file(payload.get("path"), max_bytes=MAX_IMPORT_BYTES, allow_state=True)
+        if fp is None:
+            raise CliError("not_found", "文件不存在或不允许读取")
         try:
-            if fp.stat().st_size > MAX_IMPORT_BYTES:
-                raise CliError("limit", f"文件过大（上限 {MAX_IMPORT_BYTES // 1024 // 1024} MB）")
             raw = fp.read_text(encoding="utf-8-sig")
-        except CliError:
-            raise
         except (OSError, UnicodeDecodeError) as exc:
             raise CliError("bad_param", f"读取文件失败：{exc}") from None
         return store.import_payload(

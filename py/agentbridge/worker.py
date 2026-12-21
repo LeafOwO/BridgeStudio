@@ -340,7 +340,12 @@ class Worker:
             reply = child.exchange(frame, self.timeout)
             healthy = True
             if 'error' in reply:
-                raise CliError(**reply['error'])  # 业务错误不是进程故障
+                err = reply.get('error')
+                if (isinstance(err, dict) and isinstance(err.get('code'), str)
+                        and isinstance(err.get('message'), str)
+                        and (err.get('hint') is None or isinstance(err.get('hint'), str))):
+                    raise CliError(err['code'], err['message'], err.get('hint') or '')
+                raise CliError('worker_protocol', '插件进程返回了无效错误')
             return reply['result']
         finally:
             with self.lock:
@@ -356,6 +361,10 @@ class Worker:
             close_error = self._dispose(dispose)
             if close_error is not None:
                 print(f'[worker] 回收子进程失败：{type(close_error).__name__}', file=sys.stderr)
+                with self.lock:
+                    still = bool(self._children)
+                if still:
+                    track_pending(self)
             self._maybe_unregister_atexit()
 
     def restart(self):
@@ -368,6 +377,9 @@ class Worker:
         if err is not None:
             with self.lock:
                 self.failures = old_failures
+                still = bool(self._children)
+            if still:
+                track_pending(self)
             raise CliError('worker_close_failed', '插件进程关闭失败')
         with self.lock:
             self.failures = 0
@@ -378,6 +390,11 @@ class Worker:
             self.closed = True
             old = list(self._children)
         err = self._dispose(old)
+        if err is not None:
+            with self.lock:
+                still = bool(self._children)
+            if still:
+                track_pending(self)
         self._maybe_unregister_atexit()
         if err is not None:
             raise err

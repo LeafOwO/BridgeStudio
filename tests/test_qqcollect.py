@@ -13,8 +13,10 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
+import urllib.request
 import zlib
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -393,7 +395,18 @@ class Isolated(unittest.TestCase):
         self.ctx = next(c for c in loaded if c.plugin_id == "qqcollect")
         self.qq = sys.modules["agentbridge_plugin_qqcollect"]
         self.qce = sys.modules["agentbridge_plugin_qqcollect.qqcollect_core.qce"]
+        self.gf = sys.modules["agentbridge_plugin_qqcollect.qqcollect_core.groupfiles"]
         _ = qce_mod
+
+        @contextmanager
+        def _open_group(req, timeout):
+            part = urllib.parse.urlsplit(req.full_url)
+            local_url = self.http.base + part.path + (("?" + part.query) if part.query else "")
+            local_req = urllib.request.Request(local_url, headers=dict(req.header_items()))
+            with self.qce.open_direct(local_req, timeout) as resp:
+                yield resp
+
+        self.stack.enter_context(patch.object(self.gf, "_open_download", side_effect=_open_group))
         self.stack.enter_context(patch.object(self.qce, "QQ_BASE", self.http.base))
         self.api = {}
         for method, path, fn in plugins.all_routes():
@@ -1070,7 +1083,7 @@ class ActionTests(Isolated):
             "folders": [],
         }
         self.http.images["/files/pack.zip"] = b"0123456789ab"
-        self.http.file_urls["f2"] = self.http.base + "/files/pack.zip"
+        self.http.file_urls["f2"] = "https://example.invalid/files/pack.zip"
         self.invoke("files/scan", {})
         job = self.wait_status_job("files_job")
         self.assertEqual(job["state"], "done", job)
@@ -1138,7 +1151,7 @@ class ActionTests(Isolated):
             "folders": [],
         }
         self.http.images["/files/new.bin"] = b"abc"
-        self.http.file_urls["fresh"] = self.http.base + "/files/new.bin"
+        self.http.file_urls["fresh"] = "https://example.invalid/files/new.bin"
         self.invoke("files/download", {"ids": [item["id"]]})
         dl = self.wait_status_job("file_download_job")
         self.assertEqual(dl["state"], "done", dl)
@@ -1439,7 +1452,7 @@ class RegressionTests(Isolated):
         sample = home / "sample.bin"
         sample.write_bytes(b"12345")
         self.assertIsNone(self.qce.valid_local_path(str(sample), max_bytes=4))
-        self.assertEqual(self.qce.valid_local_path(str(sample), max_bytes=5), sample)
+        self.assertEqual(self.qce.valid_local_path(str(sample), max_bytes=5, cache_dirs=[home]), sample)
         png = png_bytes(api_graph(), None)
         self.http.images["/img/cat.png"] = png
         cfg = {"qce_url": self.http.base, "onebot_url": self.http.base, "groups": []}

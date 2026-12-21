@@ -5,6 +5,7 @@ import ipaddress
 import json
 import re
 import socket
+import ssl
 import threading
 import time
 from urllib.parse import urlsplit
@@ -44,6 +45,52 @@ def field(value, limit):
     return value
 
 
+def _allowed_https_ip(host, port):
+    """解析并固定公网/本机回环 IP，拒绝私网、链路本地与保留地址。"""
+    try:
+        ip = ipaddress.ip_address(str(host).split('%', 1)[0])
+        if getattr(ip, 'ipv4_mapped', None) is not None:
+            ip = ip.ipv4_mapped
+        if not (ip.is_global or ip.is_loopback):
+            raise CliError('bad_param', 'API 基址必须指向公网地址。')
+        return str(ip)
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        raise CliError('bad_param', 'API 基址域名无法解析。') from None
+    ips = []
+    for info in infos:
+        addr = str(info[4][0]).split('%', 1)[0]
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            continue
+        if getattr(ip, 'ipv4_mapped', None) is not None:
+            ip = ip.ipv4_mapped
+        if not (ip.is_global or ip.is_loopback):
+            raise CliError('bad_param', 'API 基址解析到内网或保留地址。')
+        ips.append(str(ip))
+    if not ips:
+        raise CliError('bad_param', 'API 基址域名无法解析。')
+    return ips[0]
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, host, port, ip, timeout):
+        super().__init__(host, port, timeout=timeout, context=ssl.create_default_context())
+        self._pinned_ip = ip
+
+    def connect(self):
+        sock = socket.create_connection((self._pinned_ip, self.port), self.timeout)
+        try:
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        except Exception:
+            sock.close()
+            raise
+
+
 def complete(settings, key, text, limiter):
     url = urlsplit(endpoint(settings['base_url']))
     body = json.dumps({'model': settings['model'], 'stream': False, 'messages': [
@@ -55,15 +102,22 @@ def complete(settings, key, text, limiter):
         headers['Authorization'] = 'Bearer ' + key
     # HTTPConnection does not follow redirects or consult environment proxies. Bound DNS,
     # slow headers and chunked streams together, not just individual socket reads.
-    cls = http.client.HTTPSConnection if url.scheme == 'https' else http.client.HTTPConnection
-    conn = cls(url.hostname, url.port, timeout=TIMEOUT)
     done = threading.Event()
     deadline = time.monotonic() + TIMEOUT
     output = []
     sockets = []
+    holder = {}
 
     def run():
+        conn = None
         try:
+            if url.scheme == 'https':
+                port = url.port or 443
+                ip = _allowed_https_ip(url.hostname, port)
+                conn = _PinnedHTTPSConnection(url.hostname, port, ip, TIMEOUT)
+            else:
+                conn = http.client.HTTPConnection(url.hostname, url.port, timeout=TIMEOUT)
+            holder['conn'] = conn
             conn.connect()
             sockets.append(conn.sock)
             if time.monotonic() >= deadline:
@@ -86,7 +140,8 @@ def complete(settings, key, text, limiter):
             # Never surface upstream text, headers or exception strings.
             pass
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
             limiter.release()
             done.set()
 

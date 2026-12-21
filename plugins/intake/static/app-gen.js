@@ -719,7 +719,7 @@ function openStyleCheck(item, check) {
 }
 
 function applyStyleCheckDecisions() {
-  var decisions = { loras: {}, model: '' };
+  var decisions = { loras: Object.create(null), model: '' };
   var rows = styleCheckBody ? styleCheckBody.querySelectorAll('.style-check-row') : [];
   Array.prototype.forEach.call(rows, function (row) {
     var select = row.querySelector('select');
@@ -732,7 +732,7 @@ function applyStyleCheckDecisions() {
 }
 
 function styleWithDecisions(item, decisions) {
-  var choices = (decisions && decisions.loras) || {};
+  var choices = (decisions && decisions.loras) || Object.create(null);
   var groups = (item.groups || []).map(function (group) {
     var rows = [];
     (group.loras || []).forEach(function (row) {

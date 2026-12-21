@@ -208,6 +208,7 @@ FRAMEWORK_PROBE_TIMEOUT = 6.0
 FRAMEWORK_UPLOAD_LIMIT = 11 * 1024 * 1024
 FRAMEWORK_RESPONSE_LIMIT = 4 * 1024 * 1024
 ALLOW_REMOTE_ENV = "IMAGE_META_INSPECTOR_ALLOW_REMOTE"
+REMOTE_TOKEN_ENV = "IMAGE_META_INSPECTOR_REMOTE_TOKEN"
 
 
 class FrameworkError(RuntimeError):
@@ -681,7 +682,22 @@ def _source_mtime(module) -> str:
         return ""
 
 
-_RELOAD_LOCK = threading.Lock()
+def _reload_guard_lock():
+    """跨 importlib.reload 保持同一把锁：锁对象存进不参与重载的独立模块。"""
+    import sys as _sys
+    import threading as _threading
+    import types as _types
+
+    name = "_image_meta_inspector_reload_guard"
+    mod = _sys.modules.get(name)
+    if mod is None:
+        mod = _types.ModuleType(name)
+        mod.lock = _threading.Lock()
+        _sys.modules[name] = mod
+    return mod.lock
+
+
+_RELOAD_LOCK = _reload_guard_lock()
 
 
 def reload_self() -> dict:
@@ -779,6 +795,17 @@ def request_allowed(request) -> bool:
     if not hostname:
         return False
     allow_remote = str(os.environ.get(ALLOW_REMOTE_ENV, "")).strip().lower() in ("1", "true", "yes", "on")
+    if allow_remote:
+        import hmac as _hmac
+
+        expected_token = str(os.environ.get(REMOTE_TOKEN_ENV, "") or "").strip()
+        given = str(headers.get("X-Meta-Inspector-Token") or "").strip()
+        auth = str(headers.get("Authorization") or "").strip()
+        if not given and auth.lower().startswith("bearer "):
+            given = auth[7:].strip()
+        if (not expected_token or not given
+                or not _hmac.compare_digest(given.encode("utf-8"), expected_token.encode("utf-8"))):
+            return False
     peer = _request_peer(request)
     if not _loopback_ip(peer) and not allow_remote:
         return False
@@ -798,7 +825,7 @@ def request_allowed(request) -> bool:
             parsed = urllib.parse.urlsplit(referer)
         except ValueError:
             return False
-        if parsed.netloc.lower() != host:
+        if parsed.scheme not in ("http", "https") or parsed.netloc.lower() != host:
             return False
     site = str(headers.get("Sec-Fetch-Site") or "").strip().lower()
     if site and site not in ("same-origin", "none"):

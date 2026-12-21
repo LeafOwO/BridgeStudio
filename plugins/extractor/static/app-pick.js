@@ -14,9 +14,7 @@ function randomPickerTicket() {
       return out;
     }
   } catch (e) { /* fall through */ }
-  var fallback = '';
-  for (var j = 0; j < 32; j++) fallback += Math.floor(Math.random() * 16).toString(16);
-  return fallback;
+  return '';
 }
 
 function tagPickerDialog() { return $('#tagPickerBox'); }
@@ -29,6 +27,7 @@ function openTagPicker() {
   var composer = $('#composer');
   if (composer) composer.hidden = false;
   var ticket = randomPickerTicket();
+  if (!ticket) return;
   pickerState.active = true;
   pickerState.ticket = ticket;
   pickerState.frame = frame;

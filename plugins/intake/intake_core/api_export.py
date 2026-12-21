@@ -91,8 +91,8 @@ def export(kind, path) -> tuple:
         if resolved is not None:
             # 默认 vault 就是 state：settings/registry 等内部配置不属于可导出资料。
             try:
-                internal = {(Path(state) / name).resolve() for name in ("settings.json", "library-registry.json")}
-                if resolved.resolve() in internal:
+                internal = {(Path(state) / name).resolve() for name in ("settings.json", "library-registry.json", "style-index.json")}
+                if resolved.resolve() in internal or resolved.name.startswith(".intake-sources-"):
                     resolved = None
             except OSError:
                 resolved = None

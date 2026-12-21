@@ -250,9 +250,6 @@ class Inbox:
             if key in self.seen:
                 self.stats['duplicate'] += 1
                 return {'accepted': False}
-            self.seen[key] = None
-            if len(self.seen) > 2048:
-                self.seen.popitem(last=False)
             self.stats['received'] += 1
             if sender and sender in self.blacklist:
                 self.stats['blacklisted'] += 1
@@ -291,6 +288,9 @@ class Inbox:
                 return self._skip(run, 'duplicate')
             if len(self.rows) >= MAX_ITEMS or self.payload_bytes + len(raw) > MAX_MEDIA:
                 return self._skip(run, 'full')
+            self.seen[key] = None
+            if len(self.seen) > 2048:
+                self.seen.popitem(last=False)
             uid = secrets.token_hex(12)
             self.rows[uid] = dict(id=uid, group=group, created=int(time.time()),
                                   kind='image' if raw else 'text', raw=raw, digest=digest,

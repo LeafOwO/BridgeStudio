@@ -251,6 +251,16 @@ def _status_for(code) -> int:
 class StandaloneHandler(BaseHTTPRequestHandler):
     server_version = "intake-standalone/1.0"
     sys_version = ""
+    timeout = 15
+
+    def log_message(self, format, *args):  # noqa: A002 - 覆盖基类签名，脱敏查询令牌
+        import re as _re
+
+        text = format % args if args else str(format)
+        text = _re.sub(r"(?i)([?&]t=)[^&\s]+", r"\1[redacted]", text)
+        text = _re.sub(r"(?i)(intake_token=)[^;\s]+", r"\1[redacted]", text)
+        sys.stderr.write("%s - - [%s] %s\n" % (
+            self.address_string(), self.log_date_time_string(), text))
 
     # ---- 方法入口 ---------------------------------------------------------- #
 
@@ -333,9 +343,18 @@ class StandaloneHandler(BaseHTTPRequestHandler):
                 cookie_token = value
                 break
         given = query_token or header_token or cookie_token
-        ok = bool(given) and secrets.compare_digest(str(given), expected)
-        via_query = bool(query_token) and secrets.compare_digest(str(query_token), expected)
-        return ok, via_query
+
+        def _same(a, b) -> bool:
+            try:
+                return bool(a) and bool(b) and secrets.compare_digest(
+                    str(a).encode("utf-8"), str(b).encode("utf-8"))
+            except (TypeError, ValueError):
+                return False
+
+        if not given or not _same(given, expected):
+            return False, False
+        via_query = _same(query_token, expected)
+        return True, via_query
 
     def _handle(self, method: str) -> None:
         parsed = urlparse(self.path)

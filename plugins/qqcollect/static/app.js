@@ -99,6 +99,7 @@
     runTargets: null,
     timers: {},
     authStopped: false,
+    statusSeq: 0,
   };
 
   function loadPrefs() {
@@ -279,11 +280,13 @@
   async function refreshStatus(force, retry) {
     if (retry) state.authStopped = false;
     if (state.authStopped) return;
+    var seq = ++state.statusSeq;
     try {
       var prevJob = jobState(state.status, 'job');
       var prevFiles = jobState(state.status, 'files');
       var prevDl = jobState(state.status, 'dl');
       var s = await api('status');
+      if (seq !== state.statusSeq) return;
       var nextJob = jobState(s, 'job');
       var nextFiles = jobState(s, 'files');
       var nextDl = jobState(s, 'dl');
@@ -436,7 +439,10 @@
       img.loading = 'lazy';
       img.alt = item.preview || item.md5;
       img.src = thumbUrl(item.md5, 'thumb');
-      img.addEventListener('error', function () { img.src = thumbUrl(item.md5, 'original'); });
+      img.addEventListener('error', function fallbackThumb() {
+        img.removeEventListener('error', fallbackThumb);
+        img.src = thumbUrl(item.md5, 'original');
+      });
       wrap.appendChild(img);
       if (masked) wrap.appendChild(el('div', 'mask-note', '敏感群图片 · 点击查看'));
       wrap.addEventListener('click', function () { openLightbox(index); });

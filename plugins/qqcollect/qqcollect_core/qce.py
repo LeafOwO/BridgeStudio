@@ -179,12 +179,48 @@ def direct_json(url: str, body: dict | None = None, headers: dict | None = None,
     return parsed
 
 
+MAX_TOKEN_FILE_BYTES = 256 * 1024
+
+
+def _read_token_bytes(path: Path) -> bytes:
+    try:
+        info = os.lstat(path)
+    except OSError:
+        raise CollectError("无法读取 QCE token 文件，请检查 QQChatExporter 是否已启动/登录，或检查 token 路径配置。") from None
+    if (_link_like(info) or not stat.S_ISREG(info.st_mode)
+            or info.st_size <= 0 or info.st_size > MAX_TOKEN_FILE_BYTES):
+        raise CollectError("QCE token 文件不可用（需为普通小文件，且不能是链接）。")
+    try:
+        fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    except OSError:
+        raise CollectError("无法读取 QCE token 文件，请检查 QQChatExporter 是否已启动/登录，或检查 token 路径配置。") from None
+    try:
+        st = os.fstat(fd)
+        if ((st.st_dev, st.st_ino) != (info.st_dev, info.st_ino)
+                or not stat.S_ISREG(st.st_mode) or st.st_size > MAX_TOKEN_FILE_BYTES):
+            raise CollectError("QCE token 文件在读取前已变化。")
+        chunks = []
+        total = 0
+        while True:
+            chunk = os.read(fd, min(65536, MAX_TOKEN_FILE_BYTES - total + 1))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > MAX_TOKEN_FILE_BYTES:
+                raise CollectError("QCE token 文件超过大小上限。")
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
 def read_token(cfg: dict) -> str:
     path = cfg_mod.token_path(cfg)
+    raw_bytes = _read_token_bytes(path)
     try:
-        raw = json.loads(path.read_text(encoding="utf-8-sig"))
+        raw = json.loads(raw_bytes.decode("utf-8-sig"))
         token = raw.get("accessToken") if isinstance(raw, dict) else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, UnicodeDecodeError):
         raise CollectError("无法读取 QCE token 文件，请检查 QQChatExporter 是否已启动/登录，或检查 token 路径配置。") from None
     if not isinstance(token, str) or not token.strip():
         raise CollectError("QCE token 文件中没有有效的 accessToken。")
@@ -380,16 +416,119 @@ def valid_md5(value) -> str:
     return md5 if _MD5.fullmatch(md5) else ""
 
 
-def valid_local_path(raw, max_bytes: int = MAX_IMAGE_BYTES) -> Path | None:
-    if not isinstance(raw, str) or not raw:
+def _link_like(info) -> bool:
+    if stat.S_ISLNK(getattr(info, "st_mode", 0)):
+        return True
+    return bool(getattr(info, "st_file_attributes", 0) & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT
+
+
+def _local_cache_dirs(cfg: dict | None) -> list[Path]:
+    raw = cfg.get("local_cache_dirs") if isinstance(cfg, dict) else None
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out: list[Path] = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        text = item.strip()
+        if (not text or len(text) > 500 or any(ord(ch) < 32 or ord(ch) == 127 for ch in text)):
+            continue
+        path = Path(text)
+        if not path.is_absolute() or not path.drive or text.startswith(("\\\\", "//")):
+            continue
+        try:
+            real = Path(os.path.realpath(path))
+        except OSError:
+            continue
+        if real.is_dir() and real not in out:
+            out.append(real)
+        if len(out) >= 16:
+            break
+    return out
+
+
+def valid_local_path(raw, max_bytes: int = MAX_IMAGE_BYTES,
+                     cache_dirs: list[Path] | tuple = ()) -> Path | None:
+    """仅允许配置白名单目录内的普通文件；逐级 lstat 拒绝符号链接/重解析点与穿越。"""
+    if not isinstance(raw, str) or not raw or "\x00" in raw or len(raw) > 1000:
+        return None
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        return None
+    if not cache_dirs:
+        return None
+    if raw.startswith(("\\\\", "//")):
         return None
     try:
         path = Path(raw)
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or path.is_symlink() or info.st_size <= 0 or info.st_size > max_bytes:
+        if not path.is_absolute() or not path.drive:
             return None
-        return path
+        tail = raw[2:] if len(raw) >= 2 and raw[1] == ":" else raw
+        if ":" in tail:
+            return None
+        segs = [s for s in tail.replace("\\", "/").split("/") if s]
+        if not segs or any(s in (".", "..") for s in segs):
+            return None
+        cand = Path(os.path.abspath(str(path)))
+    except (OSError, ValueError):
+        return None
+    for root in cache_dirs:
+        try:
+            root_abs = Path(os.path.abspath(str(root)))
+            rel = os.path.relpath(str(cand), str(root_abs))
+            if rel == "." or rel.startswith("..") or os.path.isabs(rel):
+                continue
+            rel_parts = Path(rel).parts
+            if not rel_parts:
+                continue
+            cur = root_abs
+            root_st = os.lstat(cur)
+            if _link_like(root_st) or not stat.S_ISDIR(root_st.st_mode):
+                continue
+            ok = True
+            for idx, part in enumerate(rel_parts):
+                cur = cur / part
+                st = os.lstat(cur)
+                if _link_like(st):
+                    ok = False
+                    break
+                if idx < len(rel_parts) - 1:
+                    if not stat.S_ISDIR(st.st_mode):
+                        ok = False
+                        break
+                elif (not stat.S_ISREG(st.st_mode) or st.st_size <= 0
+                      or st.st_size > max_bytes):
+                    ok = False
+                    break
+            if ok:
+                return Path(raw)
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def _open_local_image(cfg: dict, raw, max_bytes: int):
+    """校验并在打开后复核 fstat/lstat 身份，避免 lstat→open 替换竞态。"""
+    path = valid_local_path(raw, max_bytes=max_bytes, cache_dirs=_local_cache_dirs(cfg))
+    if path is None:
+        return None
+    try:
+        fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_BINARY", 0))
     except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        lst = os.lstat(path)
+        if (_link_like(lst) or not stat.S_ISREG(st.st_mode)
+                or (st.st_dev, st.st_ino) != (lst.st_dev, lst.st_ino)
+                or st.st_size <= 0 or st.st_size > max_bytes):
+            os.close(fd)
+            return None
+        return path, os.fdopen(fd, "rb"), st
+    except (OSError, ValueError):
+        try:
+            os.close(fd)
+        except OSError:
+            pass
         return None
 
 
@@ -673,10 +812,11 @@ def fetch_prefix(cfg: dict, rec: dict, rkey_box: dict, *, log=None, timeout: flo
                  cancel_event=None) -> bytes | None:
     """取图片前 128 KiB（本地缓存优先，否则 Range 请求）。获取失败/不可靠返回 None。"""
     _check_cancel(cancel_event)
-    local = valid_local_path(rec.get("local"))
-    if local is not None:
+    opened = _open_local_image(cfg, rec.get("local"), MAX_IMAGE_BYTES)
+    if opened is not None:
+        _path, fh, _st = opened
         try:
-            with local.open("rb") as fh:
+            with fh:
                 return fh.read(max_prefix)
         except OSError:
             pass
@@ -727,11 +867,12 @@ def fetch_tail(cfg: dict, rec: dict, rkey_box: dict, *, log=None, timeout: float
                cancel_event=None) -> bytes | None:
     """取图片最后 tail_bytes 字节（用于检查 IDAT 之后的文本元数据）；失败返回 None。"""
     _check_cancel(cancel_event)
-    local = valid_local_path(rec.get("local"))
-    if local is not None:
+    opened = _open_local_image(cfg, rec.get("local"), MAX_IMAGE_BYTES)
+    if opened is not None:
+        _path, fh, st = opened
         try:
-            size = local.stat().st_size
-            with local.open("rb") as fh:
+            with fh:
+                size = st.st_size
                 fh.seek(max(0, size - tail_bytes))
                 return fh.read(tail_bytes)
         except OSError:
@@ -790,10 +931,11 @@ def download_image(cfg: dict, rec: dict, rkey_box: dict, *, log=None, timeout: f
                    cancel_event=None) -> bytes:
     """下载图片全部字节（本地 sourcePath 优先，否则 QQ 源）；超过 max_bytes 抛 CollectError。"""
     _check_cancel(cancel_event)
-    local = valid_local_path(rec.get("local"), max_bytes=max_bytes)
-    if local is not None:
+    opened = _open_local_image(cfg, rec.get("local"), max_bytes)
+    if opened is not None:
+        _path, fh, _st = opened
         try:
-            with local.open("rb") as fh:
+            with fh:
                 data = fh.read(max_bytes + 1)
             if 0 < len(data) <= max_bytes:
                 return data

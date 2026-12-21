@@ -465,10 +465,13 @@ function syncFavorites(items) {
   }
 }
 
+var entriesSeq = 0;
+
 async function loadEntries(reset, opts) {
   opts = opts || {};
   if (S.mode === 'offline') { rebuildFreeEntries(); renderEntries(); return; }
   if (!S.libIds.length) { S.entries = []; S.nextCursor = null; renderEntries(); return; }
+  var seq = ++entriesSeq;
   var q = 'entries?library=' + encodeURIComponent(S.libIds.join(','));
   if (opts.query) q += '&q=' + encodeURIComponent(opts.query);
   if (opts.favorite) q += '&favorite=1';
@@ -476,6 +479,7 @@ async function loadEntries(reset, opts) {
   setStatus('加载条目…');
   try {
     var data = await request(q);
+    if (seq !== entriesSeq) return;
     var items = (data && data.items) || [];
     if (reset) {
       S.entries = items.slice();
@@ -494,6 +498,7 @@ async function loadEntries(reset, opts) {
     setStatus(items.length ? '已加载 ' + S.entries.length + ' / ' + S.total + ' 条' : '没有条目');
     renderEntries();
   } catch (e) {
+    if (seq !== entriesSeq) return;
     if (e.status === 401) return;
     setState('error', '加载条目失败：' + e.message, [{ label: '重试', act: 'reload-entries' }]);
     setStatus('加载失败');

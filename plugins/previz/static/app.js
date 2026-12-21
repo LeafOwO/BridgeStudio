@@ -95,6 +95,18 @@
     return engine.state.sceneObjects.find((o) => o.id === engine.state.selectedObjectId) || null;
   }
   function render() { engine.needsRender = true; }
+  function stackSelected() {
+    const s = engine.state;
+    if (!s || s.selectedObjectIds.length < 2) {
+      toast('请先按住 Shift 多选至少 2 个物体（例如底下的立方体/平面 + 上面的人偶）');
+      return;
+    }
+    engine.pushSceneUndo();
+    const res = engine.snapSelectedOntoBase();
+    if (!res || !res.ok) { toast((res && res.message) || '吸附失败'); return; }
+    syncSceneObjectUI(); render();
+    toast(`已将 ${res.uppers.join('、')} 精准吸附到 ${res.base} 顶面！`);
+  }
   function legacyNames() {
     const map = {};
     (catalog.poses.legacy || []).forEach((p) => { map[p.id] = p.name; });
@@ -1009,7 +1021,7 @@
     $('projSearch').addEventListener('input', (e) => renderProjectionList(e.target.value));
     // lines/theme
     $('pvThemes').querySelectorAll('.theme-btn').forEach((b) => b.addEventListener('click', () => { engine.applyColorTheme(b.dataset.theme); syncThemeUI(); render(); }));
-    const bindToggle = (id, key, extra) => { const el = $(id); if (el) el.addEventListener('change', (e) => { engine.state[key] = e.target.checked; if (extra) extra(); render(); }); };
+    const bindToggle = (id, key, extra) => { const el = $(id); if (el) el.addEventListener('change', (e) => { engine.state.show[key] = e.target.checked; if (extra) extra(); render(); }); };
     bindToggle('showXChk', 'x');
     $('colorXInput').addEventListener('input', (e) => { engine.state.colors.x = e.target.value; render(); });
     bindToggle('showYChk', 'y'); $('colorYInput').addEventListener('input', (e) => { engine.state.colors.y = e.target.value; render(); });
@@ -1051,8 +1063,8 @@
     $('inspScaleSlider').addEventListener('input', (e) => editSel((s) => { s.scale = parseFloat(e.target.value); if (s.type === 'human') s.height_cm = Math.round(s.scale * 170); }));
     [['inspBoxW', 'sx'], ['inspBoxH', 'sy'], ['inspBoxD', 'sz']].forEach(([id, key]) => $(id).addEventListener('input', (e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v) && v >= 0.04) editSel((s) => { s[key] = v; }); }));
     $('flipPlaneBtn').addEventListener('click', () => { const s = selectedObject(); if (!s || s.type !== 'plane') return; engine.pushSceneUndo(); const tmp = s.sy; s.sy = s.sz; s.sz = tmp; engine.snapObjectToGround(s); syncSceneObjectUI(); render(); toast(s.sy > s.sz ? '平面已立起当墙面' : '平面已放平当台面'); });
-    $('quickStackBtn').addEventListener('click', () => { engine.pushSceneUndo(); engine.snapSelectedOntoBase(); syncSceneObjectUI(); render(); });
-    $('inspStackBtn').addEventListener('click', () => { engine.pushSceneUndo(); engine.snapSelectedOntoBase(); syncSceneObjectUI(); render(); });
+    $('quickStackBtn').addEventListener('click', () => stackSelected());
+    $('inspStackBtn').addEventListener('click', () => stackSelected());
     const groundSel = () => { const s = selectedObject(); if (!s) return; engine.pushSceneUndo(); engine.snapObjectToGround(s); syncSceneObjectUI(); render(); toast('已贴地'); };
     $('quickGroundBtn').addEventListener('click', groundSel); $('inspGroundBtn').addEventListener('click', groundSel);
     $('quickDupBtn').addEventListener('click', () => { if (!selectedObject()) return; engine.pushSceneUndo(); const c = engine.duplicateObject(); syncSceneObjectUI(); render(); if (c) toast(`已复制 ${c.name}`); });
@@ -1076,7 +1088,6 @@
     $('closePoseLibBtn').addEventListener('click', () => closeModal('poseLibraryModal'));
     $('poseLibraryModal').addEventListener('click', (e) => { if (e.target === $('poseLibraryModal')) closeModal('poseLibraryModal'); });
     $('poseLibSearch').addEventListener('input', renderPoseLibrary);
-    $('poseResetQuickBtn').addEventListener('click', () => resetJoints());
     $('togglePoseStudioBtn').addEventListener('click', () => setPoseStudioOpen(!engine.state.poseStudioOpen));
     $('closePosePanelBtn').addEventListener('click', () => setPoseStudioOpen(false));
     $('mirrorPoseChk').addEventListener('change', (e) => { engine.state.mirrorPose = e.target.checked; });
@@ -1207,7 +1218,7 @@
     else if (e.key === 'p' || e.key === 'P' || e.key === 'Tab') {
       const sel = selectedObject();
       if (sel && sel.type === 'human') { if (e.key === 'Tab') e.preventDefault(); setPoseStudioOpen(!s.poseStudioOpen); }
-    } else if (e.key === 'f' || e.key === 'F') { if (s.selectedObjectIds.length >= 2) { engine.pushSceneUndo(); engine.snapSelectedOntoBase(); syncSceneObjectUI(); render(); } }
+    } else if (e.key === 'f' || e.key === 'F') { if (s.selectedObjectIds.length >= 2) { stackSelected(); } }
     else if (e.key === 'g' || e.key === 'G') { if (s.selectedObjectId) { setTool('select'); setGizmoMode('move'); toast('三轴移动手柄 (G)'); } }
     else if (e.key === 'r' || e.key === 'R') { if (s.selectedObjectId) { setTool('select'); setGizmoMode('rotate'); toast('旋转环手柄 (R)'); } }
     else if (e.shiftKey && (e.key === 'd' || e.key === 'D')) { if (s.selectedObjectId) { e.preventDefault(); engine.pushSceneUndo(); engine.duplicateObject(); syncSceneObjectUI(); render(); } }
@@ -1476,7 +1487,7 @@
   }
 
   // ======================= external reference pose gallery =======================
-  const refs = { galleries: [], current: '', total: 0, offset: 0, groups: [], cardImage: new Map(), lightbox: null };
+  const refs = { galleries: [], current: '', total: 0, offset: 0, groups: [], cardImage: new Map(), lightbox: null, seq: 0 };
   async function openRefs() {
     $('pvRefsModal').hidden = false;
     $('pvRefsStatus').textContent = '读取中…';
@@ -1536,17 +1547,19 @@
   }
   async function loadRefsGroups(reset) {
     if (!refs.current) return;
+    const seq = ++refs.seq;
     if (reset) { refs.offset = 0; refs.groups = []; refs.cardImage.clear(); clear($('pvRefsGrid')); }
     const p = refsQuery(); p.set('offset', String(refs.offset));
     try {
       const data = await api('/api/previz/v1/refs/groups?' + p.toString());
+      if (seq !== refs.seq) return;
       refs.total = data.total; refs.groups = reset ? data.items : refs.groups.concat(data.items);
       refs.offset = refs.groups.length;
       $('pvRefsEmpty').hidden = data.items.length > 0 || refs.total > 0;
       if (!refs.total) { $('pvRefsEmpty').hidden = false; $('pvRefsEmpty').textContent = '没有匹配的参考姿势'; }
       data.items.forEach((g) => renderRefGroupCard(g));
       $('pvRefsMore').hidden = refs.offset >= refs.total;
-    } catch (e) { $('pvRefsStatus').textContent = '加载失败：' + e.message; }
+    } catch (e) { if (seq === refs.seq) $('pvRefsStatus').textContent = '加载失败：' + e.message; }
   }
   function renderRefGroupCard(group) {
     const card = h('div', 'pose-card ref-card');
@@ -1577,6 +1590,7 @@
     const lb = refs.lightbox; if (!lb) return;
     const group = refs.groups[lb.groupIndex]; if (!group) return;
     const angle = group.angles[lb.angleIndex] || group.angles[0];
+    if (!angle) { toast('该参考姿势没有可用角度'); return; }
     $('pvRefImage').src = angle.image_url;
     $('pvRefMeta').textContent = '';
     [['姿势编号', group.number], ['姿势名称', group.name], ['角度', angle.angle], ['体系', group.system], ['分类', group.category], ['检索', angle['检索']]].forEach(([k, v]) => {
@@ -1643,9 +1657,13 @@
     const localOnly = (id, hide) => { const el = $(id); if (!el) return; el.disabled = !role.localAdmin; if (hide) el.hidden = !role.localAdmin; };
     localOnly('pvRefsRegister', true); localOnly('pvRefsRemove', true); localOnly('pvRefsPath', true); localOnly('pvRefsTitle', true);
   }
+  let renderLoopActive = true;
+  window.addEventListener('pagehide', () => { renderLoopActive = false; });
+  window.addEventListener('pageshow', () => { renderLoopActive = true; });
   function startRenderLoop() {
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
     function tick() {
+      if (!renderLoopActive) return;
       if (engine.needsRender && canvas) {
         const rect = canvas.parentElement.getBoundingClientRect();
         const w = Math.max(1, Math.floor(rect.width)), hh = Math.max(1, Math.floor(rect.height));

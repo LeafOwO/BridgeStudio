@@ -26,6 +26,26 @@ def require(ok, message):
         raise ValueError(message)
 
 
+MAX_MEMBER_BYTES = 64 * 1024 * 1024
+
+
+def _read_member(arc, member, limit=MAX_MEMBER_BYTES):
+    """按实际读取字节计数，防止伪造 ZIP 头 file_size 的压缩炸弹。"""
+    require(member.file_size <= limit, 'Unexpected member metadata: ' + member.filename)
+    chunks = []
+    total = 0
+    with arc.open(member) as stream:
+        while True:
+            chunk = stream.read(min(1 << 20, limit + 1 - total))
+            if not chunk:
+                break
+            total += len(chunk)
+            require(total <= member.file_size and total <= limit, 'ZIP member size mismatch: ' + member.filename)
+            chunks.append(chunk)
+    require(total == member.file_size, 'ZIP member size mismatch: ' + member.filename)
+    return b''.join(chunks)
+
+
 def check(path, profile, version, expected, runtime=None):
     prefix = 'agent-bridge/' if profile == 'source' else 'BridgeStudio/'
     with zipfile.ZipFile(path) as arc:
@@ -34,15 +54,18 @@ def check(path, profile, version, expected, runtime=None):
         require(not arc.comment and len(infos) == len(names) and set(arc.namelist()) == names,
                 'Unexpected, duplicate or missing member')
         require(len({k.casefold() for k in names}) == len(names), 'Name collision')
+        by_name = {}
         for i in infos:
             require(i.orig_filename == i.filename and i.external_attr >> 16 == 0o100644 and
                     not i.extra and not i.comment and not i.flag_bits & 1 and
-                    i.file_size < 64 * 1024 * 1024 and i.date_time == (1980, 1, 1, 0, 0, 0),
+                    i.file_size < MAX_MEMBER_BYTES and i.date_time == (1980, 1, 1, 0, 0, 0),
                     'Unexpected member metadata: ' + i.filename)
-        manifest = json.loads(arc.read(prefix + 'MANIFEST.json'))
+            by_name[i.filename] = i
+        manifest_raw = _read_member(arc, by_name[prefix + 'MANIFEST.json'])
+        manifest = json.loads(manifest_raw)
         actual = {}
         for key, known in expected.items():
-            payload = arc.read(prefix + key)
+            payload = _read_member(arc, by_name[prefix + key])
             actual[key] = sha(payload)
             if known is not None:
                 require(actual[key] == known, 'Input hash mismatch: ' + key)
@@ -55,7 +78,7 @@ def check(path, profile, version, expected, runtime=None):
         wanted = dict(profile=profile, version=version, files=actual)
         if runtime:
             wanted['runtime'] = runtime
-        require(manifest == wanted and arc.read(prefix + 'MANIFEST.json') ==
+        require(manifest == wanted and manifest_raw ==
                 json.dumps(wanted, sort_keys=True, indent=2).encode(), 'Manifest mismatch')
         print(profile, version, len(actual), 'files + manifest;', sha(path.read_bytes()))
 

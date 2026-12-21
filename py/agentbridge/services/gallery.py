@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import threading
 import time
@@ -86,9 +87,27 @@ def load_fav() -> set[str]:
 
 def save_fav(items: set[str]) -> None:
     f = _fav_file()
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(sorted(items), ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(f)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    import os
+    import tempfile
+
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{f.stem}-", suffix=".tmp", dir=str(f.parent))
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(sorted(items), ensure_ascii=False, indent=2))
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        os.replace(tmp, f)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
 
 def png_size(p: Path) -> tuple[int | None, int | None]:
@@ -219,6 +238,14 @@ def _trash_dir() -> Path:
 
 def run_rm(args) -> int:
     p = _resolve(args.path)
+    root = config.output_dir()
+    try:
+        if (not p.is_file() or p.suffix.lower() not in MEDIA_EXT
+                or os.path.normcase(str(p.resolve())) == os.path.normcase(str(root.resolve()))
+                or not pathsafe.is_within(root, p)):
+            raise CliError('bad_param', '只允许移入回收站输出目录内的真实媒体文件')
+    except OSError:
+        raise CliError('bad_param', '只允许移入回收站输出目录内的真实媒体文件') from None
     trash = _trash_dir()
     dest = trash / p.name
     if dest.exists():

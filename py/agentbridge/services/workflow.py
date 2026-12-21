@@ -211,7 +211,9 @@ def _fill_lookup_options(fields: list[dict], graph: dict) -> int:
             continue
         if cls not in cache:
             try:
-                cache[cls] = c.get(f"/object_info/{cls}") or {}
+                from urllib.parse import quote
+
+                cache[cls] = c.get(f"/object_info/{quote(str(cls), safe='')}") or {}
             except Exception:
                 cache[cls] = {}
         opts = list_options(cache[cls], cls, lk[1])
@@ -328,30 +330,32 @@ def run_import(args) -> int:
 
     tmp_dir = config.state_dir("workflow_store") / "tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
-    api_out = tmp_dir / f"{args.id}.api.json"
+    fd, raw_out = tempfile.mkstemp(prefix="convert_", suffix=".api.json", dir=str(tmp_dir))
+    os.close(fd)
+    api_out = Path(raw_out)
     py = config.load().get("comfy_python") or sys.executable
     env = {**os.environ, "AGENT_BRIDGE_UI_ROOTS": str(src.parent) + "," + str(tmp_dir)}
     try:
-        proc = subprocess.run(
-            [py, str(conv), str(src), str(api_out)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env=env,
-            timeout=120,
-        )
-    except subprocess.TimeoutExpired:
-        raise CliError(E_WF_INVALID, "UI → API 转换超时（120 秒）")
-    except OSError as exc:
-        raise CliError(E_WF_INVALID, f"无法启动转换进程：{exc}")
-    if proc.returncode != 0 or not api_out.exists():
-        raise CliError(
-            E_WF_INVALID,
-            "UI → API 转换失败",
-            hint=(proc.stderr or proc.stdout or "")[-1200:],
-        )
-    try:
+        try:
+            proc = subprocess.run(
+                [py, str(conv), str(src), str(api_out)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                timeout=120,
+            )
+        except subprocess.TimeoutExpired:
+            raise CliError(E_WF_INVALID, "UI → API 转换超时（120 秒）")
+        except OSError as exc:
+            raise CliError(E_WF_INVALID, f"无法启动转换进程：{exc}")
+        if proc.returncode != 0 or not api_out.exists():
+            raise CliError(
+                E_WF_INVALID,
+                "UI → API 转换失败",
+                hint=(proc.stderr or proc.stdout or "")[-1200:],
+            )
         graph = json.loads(api_out.read_text(encoding="utf-8-sig"))
     finally:
         try:

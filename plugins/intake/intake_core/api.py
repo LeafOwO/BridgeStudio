@@ -118,7 +118,7 @@ DEFAULT_SETTINGS = {
 SETTINGS_PATH_KEYS = ("asset_root", "asset_index", "preview_dir", "vault_root", "viewer_exe", "original_image_dir",
                       "prompt_library_dir", "style_library_dir")
 
-SETTINGS_CONFIG_ONLY = frozenset({"viewer_exe", "register_legacy"})
+SETTINGS_CONFIG_ONLY = frozenset({"viewer_exe", "register_legacy", "vault_root"})
 
 _SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
 
@@ -289,7 +289,8 @@ def _expand_setting_path(value, state: Path) -> Path:
     text = str(value or "").strip()
     if not text:
         raise CliError("bad_param", "路径不能为空")
-    path = Path(os.path.expandvars(os.path.expanduser(text)))
+    # HTTP 设置更新不接受环境变量展开，避免把进程环境值写进配置或回显。
+    path = Path(os.path.expanduser(text))
     if not path.is_absolute():
         path = Path(state) / path
     return Path(os.path.realpath(str(path)))
@@ -353,19 +354,19 @@ def update_settings(patch: dict, state: Path | None = None) -> dict:
                     raise CliError('bad_param', '提示词 JSON 文件不能是目录。')
                 try:
                     path.parent.mkdir(parents=True, exist_ok=True)
-                except OSError as exc:
-                    raise CliError('bad_param', f'提示词库目录创建失败：{exc}') from exc
+                except OSError:
+                    raise CliError('bad_param', '提示词库目录创建失败。') from None
             elif path.exists() and not path.is_dir():
-                raise CliError("bad_param", f"{key} 不是目录：{path}")
+                raise CliError("bad_param", f"{key} 不是目录。")
             else:
                 try:
                     path.mkdir(parents=True, exist_ok=True)
-                except OSError as exc:
-                    raise CliError("bad_param", f"{key} 建目录失败：{exc}") from exc
+                except OSError:
+                    raise CliError("bad_param", f"{key} 建目录失败。") from None
         elif key == "vault_root" and not path.is_dir():
-            raise CliError("bad_param", f"vault_root 不是目录：{path}")
+            raise CliError("bad_param", "vault_root 不是目录。")
         elif key == "viewer_exe" and not path.is_file():
-            raise CliError("bad_param", f"viewer_exe 不存在：{path}")
+            raise CliError("bad_param", "viewer_exe 不存在。")
         merged[key] = str(path)
     if "register_legacy" in patch:
         merged["register_legacy"] = bool(patch.get("register_legacy"))

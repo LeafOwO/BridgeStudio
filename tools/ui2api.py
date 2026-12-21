@@ -42,11 +42,18 @@ def object_info_url(base: str) -> str:
     if host not in ALLOWED_HOSTS:
         raise SystemExit(f": ComfyUI ({sorted(ALLOWED_HOSTS)}), got {host!r}")
     port = parsed.port or 8188
-    return f"{parsed.scheme}://{host}:{port}/object_info"
+    host_text = f"[{host}]" if ":" in host else host
+    return f"{parsed.scheme}://{host_text}:{port}/object_info"
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def fetch_object_info(base: str) -> dict:
-    with urllib.request.urlopen(object_info_url(base), timeout=30) as resp:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    with opener.open(object_info_url(base), timeout=30) as resp:
         return json.load(resp)
 
 

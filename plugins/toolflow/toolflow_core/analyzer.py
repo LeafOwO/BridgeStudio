@@ -297,6 +297,17 @@ def cur_id(node: dict) -> str:
     return str(node.get("_nid") or id(node))
 
 
+def _safe_join_count(inputs: dict) -> int:
+    raw = inputs.get("inputcount")
+    if isinstance(raw, bool):
+        return 1
+    try:
+        count = int(raw or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 1
+    return max(1, min(count, 256))
+
+
 def _text_sources(api: dict, link, role: str, seen: set[str] | None = None,
                   path: list[str] | None = None, zeroed: bool = False) -> list[dict]:
     """沿 conditioning/STRING 链收集文本源。返回 source 列表。
@@ -358,8 +369,8 @@ def _text_sources(api: dict, link, role: str, seen: set[str] | None = None,
         return _text_sources(api, val, role, seen, path + [nid], zeroed)
     if cls in JOIN_NODES:
         out = []
-        count = int(ins.get("inputcount") or 0)
-        for i in range(1, max(count, 1) + 1):
+        count = _safe_join_count(ins)
+        for i in range(1, count + 1):
             val = ins.get(f"string_{i}")
             if val is None:
                 continue
@@ -411,12 +422,19 @@ def _text_sources(api: dict, link, role: str, seen: set[str] | None = None,
     return []
 
 
-def _composed(api: dict, sources: list[dict], link) -> str | None:
+def _composed(api: dict, sources: list[dict], link, _seen: set[str] | None = None,
+              _depth: int = 0) -> str | None:
     """若 positive 直接/间接来自 JoinStringMulti / StringConcatenate，按分隔符拼 composed。"""
+    if _depth > 32:
+        return None
     src = _link(link)
     if not src:
         return None
     nid = src[0]
+    seen = set(_seen or ())
+    if nid in seen:
+        return None
+    seen.add(nid)
     node = api.get(nid) or {}
     cls = str(node.get("class_type") or "")
     if cls in CONCAT_NODES:
@@ -438,10 +456,10 @@ def _composed(api: dict, sources: list[dict], link) -> str | None:
             return delim.join(parts)
     if cls in JOIN_NODES:
         ins = _inputs(node)
-        count = int(ins.get("inputcount") or 0)
+        count = _safe_join_count(ins)
         delim = str(ins.get("delimiter") or " ")
         parts = []
-        for i in range(1, max(count, 1) + 1):
+        for i in range(1, count + 1):
             val = ins.get(f"string_{i}")
             if val is None:
                 continue
@@ -461,7 +479,7 @@ def _composed(api: dict, sources: list[dict], link) -> str | None:
             return text
         nxt = _link(text)
         if nxt:
-            return _composed(api, sources, [nxt[0], nxt[1]])
+            return _composed(api, sources, [nxt[0], nxt[1]], seen, _depth + 1)
     if sources:
         return " ".join(s.get("text") or "" for s in sources if s.get("text"))
     return None

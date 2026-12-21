@@ -91,7 +91,9 @@ def _folder_names(c: ComfyClient) -> list[str]:
 
 def _folder_files(c: ComfyClient, folder: str) -> list[str]:
     try:
-        data = c.get(f"/models/{folder}") or []
+        from urllib.parse import quote
+
+        data = c.get(f"/models/{quote(str(folder), safe='')}") or []
     except CliError:
         return []
     return [str(x) for x in data] if isinstance(data, list) else []

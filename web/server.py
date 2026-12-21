@@ -80,6 +80,9 @@ from agentbridge.web_access import (
     _split_host,
     host_allowed,
     origin_allowed,
+    is_proxied_headers,
+    loopback_host_header,
+    loopback_origin_ok,
 )
 
 
@@ -134,7 +137,7 @@ BASE_PAGE_CSP = (
 )
 PLUGIN_CSP = {
     "lora_hub": ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-                 "img-src data:; frame-src http:; base-uri 'none'; form-action 'none'; object-src 'none'"),
+                 "img-src data:; frame-src 'self' http://127.0.0.1:* http://localhost:* http://[::1]:*; base-uri 'none'; form-action 'none'; object-src 'none'"),
     "civitai_hub": ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
                     "connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"),
 }
@@ -757,7 +760,7 @@ def ensure_auth() -> dict[str, str]:
     def mutate(latest: dict) -> None:
         if _auth_tokens(latest):
             return
-        latest["token"] = secrets.token_urlsafe(12)
+        latest["token"] = secrets.token_urlsafe(24)
 
     config.update(mutate)
     return _auth_tokens(config.load())
@@ -1112,6 +1115,8 @@ def api_auth_rotate(q):
         Handler.tokens = ensure_auth()
         Handler.token = new_token
         _clear_sessions()
+        with _pair_lock:
+            _pair_tokens.clear()
         session = _new_session("admin")
     payload = json.dumps(
         {"ok": True, "data": {"token": new_token,
@@ -1290,32 +1295,27 @@ class Handler(BaseHTTPRequestHandler):
         headers = self.headers
         query = urllib.parse.urlsplit(self.path).query
         if ('Authorization' in headers or 't' in urllib.parse.parse_qs(query, keep_blank_values=True)
-                or any(k.lower() in ('forwarded', 'via', 'x-real-ip')
-                       or k.lower().startswith('x-forwarded-') for k in headers)):
+                or is_proxied_headers(headers)):
             return False
-        if len(headers.get_all('Host', [])) != 1:
-            return False
-        host = headers['Host'].strip().lower()
         port = self.server.server_address[1]
-        names = ('127.0.0.1', 'localhost', '[::1]')
-        if host not in {f'{name}:{port}' for name in names} and not (port == 80 and host in names):
+        host = loopback_host_header(headers, port)
+        if host is None:
             return False
         if headers.get_all('Sec-Fetch-Site', []) not in ([], ['none'], ['same-origin']):
             return False
-        origin = 'http://' + host
-        if headers.get_all('Origin', []) not in ([], [origin]):
+        if not loopback_origin_ok(headers, host, 'GET'):
             return False
         refs = headers.get_all('Referer', [])
-        return not refs or (len(refs) == 1 and refs[0].startswith(origin + '/'))
+        return not refs or (len(refs) == 1 and refs[0].strip().lower().startswith('http://' + host + '/'))
 
     def _api_auth_error(self, method: str, path: str, role: str | None) -> bool:
         """返回 True 表示已发送错误响应并结束请求。"""
         if role is None:
             ip = self.client_address[0]
-            _note_fail(ip)
             if _too_many(ip):
                 self._send(err("too_many_requests", "登录失败次数过多，请 1 分钟后再试", status=429))
             else:
+                _note_fail(ip)
                 self._send(err("unauthorized", "缺少或错误的令牌：先访问 /login 或加 ?t=<token>", status=401))
             return True
         if method != "GET" and role != "admin" and path != "/api/logout":
@@ -1403,8 +1403,13 @@ class Handler(BaseHTTPRequestHandler):
             token = str(body.get("pair") or body.get("token") or "").strip()
         if not token:
             token = self._given_token()
+        ip = self.client_address[0]
+        if _too_many(ip):
+            self._send(err("too_many_requests", "配对码尝试次数过多，请 1 分钟后再试", status=429))
+            return
         role = _consume_pair(token)
         if role is None:
+            _note_fail(ip)
             self._send(err("unauthorized", "配对码无效、已使用或已过期", status=401))
             return
         session = _new_session(role)
@@ -1425,13 +1430,13 @@ class Handler(BaseHTTPRequestHandler):
     def _browser_check(self, parsed):
         """Bind a sensitive local POST to the live browser session, never a static token."""
         headers = self.headers
-        host = (headers.get('Host') or '').lower()
+        port = self.server.server_address[1]
+        host = loopback_host_header(headers, port)
         if (parsed.params or parsed.query or headers.get_content_type() != 'application/json'
-                or len(headers.get_all('Cookie', [])) != 1 or len(headers.get_all('Host', [])) != 1
+                or len(headers.get_all('Cookie', [])) != 1 or host is None
+                or is_proxied_headers(headers) or 'Authorization' in headers
                 or headers.get_all('Origin', []) != ['http://' + host]
-                or headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin'
-                or any(h in headers for h in ('Authorization', 'Forwarded', 'X-Forwarded-For',
-                                              'X-Forwarded-Host', 'X-Forwarded-Proto'))):
+                or headers.get_all('Sec-Fetch-Site', []) not in ([], ['same-origin'])):
             raise CliError('forbidden', '请从本机管理员面板操作。')
         token = _req.token
         if _session_role(token) != 'admin':
@@ -1441,17 +1446,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def _gallery_request(self, method, parsed, body):
         port = self.server.server_address[1]
-        names = ('127.0.0.1', 'localhost', '[::1]')
-        local = {f'{name}:{port}' for name in names}
-        if port == 80:
-            local.update(names)
-        host = (self.headers.get('Host') or '').lower()
+        host = loopback_host_header(self.headers, port)
         origins = self.headers.get_all('Origin', [])
+        site_vals = self.headers.get_all('Sec-Fetch-Site', [])
         # Same-origin <img>/<video> loads commonly omit Origin and Referer.
         if (not plugins.is_loopback(self.client_address[0]) or _req.role != 'admin'
-                or len(self.headers.get_all('Host', [])) != 1 or host not in local
-                or any(h in self.headers for h in ('Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host'))
-                or self.headers.get('Sec-Fetch-Site', 'same-origin') not in ('same-origin', 'none')
+                or host is None or is_proxied_headers(self.headers)
+                or 'Authorization' in self.headers
+                or site_vals not in ([], ['same-origin'], ['none'])
+                or not loopback_origin_ok(self.headers, host, method)
                 or ((origins or method == 'POST') and origins != ['http://' + host])):
             self._send(err('forbidden', '仅限本机管理员面板。', status=403))
             return
@@ -1547,19 +1550,14 @@ class Handler(BaseHTTPRequestHandler):
                     # 敏感的本机插件可选择更严格的浏览器来源校验，不改变旧 CLI 请求。
                     if getattr(p_handler, 'local_browser_only', False):
                         port = self.server.server_address[1]
-                        host = (self.headers.get('Host') or '').lower()
-                        origins = {f'{name}:{port}' for name in ('127.0.0.1', 'localhost', '[::1]')}
-                        if port == 80:
-                            origins.update(('127.0.0.1', 'localhost', '[::1]'))
-                        site = (self.headers.get('Sec-Fetch-Site') or '').strip().lower()
-                        proxied = any(k in self.headers for k in (
-                            'Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host',
-                            'X-Forwarded-Proto', 'X-Real-IP'))
+                        host = loopback_host_header(self.headers, port)
+                        origins = self.headers.get_all('Origin', [])
+                        site_vals = self.headers.get_all('Sec-Fetch-Site', [])
                         if (role != 'admin' or not plugins.is_loopback(self.client_address[0])
-                                or host not in origins or proxied
-                                or (site and site not in ('same-origin', 'none'))
-                                or (method == 'POST' and
-                                    self.headers.get('Origin') != 'http://' + host)):
+                                or host is None or is_proxied_headers(self.headers)
+                                or site_vals not in ([], ['same-origin'], ['none'])
+                                or not loopback_origin_ok(self.headers, host, method)
+                                or (method == 'POST' and origins != ['http://' + host])):
                             self._send(err('forbidden', '请从本机管理员面板操作。', status=403))
                             return
                     # 插件路由沿用框架 token/admin 守卫；这里把本次角色传给插件
@@ -1686,21 +1684,31 @@ class Handler(BaseHTTPRequestHandler):
 
         if path in ("/", "/index.html"):
             fp = STATIC_DIR / "index.html"
+            root = STATIC_DIR
         elif path.startswith("/static/"):
+            root = STATIC_DIR
             fp = pathsafe.resolve_within(STATIC_DIR, path[len("/static/") :])
         else:
+            root = None
             for prefix, directory in plugins.all_statics():
                 if path == prefix or path.startswith(prefix + "/"):
                     rel = path[len(prefix) :].lstrip("/")
                     fp = pathsafe.resolve_within(directory, rel) if rel else directory
+                    root = Path(directory)
                     break
 
-        if fp is None:
+        if fp is None or root is None or not _policy_within(fp, root):
             self._send(err("not_found", f"没有这个路由：{path}", status=404))
             return
         if fp.is_dir():
             fp = fp / "index.html"
-        if not fp.is_file():
+        try:
+            lst = fp.lstat()
+        except OSError:
+            self._send(err("not_found", "文件不存在", status=404))
+            return
+        if (not stat.S_ISREG(lst.st_mode) or pathsafe.is_reparse_info(lst)
+                or fp.resolve() != fp or not _policy_within(fp, root)):
             self._send(err("not_found", "文件不存在", status=404))
             return
 
@@ -1731,7 +1739,7 @@ class Handler(BaseHTTPRequestHandler):
         if (self.headers.get("If-None-Match") or "").strip() == etag:
             self._send((304, headers, b""))
             return
-        self._send((200, headers, FilePayload(fp)))
+        self._send((200, headers, FilePayload(fp, root)))
 
     def _serve_login(self, error: str = "", status: int = 200) -> None:
         html = LOGIN_HTML.replace("__ERR__", f'<div class="err">{error}</div>' if error else "")
@@ -1774,6 +1782,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/login":
+            if self._role() is None and _too_many(self.client_address[0]):
+                self._serve_login("失败次数过多，请 1 分钟后再试", status=429)
+                return
             if self._role() is None and self._local_auto_login():
                 self.send_response(302)
                 for k, v in SECURITY_HEADERS.items():
@@ -1782,11 +1793,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
+            if self._role() is None and self._given_token():
+                _note_fail(self.client_address[0])
             self._serve_login()
             return
         if parsed.path in ("/", "/index.html"):
             role = self._role()
             if role is None:
+                path_ip = self.client_address[0]
+                if _too_many(path_ip):
+                    self._serve_login("失败次数过多，请 1 分钟后再试", status=429)
+                    return
                 # 本机回环自动登录（config.json → local_auto_login）
                 if self._local_auto_login():
                     self._serve_index(_new_session("admin"))
@@ -1794,8 +1811,12 @@ class Handler(BaseHTTPRequestHandler):
                 # 扫码入口：配对码只能在这里换一次 cookie，换完立即作废
                 pair_role = _consume_pair(self._given_token())
                 if pair_role:
+                    with _fail_lock:
+                        _fails.pop(path_ip, None)
                     self._serve_index(_new_session(pair_role))
                     return
+                if self._given_token():
+                    _note_fail(path_ip)
                 # 未通过直连或配对校验时，仅返回登录页。
                 self._serve_login()
                 return
@@ -1871,10 +1892,14 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.rfile.read(length) if length else b""
             form = urllib.parse.parse_qs(raw.decode("utf-8", errors="replace"))
             token = (form.get("token") or [""])[0]
+            ip = self.client_address[0]
+            if _too_many(ip):
+                self._serve_login("失败次数过多，请 1 分钟后再试", status=429)
+                return
             role = self._role_of(token)
             if role:
                 with _fail_lock:
-                    _fails.pop(self.client_address[0], None)
+                    _fails.pop(ip, None)
                 session = _new_session(role)
                 body = b"ok"
                 self.send_response(302)
@@ -1889,7 +1914,6 @@ class Handler(BaseHTTPRequestHandler):
                 except BrokenPipeError:
                     pass
                 return
-            ip = self.client_address[0]
             _note_fail(ip)
             if _too_many(ip):
                 self._serve_login("失败次数过多，请 1 分钟后再试", status=429)

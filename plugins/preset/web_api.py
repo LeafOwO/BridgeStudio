@@ -64,7 +64,14 @@ def api_presets_post(web, q, body):
         target = wf or item.get("workflow")
         if not target:
             return web.err("bad_param", "这条预设没有记录工作流，请传 workflow")
-        registry.get(target)
+        spec_for_apply = registry.get(target)
+        if kind != "lora":
+            allowed = ({f.get("key") for f in (spec_for_apply.get("fields") or [])}
+                       | set((spec_for_apply.get("defaults") or {}).keys())
+                       | {"negative", spec_for_apply.get("prompt_slot") or ""})
+            invalid = [k for k in (item.get("params") or {}) if k not in allowed]
+            if invalid:
+                return web.err("bad_param", f"预设参数不属于该工作流：{', '.join(invalid)}")
 
         def _mut(data):
             defaults = data.setdefault("defaults", {})

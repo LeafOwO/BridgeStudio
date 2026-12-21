@@ -147,6 +147,70 @@ def _regular(info):
             and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
+def _win_open_no_reparse(path):
+    """Windows: 用 FILE_FLAG_OPEN_REPARSE_POINT 打开末级，拒绝重解析点/管道/设备后再转 fd。"""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    CreateFileW = kernel32.CreateFileW
+    CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                            wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    CreateFileW.restype = wintypes.HANDLE
+    GetFileType = kernel32.GetFileType
+    GetFileType.argtypes = [wintypes.HANDLE]
+    GetFileType.restype = wintypes.DWORD
+    CloseHandle = kernel32.CloseHandle
+    CloseHandle.argtypes = [wintypes.HANDLE]
+    CloseHandle.restype = wintypes.BOOL
+
+    class _FILETIME(ctypes.Structure):
+        _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+
+    class _BY_HANDLE_FILE_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("dwFileAttributes", wintypes.DWORD),
+            ("ftCreationTime", _FILETIME), ("ftLastAccessTime", _FILETIME),
+            ("ftLastWriteTime", _FILETIME),
+            ("dwVolumeSerialNumber", wintypes.DWORD),
+            ("nFileSizeHigh", wintypes.DWORD), ("nFileSizeLow", wintypes.DWORD),
+            ("nNumberOfLinks", wintypes.DWORD),
+            ("nFileIndexHigh", wintypes.DWORD), ("nFileIndexLow", wintypes.DWORD),
+        ]
+
+    GetFileInformationByHandle = kernel32.GetFileInformationByHandle
+    GetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.POINTER(_BY_HANDLE_FILE_INFORMATION)]
+    GetFileInformationByHandle.restype = wintypes.BOOL
+
+    GENERIC_READ = 0x80000000
+    SHARE = 0x00000001 | 0x00000002  # FILE_SHARE_READ | FILE_SHARE_WRITE
+    OPEN_EXISTING = 3
+    FLAGS = 0x80 | 0x00200000  # FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT
+    invalid = wintypes.HANDLE(-1).value
+    handle = CreateFileW(str(path), GENERIC_READ, SHARE, None, OPEN_EXISTING, FLAGS, None)
+    if handle is None or handle == invalid:
+        raise OSError("CreateFileW failed")
+    try:
+        info = _BY_HANDLE_FILE_INFORMATION()
+        if not GetFileInformationByHandle(handle, ctypes.byref(info)):
+            raise OSError("GetFileInformationByHandle failed")
+        attr = int(info.dwFileAttributes)
+        if attr & (0x10 | 0x40 | 0x400):  # directory / device / reparse point
+            raise ValueError("non-regular handle rejected")
+        if info.nNumberOfLinks != 1:
+            raise ValueError("hard link rejected")
+        size = (int(info.nFileSizeHigh) << 32) | int(info.nFileSizeLow)
+        if size <= 0 or size > MAX_IMAGE:
+            raise ValueError("invalid size")
+        fd = msvcrt.open_osfhandle(int(handle), os.O_RDONLY | os.O_BINARY)
+        handle = None  # ownership transferred to fd
+        return fd, size
+    finally:
+        if handle is not None:
+            CloseHandle(handle)
+
+
 def _open_single(path):
     # Walk only the named ancestors (including the configured root), never their contents.
     if os.name == "nt":
@@ -157,7 +221,15 @@ def _open_single(path):
         before = path.lstat()
         if not _regular(before):
             raise ValueError
-        fd = os.open(path, os.O_RDONLY | os.O_BINARY)
+        fd, size = _win_open_no_reparse(path)
+        for parent in reversed(path.parents):
+            info = parent.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                os.close(fd)
+                raise ValueError
+        if size != before.st_size:
+            os.close(fd)
+            raise ValueError
     else:
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         directory = os.open(path.anchor, flags)
@@ -174,7 +246,9 @@ def _open_single(path):
             os.close(directory)
     with os.fdopen(fd, "rb") as stream:
         opened = os.fstat(stream.fileno())
-        if not _regular(opened) or not os.path.samestat(before, opened):
+        if not _regular(opened):
+            raise ValueError
+        if os.name != "nt" and not os.path.samestat(before, opened):
             raise ValueError
         data = stream.read(MAX_IMAGE + 1)
         if len(data) != opened.st_size:

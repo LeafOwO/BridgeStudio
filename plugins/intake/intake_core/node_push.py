@@ -47,6 +47,15 @@ def _push_url(comfy_url) -> str:
             loopback = False
     if not loopback:
         raise CliError("forbidden", "节点推送只允许本机回环 ComfyUI 地址。")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        from agentbridge import config as _fw_config
+
+        web_port = int(_fw_config.load().get("web_port") or 8196)
+    except Exception:  # noqa: BLE001
+        web_port = 8196
+    if port == web_port:
+        raise CliError("forbidden", "节点推送目标不能是框架面板自身端口。")
     return raw + PUSH_PATH
 
 # 面板传来的口语键 → 节点认的标准键（与 nodes.py 的 PUSH_FIELD_ALIASES 保持同一套）
@@ -113,11 +122,13 @@ def push_to_node(body, comfy_url: str, timeout: float = DEFAULT_TIMEOUT) -> dict
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         with opener.open(request, timeout=timeout) as response:
-            raw = response.read()
+            raw = response.read(1024 * 1024 + 1)
+            if len(raw) > 1024 * 1024:
+                raise CliError("bad_response", "ComfyUI 推送响应过大")
     except urllib.error.HTTPError as error:
         detail = ""
         try:
-            detail = error.read().decode("utf-8", "replace")
+            detail = error.read(65536).decode("utf-8", "replace")
         except Exception:  # noqa: BLE001 - 读错误体失败不该盖掉原错误
             detail = ""
         message, code = "", ""

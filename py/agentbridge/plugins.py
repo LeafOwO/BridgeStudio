@@ -129,9 +129,20 @@ def can_write() -> bool:
 
 
 def is_loopback(addr: str | None) -> bool:
-    if not addr:
-        return True  # CLI / 本地脚本
-    return addr in ("127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1")
+    import ipaddress
+
+    if addr is None or str(addr).strip() == "":
+        return True  # CLI / 本地脚本（无 Web 来源地址）
+    text = str(addr).strip().lower()
+    if text == "localhost":
+        return True
+    try:
+        ip = ipaddress.ip_address(text.split("%", 1)[0])
+    except ValueError:
+        return False
+    if getattr(ip, "ipv4_mapped", None) is not None:
+        ip = ip.ipv4_mapped
+    return bool(ip.is_loopback)
 
 
 def safe_public(value):
@@ -145,9 +156,9 @@ def safe_public(value):
         if isinstance(v, dict):
             out = {}
             for k, val in v.items():
-                if str(k) in _PATH_KEYS:
+                if str(k).lower() in {str(x).lower() for x in _PATH_KEYS}:
                     continue
-                if k == "source" and isinstance(val, dict):
+                if str(k).lower() == "source" and isinstance(val, dict):
                     val = {kk: vv for kk, vv in val.items() if kk != "file"}
                 out[k] = scrub(val)
             return out
@@ -613,14 +624,19 @@ class PluginStore:
                     pass
             fh.close()
 
-    def _read(self) -> dict:
+    def _read_state(self) -> tuple[dict, bool]:
         if not self.path.exists():
-            return {}
+            return {}, False
         try:
             data = json.loads(self.path.read_text(encoding="utf-8-sig"))
         except Exception:
-            return {}
-        return data if isinstance(data, dict) else {}
+            return {}, True
+        if not isinstance(data, dict):
+            return {}, True
+        return data, False
+
+    def _read(self) -> dict:
+        return self._read_state()[0]
 
     def get(self, key: str, default=None):
         return self._read().get(key, default)
@@ -634,7 +650,9 @@ class PluginStore:
         with self._locked() as locked:
             if not locked:
                 raise RuntimeError(f"插件存储锁超时：{self.path.name}")
-            data = self._read()
+            data, corrupt = self._read_state()
+            if corrupt:
+                raise RuntimeError(f"插件存储损坏，拒绝覆盖：{self.path.name}")
             data.update(values)
             fd, tmp = tempfile.mkstemp(
                 prefix=f".{self.path.stem}-", suffix=".tmp", dir=str(self.dir)
@@ -710,11 +728,21 @@ class PluginContext:
 
     def register_static(self, prefix: str, subdir: str = "static") -> None:
         """把一个目录挂到 Web 上（会做越界校验）。只允许 /plugin/ 前缀。"""
+        from . import pathsafe
+
         prefix = str(prefix or "").rstrip("/")
         own = f"/plugin/{self.plugin_id}"
         if prefix != own and not prefix.startswith(own + "/"):
             raise ValueError(f"插件静态目录只能挂在 {own}/ 下：{prefix}")
-        self._statics.append((prefix, self.root / subdir))
+        if not isinstance(subdir, str) or not subdir.strip() or "\x00" in subdir:
+            raise ValueError("插件静态子目录不合法")
+        raw = Path(subdir)
+        if raw.is_absolute() or any(part in ("..", "") for part in raw.parts) or ":" in subdir:
+            raise ValueError(f"插件静态子目录越界：{subdir}")
+        base = (self.root / raw).resolve()
+        if not pathsafe.is_within(Path(self.root).resolve(), base):
+            raise ValueError(f"插件静态子目录越界：{subdir}")
+        self._statics.append((prefix, base))
 
     def register_panel(self, panel: dict) -> None:
         """注册导航面板。id 必须属于本插件，URL 仅允许 `/plugin/<id>/`。"""
@@ -1362,10 +1390,11 @@ def is_local_admin_context() -> bool:
 
 def restart_worker(plugin_id: str) -> None:
     """清除单插件熔断并回收空闲进程；下次调用重新初始化，不影响其他插件。"""
-    for ctx in discover():
-        if ctx.plugin_id == plugin_id and ctx._worker is not None:
-            ctx._worker.restart()
-            return
+    with _manage_lock:
+        for ctx in discover():
+            if ctx.plugin_id == plugin_id and ctx._worker is not None:
+                ctx._worker.restart()
+                return
     from .output import CliError
     raise CliError("not_found", f"未加载进程插件 {plugin_id}")
 
@@ -1408,7 +1437,6 @@ def panels() -> list[dict]:
     return out
 
 
-@lru_cache(maxsize=512)
 def _arity(handler: Callable) -> int:
     try:
         params = inspect.signature(handler).parameters.values()
@@ -1476,12 +1504,15 @@ def call_capability(name: str, payload: dict | None = None, plugin: str | None =
             data={"providers": [m[0].plugin_id for m in matches]},
         )
     ctx, cap = matches[0]
-    if cap["admin_only"] and current_role() == "viewer":
-        raise CliError("forbidden", f"只读会话不能调用写能力 {name}")
+    role, remote = current_role(), current_remote()
+    if role is None and remote is not None:
+        raise CliError("forbidden", f"请求上下文缺少角色，拒绝调用能力 {name}")
+    if cap["admin_only"] and role not in ("admin", None):
+        raise CliError("forbidden", f"只读会话不能调用管理员能力 {name}")
     local = cap["scope"] == "local" or any(
         payload.get(k) not in (None, "") for k in cap["path_keys"]
     )
-    if local and not is_loopback(current_remote()):
+    if local and not is_loopback(remote):
         raise CliError("forbidden", f"能力 {name} 只允许本机调用")
     try:
         result = _invoke(cap["handler"], payload)

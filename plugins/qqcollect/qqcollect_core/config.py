@@ -14,6 +14,7 @@ DEFAULTS = {
     "qce_url": "http://127.0.0.1:40653",
     "onebot_url": "http://127.0.0.1:3000",
     "qce_token_file": "~/.qq-chat-exporter/security.json",
+    "local_cache_dirs": [],
     "groups": [],
     "blacklist": [],
     "starred": [],
@@ -67,7 +68,41 @@ def clean_token_file(raw) -> str:
     text = raw.strip()
     if not text or len(text) > 500:
         raise _bad("QCE token 文件路径不能为空且不超过 500 字符。")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+        raise _bad("QCE token 文件路径含控制字符。")
+    if text.startswith(("\\\\", "//")):
+        raise _bad("QCE token 文件不能使用 UNC/网络路径。")
+    parts = text.replace("\\", "/").split("/")
+    if ".." in parts:
+        raise _bad("QCE token 文件路径不能包含 ..。")
+    tail = text[2:] if len(text) >= 2 and text[1] == ":" else text
+    if ":" in tail:
+        raise _bad("QCE token 文件路径不能包含冒号/ADS。")
     return text
+
+
+def clean_cache_dirs(raw) -> list[str]:
+    """本地图片缓存目录白名单：默认空（不使用 sourcePath 快路径）。"""
+    if not isinstance(raw, list) or len(raw) > 16:
+        raise _bad("本地缓存目录最多 16 个。")
+    out: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            raise _bad("本地缓存目录必须是字符串路径。")
+        text = item.strip()
+        if (not text or len(text) > 500
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in text)):
+            raise _bad("本地缓存目录路径无效。")
+        if text.startswith(("\\\\", "//")):
+            raise _bad("本地缓存目录不能是 UNC/网络路径。")
+        path = Path(text)
+        if not path.is_absolute() or not path.drive:
+            raise _bad("本地缓存目录必须是带盘符的绝对路径。")
+        if ":" in text[2:]:
+            raise _bad("本地缓存目录不能包含冒号/ADS。")
+        if text not in out:
+            out.append(text)
+    return out
 
 
 def token_path(cfg: dict) -> Path:
@@ -165,6 +200,7 @@ def validate(values: dict, current: dict | None = None) -> dict:
         "qce_url": clean_url(merged.get("qce_url"), "QCE 地址"),
         "onebot_url": clean_url(merged.get("onebot_url"), "OneBot 地址"),
         "qce_token_file": clean_token_file(merged.get("qce_token_file")),
+        "local_cache_dirs": clean_cache_dirs(merged.get("local_cache_dirs")),
         "groups": clean_groups(merged.get("groups")),
         "blacklist": blacklist,
         "starred": starred,
@@ -175,6 +211,17 @@ def validate(values: dict, current: dict | None = None) -> dict:
         "prompt_keywords": clean_keywords(merged.get("prompt_keywords")),
         "run_workflow": clean_run_workflow(merged.get("run_workflow")),
     }
+    try:
+        from agentbridge import config as _fw_config
+
+        web_port = int(_fw_config.load().get("web_port") or 8196)
+    except Exception:  # noqa: BLE001 - 框架外单独测试时用默认端口
+        web_port = 8196
+    for label, key in (("QCE 地址", "qce_url"), ("OneBot 地址", "onebot_url")):
+        parsed = urlsplit(out[key])
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        if port == web_port:
+            raise _bad(f"{label}不能指向本框架面板端口 {web_port}。")
     return out
 
 

@@ -304,8 +304,14 @@ def start() -> bool:
             _stop.set()
             _thread = None
         base = str(config.get("comfy_url") or "http://127.0.0.1:8188").rstrip("/")
-        ws_url = (base.replace("http://", "ws://").replace("https://", "wss://")
-                  + "/ws?clientId=" + quote(cid, safe=""))
+        from urllib.parse import urlsplit, urlunsplit
+
+        parts = urlsplit(base)
+        if parts.scheme not in ("http", "https") or not parts.netloc or parts.query or parts.fragment:
+            return False
+        ws_scheme = "wss" if parts.scheme == "https" else "ws"
+        ws_url = urlunsplit((ws_scheme, parts.netloc, (parts.path.rstrip("/") or "") + "/ws",
+                             "clientId=" + quote(cid, safe=""), ""))
         _client_id = cid
         _active_pid = None
         _stop.clear()

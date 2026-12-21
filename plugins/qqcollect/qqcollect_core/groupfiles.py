@@ -6,12 +6,17 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import ipaddress
 import os
 import re
+import socket
+import ssl
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import qce, transfers
@@ -240,6 +245,110 @@ def scan_group(cfg: dict, store, group_code: str, group_name: str, *, depth: int
             "directories": len(completed), "pages": pages}
 
 
+def _public_ip(ip) -> bool:
+    if getattr(ip, "ipv4_mapped", None) is not None:
+        ip = ip.ipv4_mapped
+    return bool(ip.is_global and not (ip.is_private or ip.is_loopback or ip.is_link_local
+                                      or ip.is_multicast or ip.is_reserved or ip.is_unspecified))
+
+
+def _download_parts(url: str):
+    """严格校验上游给出的下载链接：HTTPS + 无凭据 + 默认端口 + 合法主机名。"""
+    if (not isinstance(url, str) or not url or len(url) > 4096
+            or any(ord(ch) < 33 or ord(ch) == 127 for ch in url)):
+        raise GroupFileError("群文件下载链接为空或无效")
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port
+    except ValueError:
+        raise GroupFileError("群文件下载链接为空或无效") from None
+    if parts.scheme.lower() != "https":
+        raise GroupFileError("群文件下载链接必须使用 HTTPS")
+    if parts.username is not None or parts.password is not None:
+        raise GroupFileError("群文件下载链接不能包含凭据")
+    if port not in (None, 443):
+        raise GroupFileError("群文件下载端口不受支持")
+    if parts.fragment:
+        raise GroupFileError("群文件下载链接为空或无效")
+    host = (parts.hostname or "").strip().lower()
+    if not host or len(host) > 253:
+        raise GroupFileError("群文件下载链接主机无效")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", host) or ".." in host or "." not in host:
+            raise GroupFileError("群文件下载链接主机无效") from None
+    else:
+        if not _public_ip(ip):
+            raise GroupFileError("群文件下载地址指向内网或保留地址")
+    return parts, host
+
+
+def _resolve_download_ip(host: str) -> str:
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+        except OSError:
+            raise GroupFileError("群文件下载域名无法解析") from None
+        ips: list[str] = []
+        for info in infos:
+            try:
+                addr_ip = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
+            except ValueError:
+                raise GroupFileError("群文件下载域名解析异常") from None
+            if not _public_ip(addr_ip):
+                raise GroupFileError("群文件下载地址解析到内网或保留地址")
+            ips.append(str(addr_ip))
+        if not ips:
+            raise GroupFileError("群文件下载域名无法解析")
+        return ips[0]
+    if not _public_ip(ip):
+        raise GroupFileError("群文件下载地址指向内网或保留地址")
+    return str(ip)
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """把连接固定到校验过的公网 IP，同时保留 SNI 与证书主机名校验。"""
+
+    def __init__(self, host: str, ip: str, timeout: float):
+        super().__init__(host, 443, timeout=timeout, context=ssl.create_default_context())
+        self._pinned_ip = ip
+
+    def connect(self):
+        sock = socket.create_connection((self._pinned_ip, self.port), self.timeout)
+        try:
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        except Exception:
+            sock.close()
+            raise
+
+
+@contextmanager
+def _open_download(request: urllib.request.Request, timeout: float):
+    url = getattr(request, "full_url", str(request))
+    parts, host = _download_parts(url)
+    ip = _resolve_download_ip(host)
+    path = parts.path or "/"
+    if parts.query:
+        path += "?" + parts.query
+    headers = {str(k): str(v) for k, v in (getattr(request, "header_items", lambda: [])() or [])}
+    headers.pop("Host", None)
+    headers.pop("host", None)
+    conn = _PinnedHTTPSConnection(host, ip, timeout=timeout)
+    try:
+        sock_host = f"[{host}]" if ":" in host else host
+        conn.request("GET", path, headers={"Host": sock_host, **headers})
+        response = conn.getresponse()
+        try:
+            yield response
+        finally:
+            response.close()
+    finally:
+        conn.close()
+
+
 def _file_url(cfg: dict, record: dict) -> str:
     data = _api(cfg, "get_group_file_url", {
         "group_id": str(record["group_code"]), "file_id": str(record.get("file_id") or ""),
@@ -250,8 +359,7 @@ def _file_url(cfg: dict, record: dict) -> str:
         url = str(data.get("url") or data.get("file_url") or "")
     elif isinstance(data, str):
         url = data
-    if not url.lower().startswith(("http://", "https://")):
-        raise GroupFileError("群文件下载链接为空或无效")
+    _download_parts(url)
     return url
 
 
@@ -433,7 +541,7 @@ def download_file(cfg: dict, store, record: dict, dest_root: Path, *,
             headers["Range"] = f"bytes={pos}-"
         req = urllib.request.Request(url, headers=headers)
         try:
-            with qce.open_direct(req, 60) as response:
+            with _open_download(req, 60) as response:
                 digest = _receive(response, part, pos, expected, cap, cancel, url, validator)
         except urllib.error.HTTPError as exc:
             exc.close()
@@ -441,7 +549,7 @@ def download_file(cfg: dict, store, record: dict, dest_root: Path, *,
                 part.unlink(missing_ok=True)
             last_err = f"下载返回 HTTP {exc.code}"
             continue
-        except (urllib.error.URLError, OSError, http.client.IncompleteRead) as exc:
+        except (urllib.error.URLError, OSError, http.client.HTTPException, ssl.SSLError) as exc:
             last_err = "下载网络错误：" + type(exc).__name__
             continue
         except GroupFileError:

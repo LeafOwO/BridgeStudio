@@ -177,6 +177,7 @@ class SourceTests(unittest.TestCase):
                     out.writestr('agent-bridge/MANIFEST.json', json.dumps(manifest))
                 if case == 'extra':
                     out.writestr('agent-bridge/config.json', b'{}')
+            args.expect_sha256 = upgrade.sha256(path)
             with self.subTest(case=case), patch.object(upgrade, '_source_names', return_value={'README.md'}):
                 if case != 'valid':
                     with self.assertRaises(ValueError):

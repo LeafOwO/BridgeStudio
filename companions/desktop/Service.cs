@@ -90,7 +90,7 @@ namespace BridgeDesktop
         {
             using (var sha = SHA256.Create())
                 return "BridgeStudio-" + BitConverter.ToString(sha.ComputeHash(
-                    Encoding.UTF8.GetBytes(Root.ToUpperInvariant()))).Replace("-", "");
+                    Encoding.UTF8.GetBytes(Root.ToUpperInvariant() + "|" + UserSid()))).Replace("-", "");
         }
 
         static string UserSid()

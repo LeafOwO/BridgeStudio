@@ -122,6 +122,14 @@ def _proof(client, uid, day, target, cache):
     kind, number, name = target
     if kind not in cache:
         if kind == 'claim':
+            # get_claim_status 需要客户端已绑定目标 UTC 日；对账时是新客户端，
+            # 先用当日交易列表完成绑定（不完整时 get_claim_status 会保守返回 unknown）。
+            if getattr(client, '_day', None) != day and cache.get('__day__') != day:
+                try:
+                    client.transactions_of_day(day)
+                except Exception:  # noqa: BLE001 - 对账拿不到证据时保持 unknown
+                    pass
+                cache['__day__'] = day
             cache[kind] = client.get_claim_status('dailyBoost')
         elif kind == 'react':
             cache[kind] = client.list_images(200, 'Newest', 'Month')
@@ -304,6 +312,7 @@ class Buzz:
             if reason:
                 del self._scans[body['scan_id']]
                 return _blocked(reason)
+            self._prune(self._now())
             if len(self._runs) >= 256:
                 return _blocked('capacity')
             del self._scans[body['scan_id']]

@@ -5,7 +5,8 @@ rem Usage:
 rem   bin\upgrade.cmd                       upgrade current dir
 rem   bin\upgrade.cmd --from-zip new.zip --target TARGET_DIR
 chcp 65001 >nul
-setlocal
+for %%V in (HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY PYTHONPATH PYTHONHOME) do set "%%V="
+setlocal EnableExtensions DisableDelayedExpansion
 if exist "%~dp0..\runtime\python.exe" (
   set "PYEXE=%~dp0..\runtime\python.exe"
 ) else (

@@ -44,7 +44,7 @@ class GroupFiles(unittest.TestCase):
             self.requests.append(request)
             return next(streams)
         streams = iter(responses)
-        with patch.object(gf.qce, 'open_direct', side_effect=receive):
+        with patch.object(gf, '_open_download', side_effect=receive):
             return Path(gf.download_file({}, self.db, self.record, self.dest, **kw))
 
     def test_partial_scan_does_not_expire_old_rows(self):
@@ -195,7 +195,7 @@ class TransferConsistency(unittest.TestCase):
 
     def download(self, record, *replies):
         with patch.object(gf, "_resolve_url", return_value="https://example.invalid/f"), \
-                patch.object(gf.qce, "open_direct", side_effect=replies) as opener:
+                patch.object(gf, "_open_download", side_effect=replies) as opener:
             result = gf.download_file({}, self.db, record, self.files)
         return Path(result), opener
 

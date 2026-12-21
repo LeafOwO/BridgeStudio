@@ -181,6 +181,38 @@ class ComfyClient:
     def _url(self, path: str) -> str:
         return f"{self.base_url}{path}" if path.startswith("/") else f"{self.base_url}/{path}"
 
+    def close(self) -> None:
+        session = getattr(self, "_session", None)
+        if session is not None:
+            try:
+                session.close()
+            except Exception:
+                pass
+            self._session = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+    def __del__(self):
+        self.close()
+
+    @staticmethod
+    def _bounded_bytes(response, limit: int) -> bytes:
+        chunks = []
+        total = 0
+        for chunk in response.iter_content(65536):
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > limit:
+                raise CliError(E_COMFY_HTTP, "ComfyUI 响应过大")
+            chunks.append(chunk)
+        return b"".join(chunks)
+
     def get(self, path: str, **params) -> Any:
         try:
             r = self._session.get(
@@ -386,12 +418,25 @@ class ComfyClient:
 
         try:
             with fp.open("rb") as fh:
-                r = self._session.post(
+                with self._session.post(
                     self._url(endpoint),
                     files={field: (send_name, fh, "application/octet-stream")},
                     data=data,
                     timeout=max(self.timeout, 120.0),
-                )
+                    stream=True,
+                    allow_redirects=False,
+                ) as r:
+                    if r.status_code >= 400:
+                        error_raw = self._bounded_bytes(r, 4096)
+                        raise CliError(
+                            E_UPLOAD_FAILED,
+                            f"ComfyUI 拒绝上传（{r.status_code}）",
+                            hint=error_raw.decode("utf-8", "replace")[:400],
+                            data={"file": str(fp), "status": r.status_code},
+                        )
+                    raw_body = self._bounded_bytes(r, 4 * 1024 * 1024) if r.status_code != 204 else b""
+        except CliError:
+            raise
         except _rq().ConnectionError:
             raise CliError(E_COMFY_DOWN, f"连不上 ComfyUI：{self.base_url}")
         except _rq().Timeout:
@@ -399,14 +444,10 @@ class ComfyClient:
         except OSError as exc:      # 权限 / 文件被占用（requests 的异常不在这一支）
             raise CliError(E_UPLOAD_FAILED, f"读不到文件：{exc}", data={"file": str(fp)})
 
-        if r.status_code >= 400:
-            raise CliError(
-                E_UPLOAD_FAILED,
-                f"ComfyUI 拒绝上传（{r.status_code}）",
-                hint=r.text[:400],
-                data={"file": str(fp), "status": r.status_code},
-            )
-        body = r.json() if r.content else {}
+        try:
+            body = json.loads(raw_body) if raw_body else {}
+        except ValueError:
+            raise CliError(E_UPLOAD_FAILED, "ComfyUI 上传响应不是 JSON") from None
         if not isinstance(body, dict):
             body = {}
         name = str(body.get("name") or send_name)
@@ -443,12 +484,14 @@ class ComfyClient:
 
         ok = False
         try:
-            r = self._session.get(
-                self._url("/api/jobs"), params={"limit": 1}, timeout=timeout
-            )
-            if r.status_code == 200:
-                data = r.json()
-                ok = isinstance(data, dict) and "jobs" in data
+            with self._session.get(
+                self._url("/api/jobs"), params={"limit": 1}, timeout=timeout,
+                stream=True, allow_redirects=False,
+            ) as r:
+                if r.status_code == 200:
+                    raw = self._bounded_bytes(r, 1024 * 1024)
+                    data = json.loads(raw) if raw else None
+                    ok = isinstance(data, dict) and "jobs" in data
         except Exception:
             ok = False
         self._jobs_api = ok
@@ -1053,11 +1096,17 @@ def stage_image(raw: str, client: "ComfyClient | None" = None) -> str:
     text = str(raw or "").strip()
     if not text:
         return text
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+        raise CliError(E_BAD_PARAM, "图片路径含非法字符")
     fp = Path(text)
     if fp.is_file():
-        c = client or ComfyClient()
-        res = c.upload_image(fp)
-        return str(res["ref"])
+        # 只有绝对路径/带盘符的本地路径或明确含目录的文件才按本地文件上传；
+        # 裸相对名字（如 input 目录中的 ref）即使同目录恰好同名，也按引用处理。
+        if fp.is_absolute() or "/" in text or "\\" in text:
+            c = client or ComfyClient()
+            res = c.upload_image(fp)
+            return str(res["ref"])
+        return text
     if not fp.is_absolute() and ":" not in text:
         return text
     raise CliError(

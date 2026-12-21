@@ -474,7 +474,12 @@ def _import_image(src: Path, wanted: list[str], opts: dict) -> dict:
     if not wanted:
         return {"results": [{"target": "*", "ok": False, "error": "no_target"}]}
 
-    meta = metadata.parse_image(src)
+    from . import inspect_media
+    try:
+        clean = inspect_media.validate_image_file(src)
+    except Exception:  # noqa: BLE001 - 坏文件/超限统一按无元数据拒绝
+        return {"results": [{"target": "*", "ok": False, "error": "no_metadata"}]}
+    meta = metadata.parse_bytes(clean)
     if not meta.get("ok"):
         return {"results": [{"target": "*", "ok": False, "error": "no_metadata"}]}
 

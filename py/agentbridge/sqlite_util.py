@@ -63,8 +63,12 @@ def connect(path: str | Path, *, readonly: bool = False, timeout: float = 10.0,
             raise sqlite3.OperationalError(f"database not found: {target}")
         db = sqlite3.connect(target.absolute().as_uri() + "?mode=ro", uri=True,
                              timeout=float(timeout), isolation_level=None)
-        db.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-        db.execute("PRAGMA query_only=ON")
+        try:
+            db.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+            db.execute("PRAGMA query_only=ON")
+        except BaseException:
+            db.close()
+            raise
         return db
     if create_parent:
         target.parent.mkdir(parents=True, exist_ok=True)
