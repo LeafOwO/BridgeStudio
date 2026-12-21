@@ -43,3 +43,8 @@
   #tab-queue .job-value pre { grid-column:1/-1; grid-row:2; }
   #tab-queue .job-copy { min-height:38px; }
 }
+
+#tab-queue .job-status[data-status="done"] { color:var(--ok); }
+#tab-queue .job-status[data-status="lost"] { color:var(--warn); }
+#tab-queue .job-status[data-status="cancelled"] { color:var(--dim); }
+#tab-queue .job-row > .job-notice { flex:1 0 100%; margin:0; word-break:break-word; }

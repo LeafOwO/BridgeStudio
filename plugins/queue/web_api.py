@@ -19,7 +19,7 @@ from agentbridge.output import (
     E_NOT_FOUND,
     E_TOO_LARGE,
 )
-from agentbridge.services import queue
+from agentbridge.services import queue, queue_memory
 from agentbridge.comfy import (
     ComfyClient,
     check_components,
@@ -349,10 +349,51 @@ def api_clear(web, q):
         ids = [str(i[1]) for i in (qd.get("queue_pending") or []) if len(i) > 1]
         if ids:
             c.delete_queued(ids)
+            queue.confirm_removed(c, ids)
         return len(ids)
 
     return web.ok({"removed": web.upstream(work)})
 
+
+def _admin_memory():
+    if plugins.current_role() != "admin":
+        raise CliError("forbidden", "只有管理员可以访问任务记忆")
+
+
+def api_queue_memory(query, body):
+    _admin_memory()
+    if set(query or ()) - {"t"}:
+        raise CliError(E_BAD_PARAM, "任务记忆列表不接受查询参数")
+    return queue_memory.list_state()
+
+
+def api_queue_memory_detail(query, body):
+    _admin_memory()
+    if set(query or ()) - {"t", "id"}:
+        raise CliError(E_BAD_PARAM, "任务详情只接受 id 参数")
+    values = (query or {}).get("id")
+    if not isinstance(values, list) or len(values) != 1 or not isinstance(values[0], str):
+        raise CliError(E_BAD_PARAM, "请指定唯一的 id")
+    return queue_memory.detail(values[0])
+
+
+def api_queue_rerun(query, body):
+    _admin_memory()
+    if query:
+        raise CliError(E_BAD_PARAM, "不接受查询参数，请在请求体中指定")
+    if body is None:
+        body = {}
+    if not isinstance(body, dict) or body.keys() - {"prompt_id"}:
+        raise CliError(E_BAD_PARAM, "请求体只接受可选的 prompt_id")
+    pid = body.get("prompt_id")
+    if pid is not None:
+        pid = queue_memory.require_id(pid)
+    return queue_memory.rerun_unfinished(pid)
+
+
+api_queue_memory.no_store = True
+api_queue_memory_detail.no_store = True
+api_queue_rerun.no_store = True
 
 HANDLERS = {
     'api_job': api_job,

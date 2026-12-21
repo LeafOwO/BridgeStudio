@@ -40,7 +40,7 @@ from agentbridge import __version__, config, pathsafe, plugins, registry  # noqa
 from agentbridge import tray as tray_mod  # noqa: E402
 from agentbridge.comfy import ComfyClient  # noqa: E402
 from agentbridge.output import CliError  # noqa: E402
-from agentbridge.services import run_api, update  # noqa: E402
+from agentbridge.services import queue_memory, run_api, update  # noqa: E402
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 API: dict[tuple[str, str], callable] = {}
@@ -102,6 +102,8 @@ ADMIN_ONLY_GET = {
     "/api/lora-list",
     "/api/lora-preview",
     "/api/toolflow/v1/local-workflows",
+    "/api/queue/memory",
+    "/api/queue/memory/detail",
 }
 
 # 需要按更小 body 上限处理的路由
@@ -1567,9 +1569,11 @@ class Handler(BaseHTTPRequestHandler):
                     # 插件可以直接返回 (status, headers, payload) 控制状态码/响应头
                     if isinstance(result, tuple) and len(result) == 3:
                         self._send(result)
-                    elif check:
+                    elif check or getattr(p_handler, 'no_store', False):
                         status, headers, data = ok(result)
-                        self._send((status, {**headers, 'Cache-Control': 'private, no-store'}, data))
+                        if check or getattr(p_handler, 'no_store', False):
+                            headers = {**headers, 'Cache-Control': 'private, no-store'}
+                        self._send((status, headers, data))
                     else:
                         self._send(ok(result))
                 except UpstreamBusy as exc:
@@ -2092,6 +2096,12 @@ def main(host: str | None = None, port: int | None = None, open_browser: bool = 
 
     # 进度由实际消费者按需订阅，纯后台空闲时不连接 ComfyUI。
 
+    # 任务记忆：启动时清空上次缓存并后台轮询 ComfyUI 队列；关闭时停止轮询。
+    try:
+        queue_memory.start()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[queue-memory] 启动失败：{type(exc).__name__}", file=sys.stderr)
+
     if open_browser or os.environ.get("AGENT_BRIDGE_OPEN"):
         try:
             import webbrowser
@@ -2105,6 +2115,10 @@ def main(host: str | None = None, port: int | None = None, open_browser: bool = 
     except KeyboardInterrupt:
         print("\n已退出")
     finally:
+        try:
+            queue_memory.stop()
+        except Exception:
+            pass
         if tray_icon is not None:
             tray_icon.stop()
     return 0

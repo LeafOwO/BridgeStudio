@@ -3,7 +3,7 @@
 从可信发行渠道取得所需 ZIP 和独立的 `SHA256SUMS`，在下载目录执行下方命令并按文件名逐一核对摘要。匹配后解压到新的本地 NTFS 目录。不要覆盖正在使用的实例，也不要在网络共享、压缩包内部或链接目录中运行维护工具。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.7-*.zip
+Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.8-*.zip
 ```
 
 便携用户只需选择 Windows ZIP；开发者按需另取源码 ZIP。浏览器可直接打开包根的 `00-使用与维护手册.html`。第一次使用先看[从一张图开始](user.md)；需要本地助手时看[AI 指南](../FOR_AI.md)。
@@ -40,7 +40,7 @@ Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.7-*.zip
 .\runtime\python.exe -I -B -X utf8 py/main.py --version
 ```
 
-应显示 `agent-bridge 0.21.7`。
+应显示 `agent-bridge 0.21.8`。
 
 ## 导入 ComfyUI 工作流
 

@@ -1,5 +1,11 @@
 # 版本变更
 
+## 0.21.8（实验版）
+
+- **队列任务记忆与未完成一键重跑（`queue` 1.4.0，最低宿主 0.21.8）**：默认开启（`config.json` 的 `queue_memory_enabled: false` 可关闭）。框架提交（含重抽）成功后同步记录完整 API prompt，ComfyUI 前端提交由后台轮询 `/queue` 补录；缓存位于框架目录 `queue_cache/tasks.json`，最多 100 条，超出顶掉最早记录，框架启动时清空。依据 ComfyUI 历史记录标记 `done` / `error` / `cancelled`，队列消失且无历史记录的任务标记 `lost`；任务中心新增任务记忆卡片、参数详情与单条/全部「重跑未完成」，重跑按原参数重新提交并跳过仍活跃或已终结任务；取消/清空等待队列同步标记 `cancelled`。新增 `py/agentbridge/services/queue_memory.py` 与 `tests/test_queue_memory.py`，Web 路由 `/api/queue/memory`、`/api/queue/memory/detail`、`/api/queue/memory/rerun`（均限管理员）。
+- **合入 0.21.7 静态审计修复**：合并 `fix/audit-20261221` / PR #1 的 High 15 项、Medium 45 项与可落地 Low/Info 修复（认证与本机边界、远程图片、工作流路径、群文件 SSRF、intake 权限/解压预算、toolflow 子图上限、LoRA 预览、previz CDP/SVG、提权脚本、桌面卸载与窗口逻辑等）。
+- 文档、离线手册与 `tools/source_release.py` 白名单同步（498 个源码文件，29 个插件）。离线标准回归基线为 Python 780 项、JavaScript 204 项、脚本语法 52 项，0 跳过；未执行真实 ComfyUI 全链路、真实浏览器人工验收与 Windows 桌面实机回归。
+
 ## 0.21.7（实验版）
 
 - 群聊采集器独立版 1.2.0 将群文件任务拆为独立模块。目录扫描使用每群独立批次和一次数据库事务，处理显式分页起点，旧任务与不完整扫描不会批量误标失效。界面显示扫描页数、完整目录数。

@@ -4,11 +4,16 @@ from agentbridge.services import queue
 
 
 def setup(ctx):
-    from .web_api import HANDLERS, api_cancel_pending
+    from .web_api import (
+        HANDLERS, api_cancel_pending, api_queue_memory, api_queue_memory_detail, api_queue_rerun,
+    )
 
     ctx.web_handlers = HANDLERS
     ctx.register_command(queue.register)
     ctx.register_route('POST', '/api/queue/cancel_pending', api_cancel_pending)
+    ctx.register_route('GET', '/api/queue/memory', api_queue_memory)
+    ctx.register_route('GET', '/api/queue/memory/detail', api_queue_memory_detail)
+    ctx.register_route('POST', '/api/queue/memory/rerun', api_queue_rerun)
     add = ctx.register_capability
     add('queue.status', lambda p: queue.snapshot(), title='队列摘要', kind='inventory')
     add('queue.cancel', lambda p: queue.cancel(str(p.get('prompt_id') or '')),

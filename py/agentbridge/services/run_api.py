@@ -339,7 +339,7 @@ def _reroll_http(target, body: bytes | None = None):
 
 def submit_reroll(graph: dict, before_send: Callable[[], None]) -> dict:
     """预检失败不消费草稿；回调异常原样上抛；占位后绝不重投。"""
-    from . import queue, workflow
+    from . import queue, queue_memory, workflow
 
     if not callable(before_send):
         raise CliError(E_BAD_PARAM, "缺少重抽确认回调。")
@@ -381,6 +381,10 @@ def submit_reroll(graph: dict, before_send: Callable[[], None]) -> dict:
         status, reply = _reroll_http(target, body)
         pid = reply.get("prompt_id")
         if status == 200 and queue._valid_id(pid) and not reply.get("error"):
+            try:
+                queue_memory.record_submission(pid, final, source="framework")
+            except Exception:
+                pass
             return {"status": "queued", "prompt_id": pid}
         if status in (400, 422) and "prompt_id" not in reply and reply.get("error"):
             return {"status": "failed", "message": "本机 ComfyUI 已拒绝任务。"}

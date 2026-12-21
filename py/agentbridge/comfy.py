@@ -363,7 +363,7 @@ class ComfyClient:
     def history_all(self, limit: int = 20) -> dict:
         return self.get("/history", max_items=limit) or {}
 
-    def submit(self, prompt: dict, extra_data: dict | None = None) -> str:
+    def submit(self, prompt: dict, extra_data: dict | None = None, *, remember: bool = True) -> str:
         extra = dict(extra_data) if isinstance(extra_data, dict) else {}
         if "preview_method" not in extra:
             method = preview_method_setting()
@@ -376,7 +376,14 @@ class ComfyClient:
         pid = res.get("prompt_id")
         if not pid:
             raise CliError(E_COMFY_HTTP, "ComfyUI 没有返回 prompt_id", data=res)
-        return str(pid)
+        pid = str(pid)
+        if remember:
+            try:
+                from .services import queue_memory
+                queue_memory.record_submission(pid, prompt, source="framework")
+            except Exception:
+                pass
+        return pid
 
     def interrupt(self) -> None:
         self.post("/interrupt", {})

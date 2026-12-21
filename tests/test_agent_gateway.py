@@ -24,7 +24,7 @@ def fixture(app):
     install('bin/agent.cmd')
     for name in ('__init__ config plugins cli output registry pathsafe comfy workflow_store '
                  'sqlite_util win_dpapi media_meta filelock plugin_catalog comfy_media '
-                 'services/__init__ services/gallery services/queue services/meta services/studio '
+                 'services/__init__ services/gallery services/queue services/queue_memory services/meta services/studio '
                  'services/run_api services/workflow').split():
         install('py/agentbridge/' + name + '.py')
     for plugin, extra in {'agent_gateway': '', 'queue': 'web_api.py', 'gallery': 'web_api.py shelf.py folders.py metadata.py reroll.py reroll_map.py',

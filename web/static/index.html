@@ -185,11 +185,17 @@ try{
       </div>
     </section>
     <section id="tab-queue">
-      <div class="workstrip"><h2>任务中心</h2><button id="refreshQueue">刷新</button><button id="clearQueue" class="danger" disabled>清空等待队列</button></div>
+      <div class="workstrip"><h2>任务中心</h2><button id="refreshQueue">刷新</button><button id="rerunUnfinished" disabled>重跑未完成</button><button id="clearQueue" class="danger" disabled>清空等待队列</button></div>
       <div id="queueNotice" class="hint" role="status" hidden></div>
       <div class="card" id="queueRerolls" hidden>
         <h2>本页重抽回执</h2>
         <div id="queueRerollReceipts" aria-live="polite"></div>
+      </div>
+      <div class="card" id="queueMemoryCard">
+        <h2>任务记忆 <span id="memoryMeta" class="hint"></span></h2>
+        <div class="hint">默认开启 · 最多 100 条 · 重启框架后清空；ComfyUI 意外关闭后可用原参数重跑未完成任务。</div>
+        <div id="memoryNotice" class="hint" role="status" hidden></div>
+        <div id="memoryJobs"></div>
       </div>
       <div class="card"><h2>正在运行与等待中</h2><div id="liveJobs"></div></div>
       <div class="card"><h2>最近 20 条执行记录</h2><div id="pastJobs"></div>

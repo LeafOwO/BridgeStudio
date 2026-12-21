@@ -12,6 +12,7 @@ from itertools import islice
 
 from ..comfy import ComfyClient
 from ..output import CliError, emit_ok
+from . import queue_memory
 
 
 def register(sub, root):
@@ -72,12 +73,36 @@ def run_interrupt(args) -> int:
     return 0
 
 
+def confirm_removed(client, ids) -> list[str]:
+    """删除请求后核对：不在队列且没有历史记录，才同步标记为已取消。"""
+    if not ids:
+        return []
+    try:
+        q = _shape(client.queue())
+    except Exception:
+        return []
+    live = {row["prompt_id"] for row in (*q["running"], *q["pending"]) if row.get("prompt_id")}
+    marked = []
+    for pid in ids:
+        if pid in live:
+            continue
+        try:
+            if client.history(pid):
+                continue
+        except Exception:
+            continue
+        if queue_memory.mark_cancelled(pid):
+            marked.append(pid)
+    return marked
+
+
 def run_clear(args) -> int:
     c = ComfyClient()
     q = _shape(c.queue())
     ids = [x["prompt_id"] for x in q["pending"] if x.get("prompt_id")]
     if ids:
         c.delete_queued(ids)
+        confirm_removed(c, ids)
     emit_ok(
         {"removed": len(ids), "ids": ids},
         human=f"已移除 {len(ids)} 条排队任务",
@@ -93,6 +118,7 @@ def cancel(pid: str) -> dict:
     c = ComfyClient()
     if c.has_jobs_api():
         if c.cancel_job(pid):
+            queue_memory.mark_cancelled(pid)
             return {'cancelled': pid, 'state': 'cancelled', 'api': 'jobs'}
         status = (c.job(pid) or {}).get('status')
         if status in ('completed', 'failed', 'cancelled'):
@@ -100,6 +126,7 @@ def cancel(pid: str) -> dict:
     rows = _shape(c.queue())
     if any(row['prompt_id'] == pid for row in rows['pending']):
         c.delete_queued([pid])
+        confirm_removed(c, [pid])
         return {'cancelled': pid, 'state': 'pending'}
     if any(row['prompt_id'] == pid for row in rows['running']):
         raise CliError('unsupported', '上游未确认定向取消。如需中断当前任务，请单独使用全局中断。')
@@ -227,7 +254,10 @@ def cancel_pending(pid: str) -> dict:
             return result('finished', phase)
         # ComfyUI does not return a deletion count. Report observed removal only
         # after a successful request and both independent absence checks.
-        return result('removed' if acknowledged else 'uncertain', phase)
+        final = result('removed' if acknowledged else 'uncertain', phase)
+        if final['cancelled']:
+            queue_memory.mark_cancelled(pid)
+        return final
     except Exception:
         return result('uncertain', phase)
     finally:
