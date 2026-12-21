@@ -46,3 +46,4 @@ Thumbs.db
 /build/
 /dist/
 /release/
+/queue_cache/

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'py'))
 from agentbridge import comfy, config, plugins
 from agentbridge.output import CliError
-from agentbridge.services import queue
+from agentbridge.services import queue, queue_memory
 
 PID = 'a-b-c-1234567890'
 OTHER = PID + '0'
@@ -100,6 +100,7 @@ class Jobs(unittest.TestCase):
         for p in (patch.object(config, 'load', return_value={'comfy_url': BASE}),
                   patch.object(comfy, '_rq', return_value=self.up),
                   patch.object(config, 'output_dir', return_value=self.out),
+                  patch.object(queue_memory, 'cache_dir', return_value=self.out / 'queue-cache'),
                   patch.object(plugins, 'discover', return_value=[self.ctx])):
             p.start()
             self.addCleanup(p.stop)

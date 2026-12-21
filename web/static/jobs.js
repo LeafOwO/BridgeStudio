@@ -207,7 +207,7 @@ function taskCopy(label,value){
 function showTaskDetail(box,data){
   const text=[`任务 ID：${data.prompt_id}`];
   const tools=taskElement('div','job-tools');
-  tools.append(taskElement('strong','',data.source==='history'?'执行记录':data.source==='queue'?'提交参数':'未找到任务'),
+  tools.append(taskElement('strong','',data.source==='history'?'执行记录':data.source==='queue'?'提交参数':data.source==='memory'?'任务记忆':'未找到任务'),
     taskCopy('复制 ID',data.prompt_id));
   box.replaceChildren(tools);
   if(data.limited)box.append(taskElement('p','job-notice','部分字段过大或格式不支持，已省略。'));
@@ -347,6 +347,10 @@ function watchQueue(active){
     target.replaceChildren();
   }
   taskLists.clear();
+  clearMemoryRows();memoryState=null;
+  const memoryMeta=$('#memoryMeta');if(memoryMeta)memoryMeta.textContent='';
+  const memoryNotice=$('#memoryNotice');if(memoryNotice){memoryNotice.hidden=true;memoryNotice.textContent='';}
+  updateMemoryControls();
 }
 async function refreshQueue(){
   clearTimeout(queueTimer);const ver=++queueVersion;
@@ -367,7 +371,7 @@ async function refreshQueue(){
       renderTasks($(selector),[],live,'暂时无法读取');
     }
   };
-  await Promise.all([draw('queue','#liveJobs',true),draw('history','#pastJobs',false)]);
+  await Promise.all([draw('queue','#liveJobs',true),draw('history','#pastJobs',false),refreshMemory()]);
   if(ver===queueVersion && notice){
     notice.hidden=!failures.length;
     notice.textContent=[...new Set(failures)].join(' · ');
@@ -383,3 +387,152 @@ document.addEventListener?.('visibilitychange',()=>{
 });
 $('#refreshQueue').onclick=refreshQueue;
 $('#clearQueue').onclick=()=>globalAction('clear','清空所有等待中的任务？不会打断正在生成的任务。');
+$('#rerunUnfinished').onclick=()=>rerunMemory();
+
+// Task memory: records queued task parameters (max 100) and lets unfinished
+// tasks be resubmitted after ComfyUI closes or restarts.
+const memoryLabels={queued:'等待中',running:'运行中',done:'已完成',error:'失败',cancelled:'已取消',lost:'未完成·已丢失',rerunning:'重跑提交中',uncertain:'重跑待核实'};
+const memoryRows=new Map();
+let memoryBusy=false, memoryState=null;
+function updateMemoryControls(){
+  const button=$('#rerunUnfinished');
+  if(button)button.disabled=memoryBusy||!memoryState?.enabled||!(Number(memoryState?.unfinished)>0);
+}
+function memoryView(row){
+  const id=row.prompt_id, line=taskElement('article','taskLine job-row');
+  const box=taskElement('div','job-detail');box.hidden=true;
+  const view={id,line,box,request:null,key:''};
+  const badge=taskElement('span','job-status',memoryLabels[row.status]||row.status);
+  badge.dataset.status=row.status;
+  const when=row.created_at?new Date(Number(row.created_at)*1000).toLocaleString():'';
+  const source=row.source==='framework'?'框架提交':row.source==='comfyui'?'ComfyUI 前端':'其它来源';
+  const toggle=taskButton('查看参数','job-toggle',()=>toggleMemoryDetail(view));
+  toggle.setAttribute('aria-expanded','false');
+  view.toggle=toggle;
+  line.append(badge,taskElement('code','job-id',id),
+    taskElement('span','job-source',[source,when,row.run_count>1?('第 '+row.run_count+' 次提交'):'',row.output_count?('输出 '+row.output_count):''].filter(Boolean).join(' · ')),toggle);
+  if(row.can_rerun)line.append(taskButton('重跑','',()=>rerunMemory(id)));
+  if(row.error)line.append(taskElement('p','job-notice','失败/取消原因：'+row.error));
+  if(row.preview)line.append(taskElement('p','job-notice','提示词：'+row.preview));
+  line.append(box);
+  return view;
+}
+async function toggleMemoryDetail(view){
+  const {id,box,toggle}=view;
+  if(!box.hidden){
+    view.request?.abort();view.request=null;box.hidden=true;box.replaceChildren();
+    toggle.textContent='查看参数';toggle.setAttribute('aria-expanded','false');return;
+  }
+  const request=new AbortController();view.request=request;
+  toggle.setAttribute('aria-expanded','true');toggle.textContent='收起参数';
+  box.hidden=false;box.textContent='正在读取任务参数…';
+  try{
+    const data=await api('/api/queue/memory/detail?id='+encodeURIComponent(id),{cache:'no-store',signal:request.signal});
+    if(request.signal.aborted)return;
+    if(data?.prompt_id!==id||!data.summary)throw Error('任务响应不匹配，请刷新');
+    showTaskDetail(box,data);
+  }catch(e){
+    if(request.signal.aborted)return;
+    box.textContent='详情读取失败：'+e.message+' ';
+    box.append(taskButton('重试','',()=>{box.hidden=true;return toggleMemoryDetail(view);}));
+  }finally{if(view.request===request)view.request=null;}
+}
+
+function clearMemoryRows(){
+  for(const view of memoryRows.values())view.request?.abort();
+  memoryRows.clear();
+  const box=$('#memoryJobs');if(box)box.replaceChildren();
+}
+function renderMemory(){
+  const target=$('#memoryJobs'),meta=$('#memoryMeta'),notice=$('#memoryNotice');
+  if(!target)return;
+  const data=memoryState;
+  if(!data){
+    clearMemoryRows();
+    if(meta)meta.textContent='';
+    updateMemoryControls();return;
+  }
+  if(!data.enabled){
+    clearMemoryRows();
+    target.textContent='任务记忆已关闭（config.json 的 queue_memory_enabled 为 false）。';
+    if(meta)meta.textContent='';
+    if(notice){notice.hidden=true;notice.textContent='';}
+    updateMemoryControls();return;
+  }
+  const rows=Array.isArray(data.items)?data.items:[];
+  const next=new Map();
+  for(const row of rows){
+    const id=row.prompt_id;
+    if(typeof id!=='string'||!id||next.has(id))continue;
+    const key=[row.status,row.source,row.run_count,row.output_count,row.can_rerun,row.error||'',row.preview||''].join('|');
+    let view=memoryRows.get(id);
+    if(!view||view.key!==key){
+      view?.request?.abort();
+      view=memoryView(row);view.key=key;
+    }
+    next.set(id,view);
+  }
+  for(const [id,view] of memoryRows)if(next.get(id)!==view)view.request?.abort();
+  memoryRows.clear();
+  for(const [id,view] of next)memoryRows.set(id,view);
+  const order=[...next.values()].map(view=>view.line);
+  if(target.children.length!==order.length||order.some((el,i)=>target.children[i]!==el))target.replaceChildren(...order);
+  if(!order.length)target.textContent='还没有记录到任务';
+  if(meta){
+    const watcher=data.watcher||{};
+    const bits=[`已记录 ${data.count} / ${data.limit}`,`未完成 ${data.unfinished}`];
+    if(watcher.comfy_up===false)bits.push('ComfyUI 离线，未完成状态等待恢复后核对');
+    meta.textContent=bits.join(' · ');
+  }
+  updateMemoryControls();
+}
+async function refreshMemory(){
+  if(!queueActive||document.hidden)return;
+  if(typeof window!=='undefined'&&window.BridgeSDK&&window.BridgeSDK.isAuthLost&&window.BridgeSDK.isAuthLost())return;
+  const ver=queueVersion;
+  let data;
+  try{
+    data=await api('/api/queue/memory',{cache:'no-store'});
+  }catch(e){
+    if(ver!==queueVersion||!queueActive||document.hidden)return;
+    if(e&&(e.status===401||e.unauthorized))return;
+    memoryState=null;clearMemoryRows();
+    const target=$('#memoryJobs'),meta=$('#memoryMeta'),notice=$('#memoryNotice');
+    if(notice){notice.hidden=false;notice.textContent='';}
+    if(meta)meta.textContent='';
+    if(target)target.textContent=e.status===403?'仅管理员可查看任务记忆与重跑。':'任务记忆读取失败：'+e.message;
+    updateMemoryControls();return;
+  }
+  if(ver!==queueVersion||!queueActive||document.hidden)return;
+  memoryState=data;
+  const notice=$('#memoryNotice');
+  if(notice){notice.hidden=true;notice.textContent='';}
+  renderMemory();
+}
+async function rerunMemory(pid){
+  if(memoryBusy)return;
+  if(!memoryState?.enabled)return toast('任务记忆功能已关闭');
+  const question=pid?`按原参数重跑这条未完成任务？\n\n${pid}`:'按原参数重跑所有未完成任务？\n\n仍在排队/运行或已结束的会自动跳过。';
+  if(!confirm(question))return;
+  memoryBusy=true;updateMemoryControls();
+  const notice=$('#memoryNotice');
+  try{
+    const result=await post('/api/queue/memory/rerun',pid?{prompt_id:pid}:{});
+    const reran=Array.isArray(result?.reran)?result.reran.length:0;
+    const failed=Array.isArray(result?.failed)?result.failed:[];
+    const skipped=Number(result?.skipped)||0;
+    const parts=[];
+    if(reran)parts.push(`已重跑 ${reran} 条`);
+    if(skipped)parts.push(`跳过 ${skipped} 条`);
+    if(failed.length)parts.push(`失败 ${failed.length} 条`);
+    toast(parts.join(' · ')||'没有需要重跑的任务',4500);
+    if(notice){
+      notice.hidden=!failed.length;
+      notice.textContent=failed.length?'部分任务重跑失败：'+failed.map(item=>`${item.prompt_id} · ${item.message||item.code||'失败'}`).join('；'):'';
+    }
+    await refreshQueue();
+  }catch(e){
+    toast('重跑失败：'+e.message,4500);
+    if(notice){notice.hidden=false;notice.textContent='重跑失败：'+e.message;}
+  }finally{memoryBusy=false;updateMemoryControls();}
+}

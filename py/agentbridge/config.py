@@ -61,6 +61,8 @@ DEFAULTS: dict = {
     "token": "",
     # 出图完成但暂时没图时的宽限秒数（慢机器 / 大图）
     "image_grace_sec": 10,
+    # 任务记忆：记录最近入队任务参数，ComfyUI 关闭后可一键重跑未完成任务
+    "queue_memory_enabled": True,
     # 运行时数据目录（留空 = 自动选）
     "data_dir": "",
     "disabled_plugins": [],

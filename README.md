@@ -1,14 +1,14 @@
 <div align="center">
 
-<h1>🌉 Bridge Studio <sub>0.21.7 · 实验版</sub></h1>
+<h1>🌉 Bridge Studio <sub>0.21.8 · 实验版</sub></h1>
 
 <p><strong>本地优先的 ComfyUI 素材管理与创作工作台</strong><br>
 把图片参数、图库、提示词、画风、LoRA、工作流和队列收进一个可在本机运行的工作台。</p>
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
-[![Version 0.21.7 实验版](https://img.shields.io/badge/version-0.21.7%20%E5%AE%9E%E9%AA%8C%E7%89%88-2ea44f?style=flat-square)](CHANGELOG.md)
+[![Version 0.21.8 实验版](https://img.shields.io/badge/version-0.21.8%20%E5%AE%9E%E9%AA%8C%E7%89%88-2ea44f?style=flat-square)](CHANGELOG.md)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-[![tests: 768 Python · 203 JS](https://img.shields.io/badge/tests-768%20Python%20%C2%B7%20203%20JS-6f42c1?style=flat-square)](tests/run_release.py)
+[![tests: 780 Python · 204 JS](https://img.shields.io/badge/tests-780%20Python%20%C2%B7%20204%20JS-6f42c1?style=flat-square)](tests/run_release.py)
 [![29 plugins](https://img.shields.io/badge/plugins-29-8b5cf6?style=flat-square)](docs/features.md)
 [![Windows portable | Web UI](https://img.shields.io/badge/Windows-portable%20%7C%20Web%20UI-0078D6?style=flat-square&logo=windows&logoColor=white)](docs/quickstart.md)
 
@@ -41,6 +41,12 @@ Bridge Studio 是一个**本地优先（local-first）**的 ComfyUI 周边工作
 - 📚 **离线可用、可维护**：根目录内置中文离线手册与给 AI 的纯文本指南，文档、测试、发行白名单和卸载器均有独立校验流程。
 
 <a id="release"></a>
+## 0.21.8 队列任务记忆与未完成一键重跑（实验版）
+
+- **合入 0.21.7 静态审计修复**：修复静态审计确认的 15 项 High、45 项 Medium 及可落地 Low/Info 问题，覆盖本机登录与 Host/Origin 边界、远程图片与工作流路径校验、群文件 SSRF 防护、intake 权限与解压预算、toolflow 子图上限、LoRA 预览、previz CDP/SVG、提权脚本与桌面卸载组件等。
+- **队列任务记忆（`queue` 1.4.0，最低宿主 0.21.8）**：默认开启，在框架目录 `queue_cache/` 记录最近 100 条入队任务的完整参数（框架提交同步记录，ComfyUI 前端提交由后台轮询 `/queue` 补录；超出 100 条顶掉最早记录，重启框架时清空）；任务在 ComfyUI 历史中出现成功记录后标记完成，队列消失且无历史记录的任务标记为未完成丢失；任务中心新增任务记忆卡片、参数详情与「重跑未完成」一键重跑，重跑前会跳过仍活跃或已终结任务。可在 `config.json` 设 `queue_memory_enabled: false` 关闭。
+- 文档、离线手册与公开源码白名单同步；源码包文件数增至 498。离线标准回归基线为 Python 780 项、JavaScript 204 项、脚本语法 52 项，0 跳过；未接入真实 ComfyUI 出图或真实浏览器人工验收。
+
 ## 0.21.7 群文件一致性与恢复（实验版）
 
 - 群文件按群、按批次提交，未完成的分页保留旧记录。任务面板显示页数和完整目录数。
@@ -141,7 +147,7 @@ Windows 后台模式仅保留托盘图标，不发送气泡或悬浮提示。本
 - **首次设置与工作流管理（`setup` / `workflow`）**：`setup` 自动探测 ComfyUI、扫描工作流与 LoRA、批量导入并推断字段，推断不确定时写入 `notes` 而非静默猜测；`workflow` 保留工作流列表、参数表与 UI JSON 导入等基础入口。
 - **提示词、工作流配方与预设（`prompt` / `style` / `preset`）**：`prompt` 负责提示词编译、校验与随机池，固定抽词种子便于复查；`style` 是「工作流配方（参数快照）」，把 LoRA 栈与提示词/参数一起切换，支持继承、局部覆盖、撤销，并可从画风档案一键生成配方；`preset` 保存/应用 LoRA 栈与提示词的命名快照，并支持导入导出。
 - **LoRA 中心与 LoRA 栈（`lora_hub` / `lora`）**：`lora_hub` 在自选模型目录建立本地索引，支持来源匹配/检索、分块上传安装、管理器联动与画风配栈草稿；`lora` 页查看并增删改当前工作流默认 LoRA 栈。
-- **批量、执行与模型（`batch` / `run` / `queue` / `models`）**：`batch` 从提示词池抽取 N 条互不重复的随机词一次排队；`run` 提供提交/等待/一步到位四种出图模式；`queue` 查看队列与单任务详情、移除指定等待、中断、清空等待；`models` 枚举底模、LoRA、采样器与调度器。
+- **批量、执行与模型（`batch` / `run` / `queue` / `models`）**：`batch` 从提示词池抽取 N 条互不重复的随机词一次排队；`run` 提供提交/等待/一步到位四种出图模式；`queue` 查看队列与单任务详情、任务记忆（默认开启，最多 100 条，重启框架清空；框架与 ComfyUI 前端入队都会记录完整参数，出图后标记完成，ComfyUI 意外关闭后可一键重跑未完成任务；在 `config.json` 设 `queue_memory_enabled: false` 可关闭）、移除指定等待、中断、清空等待；`models` 枚举底模、LoRA、采样器与调度器。
 - **状态与素材（`status` / `image`）**：`status` 做环境体检，支持本机管理员启动 ComfyUI 与释放显存；`image` 上传本地图片到 ComfyUI `input` 目录，用于 img2img、inpaint 或参考图。
 
 ### 素材与知识库
@@ -209,9 +215,9 @@ flowchart LR
 
 ### 方式一：Windows 便携版（推荐）
 
-1. 从可信发行渠道取得 `BridgeStudio-v0.21.7-win64.zip` 与独立 `SHA256SUMS`，在下载目录核对摘要：
+1. 从可信发行渠道取得 `BridgeStudio-v0.21.8-win64.zip` 与独立 `SHA256SUMS`，在下载目录核对摘要：
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.7-win64.zip
+   Get-FileHash -Algorithm SHA256 .\BridgeStudio-v0.21.8-win64.zip
    ```
 2. 将 ZIP 解压到**新的本地 NTFS 目录**；不要在压缩包内直接运行，不要覆盖正在使用的实例，也不要放在网络共享或链接目录。
 3. 双击 `Bridge Studio.exe`（需要 .NET Framework 4.8 与 Microsoft Edge WebView2 Evergreen Runtime）或运行 `启动面板.cmd`（使用系统浏览器）。二者选其一，不要重复启动。
@@ -219,7 +225,7 @@ flowchart LR
    ```powershell
    .\runtime\python.exe -I -B -X utf8 py/main.py --version
    ```
-   应输出 `agent-bridge 0.21.7`。
+   应输出 `agent-bridge 0.21.8`。
 
 ### 方式二：从源码运行
 
@@ -316,7 +322,7 @@ ComfyUI 工作流分两种格式：**UI JSON** 保存画布布局与节点位置
 | `lora` | 1.1.0 | LoRA 栈：查看、增删改当前工作流默认栈 |
 | `batch` | 1.1.0 | 批量出图：从池中抽 N 条不重复随机词并排队 |
 | `run` | 1.1.0 | 出图：提交/等待/一步到位，四种出图模式 |
-| `queue` | 1.3.0 | 队列：查看队列与单任务详情、输出兼容与实时预览、移除等待、中断、清空等待 |
+| `queue` | 1.4.0 | 队列：查看队列与单任务详情、输出兼容与实时预览、任务记忆与未完成一键重跑、移除等待、中断、清空等待 |
 | `models` | 1.1.0 | 模型枚举：底模、LoRA、采样器、调度器 |
 | `status` | 1.2.0 | 状态与电源：环境体检、启动 ComfyUI、释放显存 |
 
@@ -457,7 +463,7 @@ python -I -B -X utf8 tools/build_manual.py
 python -I -B -X utf8 tools/build_manual.py --out "$env:TEMP\bridge-manual-review"
 ```
 
-- 当前发布回归基线：**768 Python tests · 203 JS tests · 52 JS syntax checks**，无跳过；`tests/run_release.py` 会在 `tests/` 下的临时隔离目录复制公开源码，清空 `AGENT_BRIDGE_*` 等环境变量后逐套件执行。
+- 当前发布回归基线：**780 Python tests · 204 JS tests · 52 JS syntax checks**，无跳过；`tests/run_release.py` 会在 `tests/` 下的临时隔离目录复制公开源码，清空 `AGENT_BRIDGE_*` 等环境变量后逐套件执行。
 - 完整回归需要 Node.js、Python 依赖与 Windows x64 桌面构建环境（`windows-full` profile）；缺失桌面条件时使用 `standard` profile。便携运行时为固定 CPython 3.14.7 x64（详见 [docs/release.md](docs/release.md)）。
 - 单插件开发与约束见 [docs/plugin-dev.md](docs/plugin-dev.md)；新插件必须登记到 `tools/source_release.py` 的公开白名单，并补充正常、拒绝、恢复与回滚测试。
 - 修改行为或文档后，同步 `docs/` Markdown、根目录离线手册与发行白名单；不要在真实使用中的实例目录里运行构建或测试。
@@ -472,5 +478,5 @@ python -I -B -X utf8 tools/build_manual.py --out "$env:TEMP\bridge-manual-review
 ---
 
 <div align="center">
-<sub>Bridge Studio 0.21.7 · Studio 负责组织和提交，ComfyUI 负责生成。</sub>
+<sub>Bridge Studio 0.21.8 · Studio 负责组织和提交，ComfyUI 负责生成。</sub>
 </div>

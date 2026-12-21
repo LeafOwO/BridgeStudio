@@ -33,6 +33,7 @@ function harness(){
   const state={};
   const document={hidden:false,createElement:tag=>new Element(tag),addEventListener:(key,fn)=>events[key]=fn};
   const h={live:pending(),history:[{prompt_id:'past',status:'success',outputs:[]}],confirm:true,
+    memory:{enabled:true,limit:100,count:0,unfinished:0,statuses:{},items:[],watcher:{comfy_up:true}},
     detail:async pid=>details(pid),remove:async pid=>({prompt_id:pid,state:'removed',cancelled:true})};
   const esc=value=>String(value==null?'':value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const safeMediaURL=url=>{const raw=String(url==null?'':url).trim();return raw.startsWith('/')&&!raw.startsWith('//')?raw:'';};
@@ -43,9 +44,13 @@ function harness(){
     studio:async op=>{calls.push(op);if(op==='queue')return h.live;if(op==='history')return {items:h.history};throw Error('unexpected '+op);},
     api:async(path,opts)=>{calls.push(path);const url=new URL(path,'https://offline.invalid');
       if(h.apiImpl)return h.apiImpl(path,url,opts);
+      if(url.pathname==='/api/queue/memory'){if(h.memory instanceof Error)throw h.memory;return h.memory;}
+      if(url.pathname==='/api/queue/memory/detail')return h.memoryDetail(url.searchParams.get('id'),opts);
       if(url.searchParams.get('detail')==='1')return h.detail(url.searchParams.get('id'),opts);
       return {status:'cancelled'};},
-    post:async(path,body)=>{writes.push([path,JSON.parse(JSON.stringify(body))]);return h.remove(body.prompt_id);},
+    post:async(path,body)=>{writes.push([path,JSON.parse(JSON.stringify(body))]);
+      if(path==='/api/queue/memory/rerun')return h.rerun?h.rerun(body):{reran:[],skipped:0,failed:[],unfinished:0};
+      return h.remove(body.prompt_id);},
     refreshStatus(){},switchPage(){},globalAction(){throw Error('unexpected global action');}
   });
   vm.runInContext(source,context);
@@ -58,7 +63,7 @@ function harness(){
 
 test('pending/running/history load only on expansion, preserve open rows, copy precise node values',async()=>{
   const h=harness();h.live.running=[{prompt_id:'active'}];await h.show();
-  assert.deepEqual(h.calls,['queue','history']);
+  assert.deepEqual(h.calls,['queue','history','/api/queue/memory']);
   for(const [pid,past] of [[id,false],['active',false],['past',true]]){
     const row=h.row(pid,past);assert.ok(row);
     assert.equal(row.buttons('移除等待任务').length,Number(pid===id));
@@ -141,7 +146,7 @@ test('inactive and hidden pages pause polling, visible resumes once, old list re
   h.visibility(true);await h.refresh();assert.equal(h.timers.size,0);
   const count=h.calls.length;h.context.followJob(id);assert.equal(h.calls.length,count);
   h.live={running:[],pending:[{prompt_id:other}]};h.visibility(false);await flush();
-  assert.deepEqual(h.calls.slice(count),['queue','history','/api/job?id='+id]);
+  assert.deepEqual(h.calls.slice(count),['queue','history','/api/queue/memory','/api/job?id='+id]);
   old.resolve(pending());await pendingRefresh;assert.equal(h.row(id),undefined);assert.ok(h.row(other));
   assert.equal(h.timers.size,1);h.hide();assert.equal(h.timers.size,0);
   h.visibility(true);h.visibility(false);await flush();assert.equal(h.timers.size,0);
@@ -203,4 +208,44 @@ test('running job shows live preview image and updates on new revision',async()=
   await runTick();
   assert.match(label.textContent,/采样 3 \/ 10/);
   assert.equal(img.hidden,true);
+});
+
+test('task memory lists unfinished tasks, opens saved params and reruns once',async()=>{
+  const lost='lost-1',done='done-1';
+  const h=harness();
+  h.memory={enabled:true,limit:100,count:2,unfinished:1,statuses:{lost:1,done:1},watcher:{comfy_up:false},items:[
+    {prompt_id:lost,status:'lost',source:'comfyui',created_at:1700000000,run_count:1,preview:'a prompt',can_rerun:true,output_count:0},
+    {prompt_id:done,status:'done',source:'framework',created_at:1700000000,run_count:1,preview:'b prompt',can_rerun:false,output_count:1}
+  ]};
+  h.memoryDetail=async pid=>({...details(pid),source:'memory'});
+  await h.show();
+  assert.match(h.$('#memoryMeta').textContent,/已记录 2 \/ 100/);
+  assert.match(h.$('#memoryMeta').textContent,/未完成 1/);
+  assert.match(h.$('#memoryMeta').textContent,/离线/);
+  assert.equal(h.$('#rerunUnfinished').disabled,false);
+  const lostRow=h.$('#memoryJobs').children.find(row=>row.buttons('查看参数').length&&row.textContent.includes(lost));
+  assert.ok(lostRow);assert.match(lostRow.textContent,/未完成·已丢失/);
+  assert.match(lostRow.textContent,/提示词：a prompt/);
+  assert.equal(lostRow.buttons('重跑').length,1);
+  const doneRow=h.$('#memoryJobs').children.find(row=>row.buttons('查看参数').length&&row.textContent.includes(done));
+  assert.equal(doneRow.buttons('重跑').length,0);
+  const toggle=lostRow.button('查看参数');await toggle.onclick();
+  assert.equal(h.calls.at(-1),`/api/queue/memory/detail?id=${lost}`);
+  assert.match(lostRow.textContent,/任务记忆/);
+  await lostRow.button('收起参数').onclick();assert.doesNotMatch(lostRow.textContent,/任务记忆/);
+
+  h.confirm=false;await h.$('#rerunUnfinished').onclick();
+  assert.equal(h.writes.length,0);assert.ok(h.questions[0].includes('所有未完成任务'));
+  h.confirm=true;const gate=deferred();
+  h.rerun=body=>gate.promise;
+  const pendingRerun=h.$('#rerunUnfinished').onclick();await flush();
+  assert.equal(h.$('#rerunUnfinished').disabled,true);
+  assert.deepEqual(h.writes,[['/api/queue/memory/rerun',{}]]);
+  gate.resolve({reran:[{prompt_id:'new-1',previous_prompt_id:lost}],skipped:0,failed:[],unfinished:0});
+  await pendingRerun;
+  assert.match(h.toasts.at(-1),/已重跑 1 条/);
+
+  h.rerun=async body=>({reran:[{prompt_id:'new-2',previous_prompt_id:body.prompt_id}],skipped:0,failed:[],unfinished:0});
+  await lostRow.button('重跑').onclick();
+  assert.deepEqual(h.writes.at(-1),['/api/queue/memory/rerun',{prompt_id:lost}]);
 });

@@ -16,7 +16,7 @@ with patch.dict(os.environ, AGENT_BRIDGE_HOME=HOME.name, AGENT_BRIDGE_ROOT=str(R
     sys.path.insert(0, str(ROOT / 'py'))
     try:
         from agentbridge.output import CliError
-        from agentbridge.services import run_api, workflow
+        from agentbridge.services import queue_memory, run_api, workflow
     finally:
         sys.path.pop(0)
 
@@ -81,6 +81,9 @@ class QueueTests(unittest.TestCase):
         cfg = patch.object(run_api.config, 'get', return_value=self.url)
         self.config = cfg.start()
         self.addCleanup(cfg.stop)
+        cache = patch.object(queue_memory, 'cache_dir', return_value=Path(HOME.name) / 'queue-cache')
+        cache.start()
+        self.addCleanup(cache.stop)
 
     def preflight_error(self, code):
         with self.assertRaises(CliError) as caught:
@@ -109,7 +112,7 @@ class QueueTests(unittest.TestCase):
             result = run_api.submit_reroll(self.graph, consume)
         self.assertEqual(result, {'status': 'queued', 'prompt_id': PID})
         self.assertEqual(self.calls, [GET, 'consume', POST])
-        self.config.assert_called_once_with('comfy_url')
+        self.assertEqual([c.args[0] for c in self.config.call_args_list], ['comfy_url', 'queue_memory_enabled'])
         validate.assert_called_once()
         sent = json.loads(self.posts[0])
         self.assertEqual(sent, {'prompt': validate.call_args.args[0]})
