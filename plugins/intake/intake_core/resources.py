@@ -266,15 +266,33 @@ def _contribute(payload):
     return contribute(payload)
 
 
+def _local_admin_route(fn):
+    import functools
+
+    @functools.wraps(fn)
+    def wrapped(*args, **kwargs):
+        try:
+            from agentbridge import plugins as _bridge_plugins
+        except ImportError:
+            raise CliError('forbidden', '仅本机管理员可访问画风档案库。') from None
+        role = _bridge_plugins.current_role()
+        if role != 'admin' or not _bridge_plugins.is_loopback(_bridge_plugins.current_remote()):
+            raise CliError('forbidden', '仅本机管理员可访问画风档案库。')
+        return fn(*args, **kwargs)
+
+    wrapped.local_browser_only = True
+    return wrapped
+
+
 def routes(ctx):
-    ctx.register_route('GET', '/api/intake/locate', lambda q: locate(q, ctx))
-    ctx.register_route('GET', '/api/intake/assets/scope', lambda: {'scope': index_scope(open_index().database)})
-    ctx.register_route('GET', '/api/intake/assets', get)
-    ctx.register_route('GET', '/api/intake/assets/preview', preview)
-    ctx.register_route('GET', '/api/intake/assets/original', original)
-    ctx.register_route('GET', '/api/intake/assets/facets', lambda: open_index().facets())
-    ctx.register_route('GET', '/api/intake/assets/lookup', lookup)
-    ctx.register_route('POST', '/api/intake/assets', lambda q, b: change(b))
+    ctx.register_route('GET', '/api/intake/locate', _local_admin_route(lambda q: locate(q, ctx)))
+    ctx.register_route('GET', '/api/intake/assets/scope', _local_admin_route(lambda: {'scope': index_scope(open_index().database)}))
+    ctx.register_route('GET', '/api/intake/assets', _local_admin_route(get))
+    ctx.register_route('GET', '/api/intake/assets/preview', _local_admin_route(preview))
+    ctx.register_route('GET', '/api/intake/assets/original', _local_admin_route(original))
+    ctx.register_route('GET', '/api/intake/assets/facets', _local_admin_route(lambda: open_index().facets()))
+    ctx.register_route('GET', '/api/intake/assets/lookup', _local_admin_route(lookup))
+    ctx.register_route('POST', '/api/intake/assets', _local_admin_route(lambda q, b: change(b)))
     from . import api
     ctx.register_capability('asset.libraries', lambda p: {'libraries': api.library_options()},
                             kind='source', title='资源来源库', admin_only=True)

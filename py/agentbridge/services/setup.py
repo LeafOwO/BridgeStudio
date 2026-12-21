@@ -832,16 +832,13 @@ def import_one(ui_json: str | Path, wf_id: str | None = None, name: str | None =
     `source_path=None` 时记录 src.resolve()；上传通道传空串避免把临时路径写进 spec。
     """
     if allow_external:
-        src = Path(ui_json).expanduser()
-        if not src.is_absolute():
-            src = (Path.cwd() / src)
-        src = src.resolve()
-        if not src.is_file():
-            raise CliError(E_NOT_FOUND, f"找不到文件：{src}")
+        from .. import pathsafe
+
+        src = pathsafe.safe_local_file(ui_json, max_bytes=MAX_WORKFLOW_BYTES)
+        if src is None:
+            raise CliError(E_NOT_FOUND, "找不到文件或不允许读取")
         if src.suffix.lower() != ".json":
             raise CliError(E_BAD_PARAM, f"只接受 .json：{src.name}")
-        if src.stat().st_size > MAX_WORKFLOW_BYTES:
-            raise CliError(E_BAD_PARAM, "工作流文件超过 20MB")
     else:
         src = validate_workflow_source(ui_json, config.path("comfy_dir"))
     del comfy_python  # 历史参数：保留签名兼容，但不再允许调用方指定解释器
@@ -1051,23 +1048,36 @@ def save_setup(payload: dict) -> dict:
     整个保存在进程内串行；最终只合并本函数负责的字段，不覆盖并发写入的其他配置。
     """
     with _setup_save_lock:
+        from .. import pathsafe
+
         comfy_dir = str(payload.get("comfy_dir") or "").strip()
         base = None
         if comfy_dir:
             base = Path(comfy_dir)
-            if not _looks_like_comfy(base):
+            try:
+                info = base.lstat()
+            except OSError:
+                info = None
+            if (info is None or pathsafe.is_reparse_info(info)
+                    or pathsafe.is_sensitive_path(base) or not _looks_like_comfy(base)):
                 raise CliError(E_BAD_PARAM, f"{comfy_dir} 不像 ComfyUI 目录（要有 main.py 和 comfy/）")
 
         changes = {}
         if base is not None:
             changes["comfy_dir"] = str(base.resolve())
         if payload.get("lora_dir"):
-            changes["comfy_lora_dir"] = str(Path(payload["lora_dir"]).resolve())
+            lora_raw = str(payload.get("lora_dir") or "").strip()
+            lora_path = Path(lora_raw).expanduser()
+            try:
+                lora_info = lora_path.lstat()
+            except OSError:
+                lora_info = None
+            if (lora_info is None or pathsafe.is_reparse_info(lora_info)
+                    or not lora_path.is_dir() or pathsafe.is_sensitive_path(lora_path)):
+                raise CliError(E_BAD_PARAM, f"LoRA 目录不可用：{lora_raw}")
+            changes["comfy_lora_dir"] = str(lora_path.resolve())
         if payload.get("lora_loader"):
             changes["default_lora_loader"] = payload["lora_loader"]
-        # 先落 ComfyUI / LoRA 路径（合并最新配置），避免导入耗时或失败时连目录都没保存
-        saved = config.update(lambda cfg: cfg.update(changes))
-        raw = {k: v for k, v in config.load().items() if not k.startswith("_")}
 
         default_requested = "default_workflow" in payload
         default_req = str(payload.get("default_workflow") or "").strip()
@@ -1083,6 +1093,9 @@ def save_setup(payload: dict) -> dict:
                 f"一次最多导入 {MAX_IMPORT_ITEMS} 个工作流（收到 {len(wanted)} 个）",
                 hint="分批保存，或先把不用的工作流移出 workflows 目录。",
             )
+        # 所有输入校验通过后才落盘路径，避免校验失败留下半更新配置。
+        saved = config.update(lambda cfg: cfg.update(changes))
+        raw = {k: v for k, v in config.load().items() if not k.startswith("_")}
         imported = []
         for item in wanted:
             if not isinstance(item, dict):

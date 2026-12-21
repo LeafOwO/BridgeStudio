@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -40,7 +41,11 @@ namespace BridgeRemoval
         public void Dispose() { files.Dispose(); }
         static void Check(bool ok, string message) { RemovalFiles.Require(ok, message); }
         static string Hash(string value) { return RemovalFiles.Hash(Utf8.GetBytes(value)); }
-        static string Instance { get { return "BridgeStudio-" + Hash((Root + "\\").ToUpperInvariant()).ToUpperInvariant(); } }
+        static string UserSid()
+        {
+            using (var user = WindowsIdentity.GetCurrent()) return user.User.Value;
+        }
+        static string Instance { get { return "BridgeStudio-" + Hash((Root + "\\").ToUpperInvariant() + "|" + UserSid()).ToUpperInvariant(); } }
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern bool WaitNamedPipe(string name, uint timeout);
@@ -100,7 +105,8 @@ namespace BridgeRemoval
                             bool exited = false;
                             try { exited = p.HasExited; } catch { exited = false; }
                             if (exited) continue;
-                            throw;
+                            // 受保护的系统/其他用户 python 进程无法读取镜像路径，它不可能是本副本的进程；跳过。
+                            continue;
                         }
                         Check(!path.StartsWith(Root + "\\", StringComparison.OrdinalIgnoreCase), message);
                     }

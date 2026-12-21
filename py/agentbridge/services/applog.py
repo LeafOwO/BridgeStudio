@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from .. import config
 
 MAX_BYTES = 2 * 1024 * 1024
 KEEP = 3
+_LOCK = threading.Lock()
 
 
 def _dir() -> Path:
@@ -55,7 +57,6 @@ def write(level: str, source: str, message: str, **extra) -> None:
     if not enabled():
         return
     try:
-        _rotate()
         rec = {
             "t": round(time.time(), 3),
             "ts": time.strftime("%H:%M:%S", time.localtime()),
@@ -66,8 +67,10 @@ def write(level: str, source: str, message: str, **extra) -> None:
         if extra:
             rec["ctx"] = {k: (str(v)[:500] if not isinstance(v, (int, float, bool, type(None))) else v)
                           for k, v in extra.items()}
-        with _file().open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        with _LOCK:
+            _rotate()
+            with _file().open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except Exception:
         pass
 
@@ -94,12 +97,13 @@ def tail(n: int = 100, level: str | None = None) -> list[dict]:
 
 def clear() -> dict:
     removed = 0
-    for p in _dir().glob("app.log*"):
-        try:
-            removed += p.stat().st_size
-            p.unlink()
-        except OSError:
-            pass
+    with _LOCK:
+        for p in _dir().glob("app.log*"):
+            try:
+                removed += p.stat().st_size
+                p.unlink()
+            except OSError:
+                pass
     return {"cleared_bytes": removed}
 
 

@@ -75,16 +75,13 @@ def validate_remote_images(spec: dict, params: dict, remote: str | None) -> None
     """远程提交的 image 字段只接受 ComfyUI input 内的安全引用。
 
     合并 defaults 后再查；type=image 与指向 LoadImage.image/mask 的字段都算。
-    loopback / CLI（remote 为空）放行。
+    loopback / CLI（remote 为空且当前请求上下文也无远程地址）放行。
     """
     if not remote or plugins.is_loopback(str(remote)):
         return
     input_dir = Path(config.input_dir())
     merged = {**(spec.get("defaults") or {}), **(params or {})}
-    try:
-        graph = registry.load_graph(spec, merged)
-    except Exception:
-        graph = {}
+    graph = registry.load_graph(spec, merged)
     variant = registry.variant_id(spec, merged) if registry.variants(spec) else None
     for f in spec.get("fields", []):
         key = f.get("key")
@@ -92,7 +89,7 @@ def validate_remote_images(spec: dict, params: dict, remote: str | None) -> None
         node = graph.get(node_id) or {}
         cls = str(node.get("class_type") or "")
         is_image = f.get("type") == "image" or (
-            cls.startswith("LoadImage") and f.get("input") in ("image", "mask")
+            cls.startswith("LoadImage") and _inp in ("image", "mask")
         )
         if not is_image:
             continue
@@ -102,11 +99,13 @@ def validate_remote_images(spec: dict, params: dict, remote: str | None) -> None
         raw = val.strip()
         if not raw or raw.lower() in ("none", "null", "-"):
             continue
+        if "\x00" in raw or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+            raise CliError("forbidden", f"图片引用含非法字符：{key}")
         norm = raw.replace("\\", "/")
         if norm.startswith("/") or re.match(r"^[A-Za-z]:", norm) or norm.startswith("\\\\"):
             raise CliError("forbidden", f"远程不能使用本机绝对图片路径：{key}")
         segs = norm.split("/")
-        if any(s == "" for s in segs) or any(s == "." or s == ".." for s in segs):
+        if any(s == "" for s in segs) or any(s == "." or s == ".." or ":" in s for s in segs):
             raise CliError("forbidden", f"图片引用不合法：{key}")
         if any(s.startswith("~") for s in segs):
             raise CliError("forbidden", f"图片引用不合法：{key}")
@@ -118,13 +117,24 @@ def validate_remote_images(spec: dict, params: dict, remote: str | None) -> None
             )
 
 
-def _stage_images(spec: dict, params: dict, dry: bool = False) -> dict:
+def _effective_remote(remote: str | None) -> str | None:
+    return remote if remote is not None else plugins.current_remote()
+
+
+def _remote_restricted(remote: str | None) -> bool:
+    effective = _effective_remote(remote)
+    return bool(effective and not plugins.is_loopback(str(effective)))
+
+
+def _stage_images(spec: dict, params: dict, dry: bool = False,
+                  remote: str | None = None) -> dict:
     """`type=image` 的字段：本地路径先传到 ComfyUI 的 input 目录，换成引用名。
 
     没给值的 image 字段不碰（继续用图里原本写死的那张）；`--dry-run` 只校验路径，
-    不产生上传副作用。
+    不产生上传副作用。远程提交只接受已校验的 input 内引用，绝不从工作目录上传文件。
     """
     fmap = {f["key"]: f for f in spec.get("fields", [])}
+    restricted = _remote_restricted(remote)
     client = None
     for key, val in list(params.items()):
         f = fmap.get(key)
@@ -133,6 +143,9 @@ def _stage_images(spec: dict, params: dict, dry: bool = False) -> dict:
         text = val.strip()
         if text.lower() in ("none", "null", "-"):
             params[key] = ""
+            continue
+        if restricted:
+            params[key] = text.replace("\\", "/")
             continue
         if dry:
             fp = Path(text)
@@ -181,9 +194,10 @@ def prepare_submission(workflow: str, params: dict, *, dry_run: bool = False,
     graph = registry.load_graph(spec, params)
     # defaults 里也可能写了 image 路径：一起过一遍落图，否则它会被原样写进节点
     merged = {**(spec.get("defaults") or {}), **params}
-    if remote is not None:
-        validate_remote_images(spec, params, remote)
-    staged = _stage_images(spec, merged, dry=bool(dry_run))
+    effective_remote = _effective_remote(remote)
+    if effective_remote is not None and not plugins.is_loopback(str(effective_remote)):
+        validate_remote_images(spec, params, effective_remote)
+    staged = _stage_images(spec, merged, dry=bool(dry_run), remote=effective_remote)
     graph = registry.apply_values(graph, spec, staged)
     # 对外只报用户真正传的参数，不把整份 defaults 回显
     user_params = {k: v for k, v in staged.items() if k in params}

@@ -47,6 +47,10 @@ class WSClient:
     # ---------- 握手 ----------
 
     def connect(self) -> None:
+        if not self.host or any(ord(c) <= 32 or ord(c) == 127 or c in "/\\@" for c in self.host):
+            raise WSError("WebSocket 主机名无效")
+        if not self.path.startswith("/") or any(ord(c) <= 32 or ord(c) == 127 for c in self.path):
+            raise WSError("WebSocket 路径无效")
         raw = socket.create_connection((self.host, self.port), timeout=self.timeout)
         if self.secure:
             context = ssl.create_default_context()

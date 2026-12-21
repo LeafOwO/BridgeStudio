@@ -28,6 +28,7 @@ def _short_text(value, limit=80):
 
 _PROTECT_URL = re.compile(r"https?://[^\s\"']+")
 _PATH_PATTERNS = (
+    re.compile(r"(?i)file://[^\s\"']*"),
     re.compile(r"(?i)(?<![A-Za-z0-9_])[a-z]:[\\/][^\s\"']*"),
     re.compile(r"\\\\[^\s\"']+"),
     re.compile(r"\\(?!\\)[^\s\"']+"),

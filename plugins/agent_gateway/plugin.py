@@ -298,7 +298,21 @@ def network_guard(event, args):
         return
     if event in ('socket.getaddrinfo', 'socket.connect'):
         if _destination == 'translation':
-            return
+            if event == 'socket.getaddrinfo':
+                return
+            import ipaddress
+
+            address = args[1] if len(args) > 1 else args[0]
+            if isinstance(address, tuple) and len(address) >= 2:
+                try:
+                    ip = ipaddress.ip_address(str(address[0]).split('%', 1)[0])
+                    if getattr(ip, 'ipv4_mapped', None) is not None:
+                        ip = ip.ipv4_mapped
+                    if ip.is_global or ip.is_loopback:
+                        return
+                except ValueError:
+                    pass
+            raise PermissionError('translation_destination')
         address = args if event == 'socket.getaddrinfo' else args[1]
         if _destination and isinstance(address, tuple) and len(address) >= 2:
             host, port = _destination

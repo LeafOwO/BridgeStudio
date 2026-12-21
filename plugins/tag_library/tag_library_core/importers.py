@@ -491,6 +491,9 @@ def read_tag_database(path: str | Path, *, format_hint: str | None = None) -> di
         conn.close()
 
 
+MAX_DB_ROWS = 1_000_000
+
+
 def _read_qianhui(conn: sqlite3.Connection, tables: set) -> dict:
     dataset = _new_dataset("qianhui-tags-sqlite")
     tag_cols = set(_table_columns(conn, "tags"))
@@ -500,6 +503,8 @@ def _read_qianhui(conn: sqlite3.Connection, tables: set) -> dict:
     cat_expr = "category" if "category" in tag_cols else "0"
     seen_tags = set()
     for row in conn.execute(f"SELECT id, name, {post_expr}, {cat_expr} FROM tags"):
+        if len(dataset["tags"]) >= MAX_DB_ROWS:
+            raise TagLibraryError("limit_exceeded", "标签数据库行数超过上限", 413)
         tag_id = _safe_int(row[0], None)
         name = _safe_str(row[1]) if isinstance(row[1], str) else ""
         if tag_id is None or not name:
@@ -520,6 +525,8 @@ def _read_qianhui(conn: sqlite3.Connection, tables: set) -> dict:
     select_cols = [c if c in tr_cols else "NULL" for c in wanted]
     seen_tr = set()
     for row in conn.execute(f"SELECT {', '.join(select_cols)} FROM tag_translations"):
+        if len(dataset["translations"]) >= MAX_DB_ROWS:
+            raise TagLibraryError("limit_exceeded", "标签译名行数超过上限", 413)
         tag_name = row[0] if isinstance(row[0], str) else ""
         if not tag_name:
             continue
@@ -549,6 +556,8 @@ def _read_qianhui(conn: sqlite3.Connection, tables: set) -> dict:
         if {"id", "tag_name", "status"}.issubset(cols):
             select = [c if c in cols else "NULL" for c in DECISION_COLUMNS]
             for raw in conn.execute(f"SELECT {', '.join(select)} FROM tag_classification_decisions"):
+                if len(dataset["decisions"]) >= MAX_DB_ROWS:
+                    raise TagLibraryError("limit_exceeded", "标签裁决行数超过上限", 413)
                 row = {DECISION_COLUMNS[i]: raw[i] for i in range(len(DECISION_COLUMNS))}
                 decision = _normalize_decision(row)
                 if decision is None:
@@ -568,6 +577,8 @@ def _read_danbooru(conn: sqlite3.Connection, tables: set) -> dict:
     cat_expr = "category" if "category" in tag_cols else "0"
     tag_category = {}
     for row in conn.execute(f"SELECT id, name, {post_expr}, {cat_expr} FROM danbooru_tags"):
+        if len(dataset["tags"]) >= MAX_DB_ROWS:
+            raise TagLibraryError("limit_exceeded", "标签数据库行数超过上限", 413)
         tag_id = _safe_int(row[0], None)
         name = _safe_str(row[1]) if isinstance(row[1], str) else ""
         if tag_id is None or not name:
@@ -589,6 +600,8 @@ def _read_danbooru(conn: sqlite3.Connection, tables: set) -> dict:
                 "CASE kind WHEN 'primary' THEN 0 WHEN 'alias' THEN 1 ELSE 2 END, confidence DESC"
             )
             for tag_name, label, _kind, source, _confidence, _manual in conn.execute(sql):
+                if len(dataset["translations"]) >= MAX_DB_ROWS:
+                    raise TagLibraryError("limit_exceeded", "标签译名行数超过上限", 413)
                 if not isinstance(tag_name, str) or not isinstance(label, str) or not label.strip():
                     continue
                 if tag_name in seen:

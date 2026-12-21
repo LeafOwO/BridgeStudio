@@ -563,8 +563,16 @@ class CollectorService(FileJobsMixin):
                            cancel: threading.Event) -> None:
         if cancel.is_set():
             return
+        actual_md5 = hashlib.md5(data).hexdigest()
+        if actual_md5 != str(md5).lower():
+            self._bump(job, "failed")
+            self._log(f"下载内容 MD5 与索引不符：{str(md5)[:8]}")
+            return
         if len(data) > MAX_IMAGES:
             self._bump(job, "too_large")
+            return
+        if self.store.image_exists(md5, include_deleted=True):
+            self._bump(job, "duplicates")
             return
         kind = media_meta.sniff_image(data)
         if kind not in _EXT_TYPE:
@@ -585,14 +593,37 @@ class CollectorService(FileJobsMixin):
         width = int(rec.get("w") or (size[0] if len(size) > 0 else 0) or 0)
         height = int(rec.get("h") or (size[1] if len(size) > 1 else 0) or 0)
         ext = "jpg" if kind == "jpg" else kind
-        filename = f"{md5}.{ext}"
         group_dir = self.root / "images" / code
         group_dir.mkdir(parents=True, exist_ok=True)
-        target = group_dir / filename
-        tmp = group_dir / f".{md5}.tmp"
+        tmp = group_dir / f".{md5}.{secrets.token_hex(6)}.tmp"
         try:
-            tmp.write_bytes(data)
-            os.replace(tmp, target)
+            fd = os.open(str(tmp), os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+            target = None
+            for index in range(1, 501):
+                name = f"{md5}.{ext}" if index == 1 else f"{md5} ({index}).{ext}"
+                cand = group_dir / name
+                if os.path.lexists(cand):
+                    continue
+                try:
+                    os.link(tmp, cand)
+                except FileExistsError:
+                    continue
+                except OSError:
+                    if os.path.lexists(cand):
+                        continue
+                    os.replace(tmp, cand)
+                target = cand
+                break
+            if target is None:
+                raise OSError("同名副本过多")
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
         except OSError:
             try:
                 tmp.unlink()
@@ -600,6 +631,7 @@ class CollectorService(FileJobsMixin):
                 pass
             self._bump(job, "failed")
             return
+        filename = target.name
         record = {
             "group_code": code, "file": filename, "ext": ext, "size": len(data),
             "w": width, "h": height, "time": int(rec.get("time") or 0), "sender": str(rec.get("sender") or ""),

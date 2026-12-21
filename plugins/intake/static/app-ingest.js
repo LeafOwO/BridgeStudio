@@ -14,6 +14,7 @@ function arrayBufferToBase64(buffer) {
 }
 
 var scanVersion = 0, localPreview = '';
+window.addEventListener('pagehide', function () { if (localPreview) { try { URL.revokeObjectURL(localPreview); } catch (e) {} localPreview = ''; } });
 function beginScan() {
   if (localPreview) URL.revokeObjectURL(localPreview);
   localPreview = '';

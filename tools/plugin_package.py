@@ -126,14 +126,32 @@ def _validate(pid, tree, *, bundled=False):
     return meta
 
 
+def _read_member(archive, member, remaining):
+    """Stream member bytes with a hard actual-size budget (never trust ZIP header size)."""
+    _require(member.file_size <= remaining, 'package exceeds limits')
+    chunks = []
+    total = 0
+    with archive.open(member, 'r') as stream:
+        while True:
+            chunk = stream.read(min(1 << 20, remaining + 1 - total))
+            if not chunk:
+                break
+            total += len(chunk)
+            _require(total <= member.file_size and total <= remaining,
+                     f'ZIP member exceeds declared size: {member.filename}')
+            chunks.append(chunk)
+    _require(total == member.file_size, f'ZIP member size mismatch: {member.filename}')
+    return b''.join(chunks), remaining - total
+
+
 def _archive(path):
     # Build the complete inventory in memory, never extract to the target.
     _require(path.stat().st_size <= MAX_BYTES * 2, 'archive too large')
     tree = {}
     with zipfile.ZipFile(path) as archive:
         members = archive.infolist()
-        _require(len(members) <= MAX_FILES and sum(m.file_size for m in members) <= MAX_BYTES,
-                 'package exceeds limits')
+        _require(len(members) <= MAX_FILES, 'package exceeds limits')
+        remaining = MAX_BYTES
         for member in members:
             name = member.orig_filename
             _require(name == member.filename and not member.is_dir()
@@ -146,7 +164,8 @@ def _archive(path):
                 name = name[len('files/'):]
                 _check_paths([name])
             _require(name not in tree, f'duplicate ZIP entry: {name}')
-            tree[name] = archive.read(member)
+            data, remaining = _read_member(archive, member, remaining)
+            tree[name] = data
     _require(RECEIPT in tree, 'missing package receipt')
     pid = _json(tree[RECEIPT]).get('id')
     return _validate(pid, tree), tree

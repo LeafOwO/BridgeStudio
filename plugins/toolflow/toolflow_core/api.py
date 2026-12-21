@@ -101,6 +101,8 @@ def routes(ctx):
     @get("/api/toolflow/v1/local-workflows")
     def local_workflows(ctx):
         def h(q, b):
+            _require_write(ctx)
+            _require_local(ctx)
             data = importer.scan_local()
             items = []
             for it in data.get("items") or []:
@@ -294,7 +296,10 @@ def routes(ctx):
     @get("/api/toolflow/v1/job")
     def job(ctx):
         def h(q, b):
-            return runner.job(_first(q, "id"))
+            result = runner.job(_first(q, "id"))
+            if isinstance(result, dict) and ctx.current_role() != "admin":
+                result = {k: v for k, v in result.items() if k not in ("failure", "detail")}
+            return result
         return h
 
     @get("/api/toolflow/v1/prompts")

@@ -199,6 +199,41 @@ def _in_builtin(path: Path) -> bool:
     return _within(_wf_root() / "_builtin", path)
 
 
+def _analysis_root() -> Path:
+    return config.state_dir("toolflow") / "analysis"
+
+
+def _backup_file(bdir: Path, rel: object) -> Path | None:
+    """把备份清单中的相对路径限制在备份目录内；越界/绝对/ADS/空路径返回 None。"""
+    from . import pathsafe
+
+    raw = str(rel or "").strip()
+    if not raw or "\x00" in raw or ":" in raw:
+        return None
+    try:
+        if Path(raw).is_absolute():
+            return None
+    except (OSError, ValueError):
+        return None
+    resolved = pathsafe.resolve_within(bdir, raw)
+    if resolved is None:
+        return None
+    try:
+        if resolved.is_symlink():
+            return None
+    except OSError:
+        return None
+    return resolved
+
+
+def _safe_restore_target(target: Path, *, allow_analysis: bool = False) -> bool:
+    if not isinstance(target, Path) or not str(target).strip() or "\x00" in str(target):
+        return False
+    if _within_workflows(target) and not _in_builtin(target):
+        return True
+    return bool(allow_analysis and _within(_analysis_root(), target))
+
+
 def _renamed_sidecar(name: str, old_id: str, new_id: str) -> str:
     prefix = f"_src_{old_id}."
     if name.startswith(prefix):
@@ -568,13 +603,20 @@ def _rollback_capture(snap: dict) -> None:
     bdir = Path(snap["dir"])
     errors: list[str] = []
     for entry in snap.get("entries") or []:
-        target = Path(str(entry.get("target") or ""))
-        if not str(target):
+        raw_target = str(entry.get("target") or "")
+        if not raw_target:
+            continue
+        target = Path(raw_target)
+        if not _safe_restore_target(target, allow_analysis=True):
+            errors.append(f"{target}: 回滚目标越界")
             continue
         backup = str(entry.get("backup") or "")
+        src = _backup_file(bdir, backup) if backup else None
         try:
-            if backup and (bdir / backup).is_file():
-                _copy_into_place(bdir / backup, target)
+            if src is not None and src.is_file():
+                _copy_into_place(src, target)
+            elif backup:
+                errors.append(f"{target}: 回滚备份源越界或缺失")
             elif not entry.get("existed", True):
                 # 目标本来就不存在，且这次操作也没创建成功：无需回滚，不能掩盖原始错误。
                 try:
@@ -613,43 +655,48 @@ def _restore_files_from_snapshot(snap: dict) -> None:
     bdir = Path(snap["dir"])
     errors: list[str] = []
 
-    def restore_one(src: Path, dst: Path) -> None:
+    def restore_one(src: Path, dst: Path, *, allow_analysis: bool = False) -> None:
+        if not _safe_restore_target(dst, allow_analysis=allow_analysis):
+            errors.append(f"{dst}: 快照回滚目标越界")
+            return
+        rel = os.path.relpath(src, bdir).replace("\\", "/")
+        checked = _backup_file(bdir, rel)
+        if checked is None or _real(checked) != _real(src):
+            errors.append(f"{src}: 快照回滚源越界")
+            return
         try:
-            _copy_into_place(src, dst)
+            _copy_into_place(checked, dst)
         except OSError as exc:
             errors.append(f"{dst}: {exc}")
 
     spec = bdir / "spec.json"
     if spec.is_file() and snap.get("spec_path"):
-        target = Path(snap["spec_path"])
-        if target.parent.name != "_builtin":
-            restore_one(spec, target)
+        restore_one(spec, Path(snap["spec_path"]))
     api = bdir / "api.json"
     if api.is_file() and snap.get("api_path"):
-        target = Path(snap["api_path"])
-        if target.parent.name != "_builtin":
-            restore_one(api, target)
+        restore_one(api, Path(snap["api_path"]))
     for entry in snap.get("variant_entries") or []:
-        src = bdir / str(entry.get("backup") or "")
-        target = Path(str(entry.get("target") or ""))
-        if entry.get("backup") and src.is_file() and target.parent.name != "_builtin":
-            restore_one(src, target)
+        src = _backup_file(bdir, entry.get("backup"))
+        if src is not None and src.is_file() and entry.get("target"):
+            restore_one(src, Path(str(entry["target"])))
     entries = snap.get("src_entries") or []
     if entries:
         for entry in entries:
-            src = bdir / str(entry.get("backup") or "")
-            if entry.get("backup") and src.is_file():
-                restore_one(src, Path(str(entry.get("target"))))
+            src = _backup_file(bdir, entry.get("backup"))
+            if src is not None and src.is_file():
+                restore_one(src, Path(str(entry.get("target") or "")))
     else:
         # 旧备份：旁路文件平铺在备份根目录
         for raw in snap.get("src_paths") or []:
-            src = bdir / Path(raw).name
-            if src.is_file():
-                restore_one(src, Path(raw))
+            src = _backup_file(bdir, Path(str(raw)).name)
+            if src is not None and src.is_file():
+                restore_one(src, Path(str(raw)))
     if snap.get("analysis_path") and (bdir / "analysis.json").is_file():
-        target = Path(snap["analysis_path"])
-        if target.parent.name != "_builtin":
-            restore_one(bdir / "analysis.json", target)
+        target = Path(str(snap["analysis_path"]))
+        if _within(_analysis_root(), target):
+            restore_one(bdir / "analysis.json", target, allow_analysis=True)
+        else:
+            errors.append(f"{target}: 快照回滚分析目标越界")
     if errors:
         raise OSError("快照回滚部分失败：" + "；".join(errors))
 
@@ -718,8 +765,25 @@ def mutate(wf_id: str, reason: str, *, mutate_spec: Callable | None = None,
                         if not isinstance(rel, str) or not rel.strip():
                             continue
                         rel_p = Path(rel)
-                        src_vp = (rel_p if rel_p.is_absolute() else src_dir / rel_p)
-                        dst_vp = custom / rel_p.name
+                        if rel_p.is_absolute() or ":" in rel or "\x00" in rel:
+                            raise CliError("path_denied", "内置变体图路径越界")
+                        # src_vp 必须在 workflows 根内（允许内置目录作为源），拒绝 ../ 与绝对路径
+                        cand = Path(rel)
+                        if not cand.is_absolute():
+                            try:
+                                raw_root = Path(os.path.realpath(str(_wf_root())))
+                                src_vp = Path(os.path.realpath(str(src_dir / cand)))
+                                src_vp.relative_to(raw_root)
+                            except (OSError, ValueError):
+                                src_vp = None
+                        else:
+                            src_vp = None
+                        if src_vp is None:
+                            raise CliError("path_denied", "内置变体图路径越界")
+                        name = rel_p.name
+                        if not name or name in (".", ".."):
+                            raise CliError("path_denied", "内置变体图文件名不合法")
+                        dst_vp = custom / name
                         if src_vp.is_file() and not dst_vp.exists():
                             shutil.copy2(src_vp, dst_vp)
                             created_paths.append(dst_vp)
@@ -922,7 +986,7 @@ def restore(wf_id: str, ts: str, *, target_layer: str = "auto") -> dict:
                 if in_workflows and recorded_layer is None:
                     recorded_layer = "custom" if _within(_wf_root() / "custom", target) else "root"
                 backup = str(entry.get("backup") or "")
-                src = bdir / backup if backup else None
+                src = _backup_file(bdir, backup) if backup else None
                 if entry.get("existed", True):
                     if src is None or not src.is_file():
                         raise CliError("backup_corrupt", f"pre_restore 备份缺文件：{target}")
@@ -957,7 +1021,9 @@ def restore(wf_id: str, ts: str, *, target_layer: str = "auto") -> dict:
             if entries:
                 for entry in entries:
                     backup = str(entry.get("backup") or "")
-                    src = bdir / backup if backup else None
+                    src = _backup_file(bdir, backup) if backup else None
+                    if backup and src is None:
+                        raise CliError("path_denied", f"备份文件路径越界：{backup}")
                     if src is not None and src.is_file():
                         target = Path(str(entry.get("target")))
                         if not _within_workflows(target) or _in_builtin(target):
@@ -974,7 +1040,9 @@ def restore(wf_id: str, ts: str, *, target_layer: str = "auto") -> dict:
                         writes.append((target, src, ""))
             for entry in m.get("variant_entries") or []:
                 backup = str(entry.get("backup") or "")
-                src = bdir / backup if backup else None
+                src = _backup_file(bdir, backup) if backup else None
+                if backup and src is None:
+                    raise CliError("path_denied", f"备份文件路径越界：{backup}")
                 target = folder / Path(str(entry.get("target") or "")).name
                 if src is None or not src.is_file() or not target.name:
                     continue

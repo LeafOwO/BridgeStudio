@@ -102,13 +102,13 @@ def _read_text(path: str | Path | None = None, text: str | None = None) -> str:
         return text
     if not path:
         raise CliError(E_BAD_PARAM, "缺少 path 或 text")
-    fp = Path(path)
-    if not fp.is_file():
-        raise CliError(E_BAD_PARAM, f"文件不存在：{fp}")
+    from agentbridge import pathsafe
+
+    fp = pathsafe.safe_local_file(path, max_bytes=20 * 1024 * 1024)
+    if fp is None:
+        raise CliError(E_BAD_PARAM, "文件不存在或不允许读取")
     if fp.suffix.lower() != ".json":
         raise CliError(E_BAD_PARAM, f"只接受 .json：{fp.name}")
-    if fp.stat().st_size > 20 * 1024 * 1024:
-        raise CliError(E_BAD_PARAM, "工作流文件超过 20MB")
     return fp.read_text(encoding="utf-8-sig")
 
 

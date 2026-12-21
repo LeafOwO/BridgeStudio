@@ -74,7 +74,8 @@ def panel_identity(port: int, host: str | None = None) -> bool:
     try:
         conn = http.client.HTTPConnection(target, port, timeout=2)
         try:
-            conn.request("GET", "/api/status", headers={"Host": f"{target}:{port}"})
+            host_text = f"[{target}]" if ":" in target else target
+            conn.request("GET", "/api/status", headers={"Host": f"{host_text}:{port}"})
             response = conn.getresponse()
             server = str(response.getheader("Server") or "")
             response.read(256)

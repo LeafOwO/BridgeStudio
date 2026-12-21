@@ -109,7 +109,7 @@
   }
 
   function jaccard(a, b) {
-    var left = {}, right = {};
+    var left = Object.create(null), right = Object.create(null);
     var la = Array.isArray(a) ? a : [], lb = Array.isArray(b) ? b : [];
     la.forEach(function (x) { left[String(x)] = 1; });
     lb.forEach(function (x) { right[String(x)] = 1; });
@@ -147,7 +147,7 @@
 
   function parseGroups(rows) {
     var out = [];
-    var seen = {};
+    var seen = Object.create(null);
     (rows || []).forEach(function (row) {
       var code = String(row && row.code != null ? row.code : '').trim();
       if (!/^[1-9][0-9]{0,19}$/.test(code) || seen[code]) return;

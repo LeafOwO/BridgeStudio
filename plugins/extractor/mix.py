@@ -347,12 +347,13 @@ def register(ctx):
         # 单行追加；日志故障不能掩盖已入队的 prompt_id，也不能触发重投。
         try:
             path = history_path()
-            if path.exists() and path.stat().st_size > 4 * 1024 * 1024:
-                path.replace(path.with_name(path.name + '.1'))
             line = (json.dumps(row, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8')
-            with history_guard, path.open('ab', buffering=0) as out:
-                if out.write(line) != len(line):
-                    row['history_error'] = True
+            with history_guard:
+                if path.exists() and path.stat().st_size > 4 * 1024 * 1024:
+                    path.replace(path.with_name(path.name + '.1'))
+                with path.open('ab', buffering=0) as out:
+                    if out.write(line) != len(line):
+                        row['history_error'] = True
         except OSError:
             row['history_error'] = True
 

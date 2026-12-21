@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 
 MAX_PIXELS = 16_000_000
 MAX_SIDE = 480
+_LOCK = threading.Lock()
 
 
 def make_thumb(src: Path, dst: Path) -> bool:
@@ -14,6 +16,7 @@ def make_thumb(src: Path, dst: Path) -> bool:
         from PIL import Image
     except ImportError:
         return False
+    _LOCK.acquire()
     try:
         dst.parent.mkdir(parents=True, exist_ok=True)
         previous = Image.MAX_IMAGE_PIXELS
@@ -43,6 +46,7 @@ def make_thumb(src: Path, dst: Path) -> bool:
     except Exception:
         return False
     finally:
+        _LOCK.release()
         try:
             if tmp.exists():
                 tmp.unlink()

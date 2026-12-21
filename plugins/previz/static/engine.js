@@ -811,8 +811,7 @@
       .map(id => state.sceneObjects.find(o => o.id === id))
       .filter(Boolean);
     if (selected.length < 2) {
-      showToast('请先按住 Shift 多选至少 2 个物体（例如底下的立方体/平面 + 上面的人偶）');
-      return;
+      return { ok: false, message: '请先按住 Shift 多选至少 2 个物体（例如底下的立方体/平面 + 上面的人偶）' };
     }
     pushSceneUndo();
     const surfaces = selected.filter(o => o.type !== 'human');
@@ -841,9 +840,8 @@
         curTopY = getObjectWorldYBounds(u).maxY;
       }
     });
-    syncSceneObjectUI();
     requestRender();
-    showToast(`已将 ${uppers.map(u => u.name).join('、')} 精准吸附到 ${baseObj.name} 顶面！`);
+    return { ok: true, base: baseObj.name, uppers: uppers.map(u => u.name) };
   }
 
   function getSceneBoxes() {
@@ -3004,17 +3002,39 @@
     if (!data || typeof data !== 'object') throw new Error('project must be an object');
     const scene = (data.scene && typeof data.scene === 'object') ? data.scene : data;
     resetState();
+    const safeColor = v => {
+      if (typeof v !== 'string') return null;
+      const s = v.trim();
+      return /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s) ? s : null;
+    };
     const scalar = ['canvasMode','projA','projB','blendEnabled','blendWeight','fov','yaw','pitch','roll','camMode','camDist','clampAboveGround','paperBg','isDark','gridDensity','gridOpacity','gridWidth','cubeOpacity','cropRatio','mossRes','strokeColor','brushSize','activePlane','planeOffset','showBboxOverlay','mirrorPose','gizmoMode','selectedJointKey','scenePreset','refOpacity','poseStudioOpen'];
-    scalar.forEach(k => { if (scene[k] !== undefined) state[k] = scene[k]; });
+    scalar.forEach(k => {
+      if (scene[k] === undefined) return;
+      if (k === 'paperBg' || k === 'strokeColor') {
+        const c = safeColor(scene[k]);
+        if (c) state[k] = c;
+        return;
+      }
+      state[k] = scene[k];
+    });
     if (scene.orbitTarget) state.orbitTarget = { ...state.orbitTarget, ...scene.orbitTarget };
     if (scene.freeCamPos) state.freeCamPos = { ...state.freeCamPos, ...scene.freeCamPos };
     if (scene.light) applyLightObject(scene.light);
     ['lightClockDeg','lightElevDeg','lightShape','lightIntensity','lightHardness','lightColorTemp'].forEach(k => { if (scene[k] !== undefined) state[k] = scene[k]; });
     if (scene.show) state.show = { ...state.show, ...scene.show };
-    if (scene.colors) state.colors = { ...state.colors, ...scene.colors };
+    if (scene.colors && typeof scene.colors === 'object') {
+      Object.keys(state.colors).forEach(k => {
+        const c = safeColor(scene.colors[k]);
+        if (c) state.colors[k] = c;
+      });
+    }
     if (Array.isArray(scene.layout2dBoxes)) state.layout2dBoxes = scene.layout2dBoxes;
     if (Array.isArray(scene.customPoses)) state.customPoses = scene.customPoses;
-    if (Array.isArray(scene.sphereStrokes)) state.sphereStrokes = scene.sphereStrokes;
+    if (Array.isArray(scene.sphereStrokes)) {
+      state.sphereStrokes = scene.sphereStrokes
+        .filter(st => st && typeof st === 'object')
+        .map(st => ({ ...st, color: safeColor(st.color) || state.colors.horizon || '#ffffff' }));
+    }
     if (Array.isArray(scene.strokes3D)) state.strokes3D = scene.strokes3D;
     if (Array.isArray(scene.objects)) {
       state.sceneObjects = [];
@@ -3084,7 +3104,15 @@
   }
   function exportSVG(opts = {}) {
     const o = Object.assign({ width: 1920, height: 1080, transparent: false, grid: true, strokes: true }, opts);
-    const W = o.width, H = o.height;
+    const safeDim = (v, fallback) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? Math.min(16384, Math.max(1, Math.round(n))) : fallback;
+    };
+    const svgColor = v => {
+      const s = typeof v === 'string' ? v.trim() : '';
+      return /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s) ? s : '#888888';
+    };
+    const W = safeDim(o.width, 1920), H = safeDim(o.height, 1080);
     const cx0 = W * 0.5, cy0 = H * 0.5;
     const scale = getScaleFactor(W, H);
     const basis = getCameraBasis(state.yaw, state.pitch, state.roll);
@@ -3103,7 +3131,7 @@
         else d += `M${pt.x.toFixed(1)},${pt.y.toFixed(1)} `;
         prev = pt;
       }
-      if (d) paths.push(`<path d="${d.trim()}" fill="none" stroke="${color}" stroke-width="${width.toFixed(2)}" stroke-opacity="${opacity.toFixed(2)}" />`);
+      if (d) paths.push(`<path d="${d.trim()}" fill="none" stroke="${svgColor(color)}" stroke-width="${Number(width).toFixed(2)}" stroke-opacity="${Number(opacity).toFixed(2)}" />`);
     };
     if (o.grid) {
       const N = state.gridDensity, lw = state.gridWidth * (W / 1200);
@@ -3122,10 +3150,10 @@
           else d += `M${s.x.toFixed(1)},${s.y.toFixed(1)} `;
           prev = s;
         });
-        if (d) paths.push(`<path d="${d.trim()}" fill="none" stroke="${st.color}" stroke-width="${(st.width * W / 1200).toFixed(2)}" stroke-linecap="round" stroke-linejoin="round" />`);
+        if (d) paths.push(`<path d="${d.trim()}" fill="none" stroke="${svgColor(st.color)}" stroke-width="${(Number(st.width) * W / 1200).toFixed(2)}" stroke-linecap="round" stroke-linejoin="round" />`);
       });
     }
-    const bgRect = o.transparent ? '' : `<rect width="${W}" height="${H}" fill="${state.paperBg}" />`;
+    const bgRect = o.transparent ? '' : `<rect width="${W}" height="${H}" fill="${svgColor(state.paperBg)}" />`;
     return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${bgRect}\n${paths.join('\n')}\n</svg>`;
   }
   function buildAiCameraPrompt() {

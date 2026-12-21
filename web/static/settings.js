@@ -61,7 +61,9 @@ async function openShare(){
   body.innerHTML='<div class="hint">加载中…</div>';
   try{
     const q=await api('/api/qr');
-    const pngSrc = typeof q.png === 'string' && (q.png.startsWith('data:image/') || q.png.startsWith('/')) ? q.png : '';
+    const isPngData = typeof q.png === 'string' && /^data:image\/(?:png|webp);base64,[A-Za-z0-9+/=\r\n]+$/.test(q.png);
+    const isLocalPath = typeof q.png === 'string' && /^\/(?!\/)[A-Za-z0-9_\-./?=&%]*$/.test(q.png);
+    const pngSrc = (isPngData || isLocalPath) ? q.png : '';
     const img = pngSrc
       ? `<img src="${esc(pngSrc)}" alt="手机访问二维码">`
       : `<div class="hint" style="color:var(--warn)">${esc(q.hint||'二维码不可用')}</div>`;

@@ -193,14 +193,25 @@ def _lib_lock(target: Path):
 
                 fd = os.open(str(lock_file), os.O_RDWR | os.O_CREAT)
                 msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fd = os.open(str(lock_file), os.O_RDWR | os.O_CREAT, 0o600)
+                fcntl.flock(fd, fcntl.LOCK_EX)
             yield
         finally:
             if fd is not None:
-                import msvcrt
+                if os.name == "nt":
+                    import msvcrt
 
-                with contextlib.suppress(OSError):
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                    with contextlib.suppress(OSError):
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    with contextlib.suppress(OSError):
+                        fcntl.flock(fd, fcntl.LOCK_UN)
                 with contextlib.suppress(OSError):
                     os.close(fd)
 

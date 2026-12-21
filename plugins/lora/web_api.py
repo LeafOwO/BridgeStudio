@@ -200,6 +200,8 @@ def api_lora_list(web, q):
 
 def api_lora_preview(web, q):
     import re
+    from urllib.parse import urlsplit
+
     path = web.first(q, "path")
     if not path:
         return web.err("bad_param", "缺少 path")
@@ -212,12 +214,22 @@ def api_lora_preview(web, q):
 
     base = config.load().get("comfy_url", "http://127.0.0.1:8188").rstrip("/")
     try:
-        r = _rq.get(base + "/api/lm/previews", params={"path": path}, timeout=15,
-                    stream=True, allow_redirects=False)
+        host = (urlsplit(base).hostname or "").lower()
+    except ValueError:
+        host = ""
+    local = host in ("127.0.0.1", "localhost", "::1")
+    try:
+        session = _rq.Session()
+        session.trust_env = not local
+        try:
+            r = session.get(base + "/api/lm/previews", params={"path": path}, timeout=15,
+                            stream=True, allow_redirects=False)
+        finally:
+            session.close()
     except Exception:  # noqa: BLE001
         return web.err("preview_failed", "预览服务不可用", status=502)
     with r:
-        if r.status_code >= 300 or not r.content:
+        if r.status_code >= 300:
             return web.err("preview_failed", "上游没有返回可用预览", status=502)
         mime = (r.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         if not mime.startswith("image/"):

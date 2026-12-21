@@ -151,13 +151,20 @@ async function scanGalleryItem(item, tile) {
   setStatus(galStatus, '解析中：' + (item && item.name ? String(item.name) : path), 'busy');
 
   var meta;
+  var scanSeq = (galState.scanSeq || 0) + 1;
+  galState.scanSeq = scanSeq;
   try {
     meta = await api('/api/intake/scan', { method: 'POST', body: { path: path } });
   } catch (error) {
+    if (scanSeq !== galState.scanSeq) return;
     if (tile) tile.classList.remove('busy');
     clear(galDetailBody);
     galDetailBody.appendChild(el('div', 'notice', '解析失败：' + errText(error)));
     setStatus(galStatus, '解析失败：' + errText(error), 'err');
+    return;
+  }
+  if (scanSeq !== galState.scanSeq) {
+    if (tile) tile.classList.remove('busy');
     return;
   }
   if (tile) tile.classList.remove('busy');

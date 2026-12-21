@@ -47,17 +47,25 @@ def _load(kind: str) -> dict:
         return {}
     try:
         data = json.loads(f.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
     except Exception:
-        return {}
+        raise CliError("storage_corrupt", "预设文件损坏，已停止读写；请先备份并修复该文件") from None
+    if not isinstance(data, dict):
+        raise CliError("storage_corrupt", "预设文件格式无效，已停止读写；请先备份并修复该文件")
+    return data
 
 
 def _save(kind: str, data: dict) -> Path:
     f = _file(kind)
+    f.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{f.stem}-", suffix=".tmp", dir=str(f.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(data, ensure_ascii=False, indent=2))
+            handle.flush()
+            try:
+                os.fsync(handle.fileno())
+            except OSError:
+                pass
         os.replace(tmp, f)
     finally:
         if os.path.exists(tmp):

@@ -710,27 +710,52 @@ def _run(args) -> int:
     return int(handler(args) or 0)
 
 
+def _require_local_admin() -> None:
+    ctx = _CTX
+    if ctx is None:
+        raise CliError("forbidden", "仅本机管理员可访问画风档案库。")
+    role = ctx.current_role() if hasattr(ctx, "current_role") else None
+    if role != "admin":
+        raise CliError("forbidden", "仅本机管理员可访问画风档案库。")
+    if not ctx.can_write():
+        raise CliError("forbidden", "只读账号不能访问画风档案库。")
+    if not ctx.is_loopback():
+        raise CliError("forbidden", "画风档案库仅允许本机访问。")
+
+
+def _local_route(handler):
+    import functools
+
+    @functools.wraps(handler)
+    def wrapped(*args, **kwargs):
+        _require_local_admin()
+        return handler(*args, **kwargs)
+
+    wrapped.local_browser_only = True
+    return wrapped
+
+
 def _register_routes(ctx) -> None:
     from intake_core import resources
     resources.routes(ctx)
-    ctx.register_route("GET", "/api/intake/libraries", _api_libraries)
-    ctx.register_route("POST", "/api/intake/libraries", _api_libraries)
-    ctx.register_route("POST", "/api/intake/scan", _api_scan)
-    ctx.register_route("POST", "/api/intake/import", _api_import)
-    ctx.register_route("GET", "/api/intake/styles", _api_styles)
-    ctx.register_route("GET", "/api/intake/style-check", _api_style_check)
-    ctx.register_route("POST", "/api/intake/dedupe", _api_dedupe)
-    ctx.register_route("GET", "/api/intake/prompts", _api_prompts)
-    ctx.register_route("GET", "/api/intake/thumb", _api_thumb)
-    ctx.register_route("POST", "/api/intake/pin", _api_pin)
-    ctx.register_route("POST", "/api/intake/viewer", _api_viewer)
-    ctx.register_route("POST", "/api/intake/edit", _api_edit)
-    ctx.register_route("GET", "/api/intake/export", _api_export)
-    ctx.register_route("GET", "/api/intake/gallery", _api_gallery)
-    ctx.register_route("GET", "/api/intake/file", _api_file)
-    ctx.register_route("POST", "/api/intake/push-node", _api_push_node)
-    ctx.register_route("GET", "/api/intake/settings", _api_settings)
-    ctx.register_route("POST", "/api/intake/settings", _api_settings_post)
+    ctx.register_route("GET", "/api/intake/libraries", _local_route(_api_libraries))
+    ctx.register_route("POST", "/api/intake/libraries", _local_route(_api_libraries))
+    ctx.register_route("POST", "/api/intake/scan", _local_route(_api_scan))
+    ctx.register_route("POST", "/api/intake/import", _local_route(_api_import))
+    ctx.register_route("GET", "/api/intake/styles", _local_route(_api_styles))
+    ctx.register_route("GET", "/api/intake/style-check", _local_route(_api_style_check))
+    ctx.register_route("POST", "/api/intake/dedupe", _local_route(_api_dedupe))
+    ctx.register_route("GET", "/api/intake/prompts", _local_route(_api_prompts))
+    ctx.register_route("GET", "/api/intake/thumb", _local_route(_api_thumb))
+    ctx.register_route("POST", "/api/intake/pin", _local_route(_api_pin))
+    ctx.register_route("POST", "/api/intake/viewer", _local_route(_api_viewer))
+    ctx.register_route("POST", "/api/intake/edit", _local_route(_api_edit))
+    ctx.register_route("GET", "/api/intake/export", _local_route(_api_export))
+    ctx.register_route("GET", "/api/intake/gallery", _local_route(_api_gallery))
+    ctx.register_route("GET", "/api/intake/file", _local_route(_api_file))
+    ctx.register_route("POST", "/api/intake/push-node", _local_route(_api_push_node))
+    ctx.register_route("GET", "/api/intake/settings", _local_route(_api_settings))
+    ctx.register_route("POST", "/api/intake/settings", _local_route(_api_settings_post))
 
 
 def setup(ctx):

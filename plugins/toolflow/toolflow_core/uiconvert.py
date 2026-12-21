@@ -23,6 +23,10 @@ FRONTEND_PREFIXES = ("Label", "Fast Groups Bypasser", "Fast Groups Muter", "Cont
 CONTEXT_TYPES = {"Context (rgthree)", "Context Big (rgthree)"}
 _CONTEXT_SLOT_NAMES = {"base_ctx", "base_context", "context", "ctx"}
 MAX_SUBGRAPH_DEPTH = 16
+MAX_SUBGRAPH_DEFS = 256
+MAX_UI_NODES = 10000
+MAX_FLAT_NODES = 10000
+MAX_FLAT_LINKS = 30000
 
 
 def is_frontend_type(typ: str) -> bool:
@@ -149,6 +153,10 @@ def _flatten_subgraphs(ui: dict, warnings: list[str]) -> tuple[dict, int]:
         if isinstance(name, str) and name:
             defs.setdefault(name, sub)
     raw_nodes = [n for n in (ui.get("nodes") or []) if isinstance(n, dict)]
+    if len(defs) > MAX_SUBGRAPH_DEFS:
+        _bad(f"子图定义数量超过上限（{MAX_SUBGRAPH_DEFS}）")
+    if len(raw_nodes) > MAX_UI_NODES:
+        _bad(f"工作流节点数量超过上限（{MAX_UI_NODES}）")
     if not defs or not any(str(n.get("type")) in defs for n in raw_nodes):
         return ui, 0
 
@@ -164,6 +172,8 @@ def _flatten_subgraphs(ui: dict, warnings: list[str]) -> tuple[dict, int]:
 
     def alloc_id() -> int:
         nonlocal next_id
+        if len(flat_nodes) >= MAX_FLAT_NODES:
+            _bad(f"子图展开后节点数量超过上限（{MAX_FLAT_NODES}）")
         value = next_id
         next_id += 1
         return value
@@ -192,6 +202,8 @@ def _flatten_subgraphs(ui: dict, warnings: list[str]) -> tuple[dict, int]:
             src = ("wire", prim_id, 0)
         if src[0] != "wire":
             return
+        if len(flat_links) >= MAX_FLAT_LINKS:
+            _bad(f"子图展开后连线数量超过上限（{MAX_FLAT_LINKS}）")
         link_seq += 1
         origin_id, origin_slot = src[1], src[2]
         flat_links.append({

@@ -52,6 +52,8 @@ def _rel_ok(rel: str) -> bool:
     parts = re.split(r"[\\/]+", rel)
     if any(p in ("", ".", "..") for p in parts):
         return False
+    if os.name == "nt" and any(":" in p for p in parts):
+        return False
     return True
 
 
@@ -294,8 +296,9 @@ class RefGalleryManager:
                     if t:
                         g["title"] = t
                         self.store.write_ref_galleries(state)
-                    self._cache[g["id"]] = ((parsed and (Path(canonical) / INDEX_REL).stat().st_mtime_ns,
-                                             (Path(canonical) / INDEX_REL).stat().st_size, str(canonical)), parsed)
+                    with self._lock:
+                        self._cache[g["id"]] = ((parsed and (Path(canonical) / INDEX_REL).stat().st_mtime_ns,
+                                                 (Path(canonical) / INDEX_REL).stat().st_size, str(canonical)), parsed)
                     return {"created": False, "id": g["id"], "title": g["title"], "count": parsed["count"],
                             "groups": parsed["groups_total"], "skipped": parsed["skipped"]}
             if len(state["galleries"]) >= MAX_GALLERIES:
@@ -310,7 +313,8 @@ class RefGalleryManager:
             self.store.write_ref_galleries(state)
             idx = canonical / INDEX_REL
             st = idx.stat()
-            self._cache[gid] = ((st.st_mtime_ns, st.st_size, str(canonical)), parsed)
+            with self._lock:
+                self._cache[gid] = ((st.st_mtime_ns, st.st_size, str(canonical)), parsed)
             return {"created": True, "id": gid, "title": title, "count": parsed["count"],
                     "groups": parsed["groups_total"], "skipped": parsed["skipped"]}
 

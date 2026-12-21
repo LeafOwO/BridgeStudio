@@ -689,7 +689,7 @@ class TagLibraryService:
             response["imported_at"] = imported_at
             return response
         finally:
-            if guard is not None:
+            if guard is not None and entered:
                 try:
                     guard.__exit__(None, None, None)
                 except Exception:
@@ -908,6 +908,9 @@ class TagLibraryService:
                     raise TagLibraryError("bad_param", "payload 无法序列化") from exc
         else:
             raise TagLibraryError("bad_param", "缺少导入文本或 payload")
+        raw_bytes = text.encode("utf-8")
+        if len(raw_bytes) > 8 * 1024 * 1024:
+            raise TagLibraryError("limit_exceeded", "导入文本超过 8MB", 413)
         if fmt_peek == "anima-pools":
             return self.import_anima_text(text, filename, dry_run=dry_run)
         if fmt_peek == "auto":
@@ -915,14 +918,11 @@ class TagLibraryService:
             if anima_obj is not None:
                 return self.import_anima_text(text, filename, dry_run=dry_run)
         fmt, mode, dry_run, confirm_replace = self._normalize_import_params(body)
-        raw_bytes = text.encode("utf-8")
-        if len(raw_bytes) > 8 * 1024 * 1024:
-            raise TagLibraryError("limit_exceeded", "导入文本超过 8MB", 413)
         dataset = importers.parse_text_dataset(text, fmt if fmt != "auto" else "auto")
         return self._tag_text_response(dataset, mode, dry_run, confirm_replace)
 
     def _allowed_import_roots(self) -> list[Path]:
-        roots = [Path.home().resolve(), self.imports_dir.resolve()]
+        roots = [self.imports_dir.resolve()]
         cfg = {}
         try:
             cfg = self.ctx.config()
@@ -958,11 +958,13 @@ class TagLibraryService:
         except OSError as exc:
             raise TagLibraryError("bad_file", "文件不存在或不可读") from exc
         try:
-            info = os.stat(resolved)
+            info = os.lstat(resolved)
         except OSError as exc:
             raise TagLibraryError("bad_file", "文件不存在或不可读") from exc
         if not stat.S_ISREG(info.st_mode):
             raise TagLibraryError("bad_file", "目标不是常规文件")
+        if getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400) or stat.S_ISLNK(info.st_mode):
+            raise TagLibraryError("bad_file", "目标不能是链接/重解析点")
         for forbidden in (self.db_path, self.lock_path):
             try:
                 if os.path.normcase(str(resolved)) == os.path.normcase(str(forbidden.resolve())):
@@ -1048,11 +1050,13 @@ class TagLibraryService:
         except OSError as exc:
             raise TagLibraryError("bad_file", "文件不存在或不可读") from exc
         try:
-            info = os.stat(resolved)
+            info = os.lstat(resolved)
         except OSError as exc:
             raise TagLibraryError("bad_file", "文件不存在或不可读") from exc
         if not stat.S_ISREG(info.st_mode):
             raise TagLibraryError("bad_file", "目标不是常规文件")
+        if getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400) or stat.S_ISLNK(info.st_mode):
+            raise TagLibraryError("bad_file", "目标不能是链接/重解析点")
         if fmt not in ("auto", "json", "csv", "tsv", "txt", "anima-pools",
                        "qianhui-tags-sqlite", "danbooru-dictionary"):
             raise TagLibraryError("bad_param", "不支持的导入格式")

@@ -88,12 +88,18 @@ def _parse_json_document(text: str, out: list[str]) -> None:
         obj = json.loads(text)
     except json.JSONDecodeError as exc:
         raise TerminalCoreError(E_BAD_IMPORT, f"JSON 解析失败：{exc}") from exc
+    except RecursionError:
+        raise TerminalCoreError(E_BAD_IMPORT, "JSON 嵌套过深") from None
     _walk_json(obj, out)
 
 
 def _entries_from_html(raw: str) -> list[str]:
     out: list[str] = []
-    blocks = _SCRIPT.findall(raw)
+    blocks = []
+    for index, match in enumerate(_SCRIPT.finditer(raw)):
+        if index >= 500:
+            raise TerminalCoreError(E_LIMIT, "HTML 数据块过多（上限 500）")
+        blocks.append(match.groups())
     if not blocks:
         raise TerminalCoreError(E_BAD_IMPORT, "HTML 里没有 application/json 数据块")
     parsed = 0
@@ -102,6 +108,8 @@ def _entries_from_html(raw: str) -> list[str]:
             obj = json.loads(body)
         except json.JSONDecodeError:
             continue  # 页面里其它 JSON 块解析失败不影响白名单块
+        except RecursionError:
+            continue
         parsed += 1
         _walk_json(obj, out)
     if parsed == 0:
@@ -120,6 +128,8 @@ def _entries_from_jsonl(raw: str) -> list[str]:
                 _walk_json(json.loads(line), out)
             except json.JSONDecodeError as exc:
                 raise TerminalCoreError(E_BAD_IMPORT, f"JSONL 第 {lineno} 行解析失败：{exc}") from exc
+            except RecursionError:
+                raise TerminalCoreError(E_BAD_IMPORT, f"JSONL 第 {lineno} 行嵌套过深") from None
         else:
             out.append(line)
     return out

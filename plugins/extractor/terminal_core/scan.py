@@ -6,6 +6,8 @@ the UI lists candidates and the user chooses one to import.
 from __future__ import annotations
 
 import os
+import stat
+import time
 from pathlib import Path
 
 __all__ = ["scan_prompt_sources", "PROMPT_EXTS"]
@@ -27,7 +29,20 @@ def _expand(raw: str) -> Path:
     return Path(text)
 
 
-def scan_prompt_sources(dirs, *, max_files: int = 500, max_depth: int = 4) -> dict:
+def _link_like(info) -> bool:
+    return bool(stat.S_ISLNK(getattr(info, "st_mode", 0))
+                or (getattr(info, "st_file_attributes", 0) & 0x400))
+
+
+def _is_link_path(path: Path) -> bool:
+    try:
+        return _link_like(path.lstat())
+    except OSError:
+        return True
+
+
+def scan_prompt_sources(dirs, *, max_files: int = 500, max_depth: int = 4,
+                        max_dirs: int = 2000, max_seconds: float = 5.0) -> dict:
     """Return candidate prompt files under `dirs`.
 
     `dirs` may be a list/tuple or a string separated by newlines/semicolons.
@@ -50,16 +65,22 @@ def scan_prompt_sources(dirs, *, max_files: int = 500, max_depth: int = 4) -> di
     files = []
     seen_files = set()
     truncated = False
+    deadline = time.monotonic() + max(0.1, float(max_seconds))
+    visited_dirs = 0
 
     for root in seen_dirs:
         item = {"path": str(root), "exists": root.is_dir(), "files": 0}
-        if not root.is_dir():
+        if not root.is_dir() or _is_link_path(root):
             item["error"] = "目录不存在"
             status.append(item)
             continue
         root_depth = len(root.parts)
         try:
             for current, dirnames, filenames in os.walk(root, followlinks=False):
+                if (truncated or visited_dirs >= max_dirs or time.monotonic() >= deadline):
+                    truncated = True
+                    break
+                visited_dirs += 1
                 cur = Path(current)
                 depth = len(cur.parts) - root_depth
                 if depth >= max_depth:
@@ -67,8 +88,12 @@ def scan_prompt_sources(dirs, *, max_files: int = 500, max_depth: int = 4) -> di
                 dirnames[:] = sorted(
                     d for d in dirnames
                     if d.lower() not in SKIP_DIRS and not d.startswith((".", "_"))
+                    and not _is_link_path(cur / d)
                 )
                 for name in sorted(filenames):
+                    if truncated or time.monotonic() >= deadline:
+                        truncated = True
+                        break
                     ext = Path(name).suffix.lower()
                     if ext not in PROMPT_EXTS or name.lower() in SKIP_FILES:
                         continue
@@ -76,14 +101,16 @@ def scan_prompt_sources(dirs, *, max_files: int = 500, max_depth: int = 4) -> di
                         continue
                     fp = cur / name
                     try:
+                        st = fp.lstat()
+                    except OSError:
+                        continue
+                    if not stat.S_ISREG(st.st_mode) or _link_like(st):
+                        continue
+                    try:
                         resolved = Path(os.path.realpath(str(fp)))
                     except OSError:
                         continue
                     if resolved in seen_files:
-                        continue
-                    try:
-                        stat = fp.stat()
-                    except OSError:
                         continue
                     seen_files.add(resolved)
                     files.append({
@@ -91,8 +118,8 @@ def scan_prompt_sources(dirs, *, max_files: int = 500, max_depth: int = 4) -> di
                         "name": name,
                         "dir": str(root),
                         "kind": ext.lstrip("."),
-                        "size": int(stat.st_size),
-                        "mtime": float(stat.st_mtime),
+                        "size": int(st.st_size),
+                        "mtime": float(st.st_mtime),
                     })
                     item["files"] += 1
                     if len(files) >= max_files:

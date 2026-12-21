@@ -172,13 +172,15 @@ class Launcher:
             if not _port_free(target):
                 message = "端口已占用或不可用，未启动 ComfyUI。"
                 return
-            self._process = _spawn(script)
+            proc = _spawn(script)
+            with self._lock:
+                self._process = proc
             deadline = time.monotonic() + _WAIT
             while time.monotonic() < deadline:
                 if _online(target):
                     message = ""
                     return
-                if self._process.poll() not in (None, 0):
+                if proc.poll() not in (None, 0):
                     return
                 time.sleep(max(0, min(_POLL, deadline - time.monotonic())))
             message = "等待 ComfyUI 上线超时，请检查启动脚本。"

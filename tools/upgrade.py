@@ -144,14 +144,40 @@ def _verify_source(source: Path, allowed: set[str]) -> dict:
     return manifest
 
 
+def _read_zip_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo,
+                     limit: int, remaining: int) -> bytes:
+    """按实际解压字节计数，绝不信任 ZIP 头里的 file_size。"""
+    budget = min(limit, remaining)
+    if info.file_size > budget:
+        raise ValueError('ZIP 成员超过大小上限')
+    chunks = []
+    total = 0
+    with archive.open(info, 'r') as src:
+        while True:
+            chunk = src.read(min(1 << 20, budget + 1 - total))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > budget or total > info.file_size:
+                raise ValueError('ZIP 成员实际大小与声明不符或超过上限')
+            chunks.append(chunk)
+    if total != info.file_size:
+        raise ValueError('ZIP 成员实际大小与声明不符')
+    return b''.join(chunks)
+
+
 def materialize_source(args) -> tuple[Path, tempfile.TemporaryDirectory | None]:
+    expected = str(getattr(args, "expect_sha256", "") or "").strip().lower()
     if not args.from_zip:
+        if expected:
+            raise ValueError("--expect-sha256 只适用于 --from-zip")
         source = Path(args.source).resolve(strict=True)
         if not getattr(args, "allow_unverified", False) and load_manifest(source) is None:
             raise ValueError("源码目录缺少 MANIFEST.json；请使用已验证的升级包 ZIP，或显式 --allow-unverified")
         return source, None
+    if not expected and not getattr(args, "allow_unverified", False):
+        raise ValueError("--from-zip 需要 --expect-sha256 核对发行包摘要，或显式 --allow-unverified")
     zp = Path(args.from_zip).resolve(strict=True)
-    expected = str(getattr(args, "expect_sha256", "") or "").strip().lower()
     if expected and sha256(zp) != expected:
         raise ValueError("升级包 SHA-256 与 --expect-sha256 不一致")
     allowed = _source_names()
@@ -164,17 +190,18 @@ def materialize_source(args) -> tuple[Path, tempfile.TemporaryDirectory | None]:
             infos = archive.infolist()
             if len(infos) != len(names) or set(archive.namelist()) != names:
                 raise ValueError('ZIP 包缺少文件、有重复或包含未授权文件')
-            if sum(i.file_size for i in infos) > 128 * 1024 * 1024:
-                raise ValueError('源码包过大')
+            remaining = 128 * 1024 * 1024
             for info in infos:
                 if (info.orig_filename != info.filename or info.flag_bits & 1
                         or info.file_size > 32 * 1024 * 1024
                         or stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG)):
                     raise ValueError('ZIP 成员类型、名称或大小无效')
+                data = _read_zip_member(archive, info, 32 * 1024 * 1024, remaining)
+                remaining -= len(data)
                 dst = _inside(root, info.filename[len(prefix):])
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 with dst.open('xb') as out:
-                    out.write(archive.read(info))
+                    out.write(data)
         _verify_source(root, allowed)
     except BaseException:
         tmp.cleanup()

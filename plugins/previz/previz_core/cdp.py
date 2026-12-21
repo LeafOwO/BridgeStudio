@@ -66,36 +66,52 @@ def find_browser(explicit=None):
 
 class WSClient:
     def __init__(self, host: str, port: int, path: str, timeout: float = 30.0, max_message: int = MAX_MESSAGE):
-        self.sock = socket.create_connection((host, port), timeout=timeout)
-        self.sock.settimeout(timeout)
+        if (not isinstance(host, str) or not host
+                or any(ord(c) <= 32 or ord(c) == 127 or c in "/\\@" for c in host)):
+            raise IOError("WebSocket 主机名无效")
+        if (not isinstance(path, str) or not path.startswith("/")
+                or any(ord(c) <= 32 or ord(c) == 127 for c in path)):
+            raise IOError("WebSocket 路径无效")
+        self.sock = None
         self.buf = bytearray()
         self.max_message = max_message
-        key = base64.b64encode(os.urandom(16)).decode("ascii")
-        req = (
-            f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\n"
-            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
-        )
-        self.sock.sendall(req.encode("ascii"))
-        head = b""
-        while b"\r\n\r\n" not in head:
-            chunk = self.sock.recv(4096)
-            if not chunk:
-                raise IOError("WebSocket 握手失败：连接关闭")
-            head += chunk
-        if len(head) > 65536:
-            raise IOError("WebSocket 握手响应过大")
-        header, _, rest = head.partition(b"\r\n\r\n")
-        self.buf.extend(rest)
-        lines = header.decode("latin1").split("\r\n")
-        if not lines or " 101 " not in lines[0] + " ":
-            raise IOError(f"WebSocket 握手失败：{lines[0] if lines else 'empty'}")
-        expected = base64.b64encode(hashlib.sha1((key + WS_GUID).encode("ascii")).digest()).decode("ascii")
-        ok = False
-        for line in lines[1:]:
-            if line.lower().startswith("sec-websocket-accept:"):
-                ok = line.split(":", 1)[1].strip() == expected
-        if not ok:
-            raise IOError("WebSocket 握手校验失败")
+        try:
+            sock = socket.create_connection((host, port), timeout=timeout)
+            self.sock = sock
+            sock.settimeout(timeout)
+            key = base64.b64encode(os.urandom(16)).decode("ascii")
+            req = (
+                f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\n"
+                f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            )
+            sock.sendall(req.encode("ascii"))
+            head = b""
+            while b"\r\n\r\n" not in head:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise IOError("WebSocket 握手失败：连接关闭")
+                head += chunk
+                if len(head) > 65536:
+                    raise IOError("WebSocket 握手响应过大")
+            header, _, rest = head.partition(b"\r\n\r\n")
+            self.buf.extend(rest)
+            lines = header.decode("latin1").split("\r\n")
+            if not lines or " 101 " not in lines[0] + " ":
+                raise IOError(f"WebSocket 握手失败：{lines[0] if lines else 'empty'}")
+            expected = base64.b64encode(hashlib.sha1((key + WS_GUID).encode("ascii")).digest()).decode("ascii")
+            ok = False
+            for line in lines[1:]:
+                if line.lower().startswith("sec-websocket-accept:"):
+                    ok = line.split(":", 1)[1].strip() == expected
+            if not ok:
+                raise IOError("WebSocket 握手校验失败")
+        except BaseException:
+            try:
+                if self.sock is not None:
+                    self.sock.close()
+            finally:
+                self.sock = None
+            raise
 
     def _send_frame(self, opcode: int, payload: bytes):
         mask = os.urandom(4)
@@ -371,11 +387,18 @@ class BrowserContext:
             "--disable-background-networking", "--disable-component-update", "--disable-extensions",
             "--disable-sync", "--disable-default-apps",
             "--disable-features=Translate,MediaRouter,OptimizationHints", "--no-proxy-server",
-            "--remote-debugging-port=0", "--remote-allow-origins=*",
+            "--remote-debugging-port=0",
             f"--user-data-dir={self.profile}", "--window-size=1280,896", "about:blank",
         ]
         if os.name != "nt":
-            args[1:1] = ["--no-sandbox", "--disable-dev-shm-usage"]
+            args[1:1] = ["--disable-dev-shm-usage"]
+            # 仅在缺少用户命名空间的容器/受限环境按需关闭沙箱，默认保留沙箱。
+            try:
+                userns = os.path.exists("/proc/self/ns/user")
+            except OSError:
+                userns = False
+            if not userns:
+                args[1:1] = ["--no-sandbox"]
         try:
             log_fh = open(self.log_path, "wb")
             popen_kwargs = {"stdout": log_fh, "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL}

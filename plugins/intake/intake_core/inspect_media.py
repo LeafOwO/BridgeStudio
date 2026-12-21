@@ -209,10 +209,11 @@ def _has_sampling_fields(sampler):
              or (cfg is not None and math.isfinite(cfg))))
 
 
-def _image(encoded):
-    _check(type(encoded) is str and 0 < len(encoded) <= 4 * ((_MAX_BYTES + 2) // 3),
-           '请提供不超过 8 MiB 的图片。')
-    raw = base64.b64decode(encoded, validate=True)
+def validate_image_bytes(raw):
+    """执行与 inspect_media 相同的结构/体积/像素/图展开上限，返回清理后的 PNG 字节。"""
+    if not isinstance(raw, (bytes, bytearray)):
+        raise CliError('bad_param', '图片内容无效。')
+    raw = bytes(raw)
     _check(0 < len(raw) <= _MAX_BYTES, '图片为空或超过 8 MiB。')
     kind = metadata.sniff_ext(raw)
     _check(kind in _FORMATS, '仅支持 PNG、JPEG、WebP 图片。')
@@ -220,8 +221,6 @@ def _image(encoded):
     _pixels(size)
     if kind == 'png':
         raw = _checked_png(raw)
-    preview = _preview(raw, kind, size)
-    if kind == 'png':
         fields = metadata.parse_png_text(raw)
         _check_graph(fields)
         _check_numeric_runs(fields['parameters'])
@@ -229,6 +228,38 @@ def _image(encoded):
         comment = metadata._jpeg_user_comment(raw) if kind == 'jpg' else metadata._webp_user_comment(raw)
         _check(len(comment) <= _MAX_METADATA, '绘图元数据超过 2 MiB。')
         _check_numeric_runs(comment)
+    return raw
+
+
+def validate_image_file(path):
+    """按与 inspect_media 相同上限读取并校验磁盘图片。"""
+    from pathlib import Path
+
+    p = Path(path)
+    try:
+        size = p.stat().st_size
+    except OSError:
+        raise CliError('bad_param', '图片不存在或无法读取。') from None
+    _check(0 < size <= _MAX_BYTES, '图片为空或超过 8 MiB。')
+    try:
+        data = p.read_bytes()
+    except OSError:
+        raise CliError('bad_param', '图片不存在或无法读取。') from None
+    _check(len(data) <= _MAX_BYTES, '图片为空或超过 8 MiB。')
+    return validate_image_bytes(data)
+
+
+def _image(encoded):
+    _check(type(encoded) is str and 0 < len(encoded) <= 4 * ((_MAX_BYTES + 2) // 3),
+           '请提供不超过 8 MiB 的图片。')
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except Exception:  # noqa: BLE001
+        raise CliError('bad_param', '图片编码无效。') from None
+    raw = validate_image_bytes(raw)
+    kind = metadata.sniff_ext(raw)
+    size = metadata._image_size(raw)
+    preview = _preview(raw, kind, size)
     parsed = metadata.parse_bytes(raw)
     if parsed['ok'] and parsed['source'] in ('a1111', 'comfyui', 'novelai'):
         positive, negative = _string(parsed['positive']), _string(parsed['negative'])
