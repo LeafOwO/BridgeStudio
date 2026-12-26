@@ -130,7 +130,9 @@ class Maintenance(unittest.TestCase):
         self.assertTrue((other / 'server.py').is_file())
 
     def test_startup_mutex(self):
-        instance = 'BridgeStudio-' + sha((str(self.root) + chr(92)).upper().encode()).upper()
+        sid = subprocess.check_output([str(Path(os.environ['SystemRoot']) / 'System32' / 'whoami.exe'),
+                                       '/user', '/fo', 'csv', '/nh']).strip().rsplit(b',', 1)[1].strip(b'"')
+        instance = 'BridgeStudio-' + sha((str(self.root) + chr(92)).upper().encode() + b"|" + sid).upper()
         api = ctypes.WinDLL('kernel32', use_last_error=True)
         api.CreateMutexW.restype = ctypes.c_void_p
         handle = api.CreateMutexW(None, True, 'Global' + chr(92) + instance + '-startup')

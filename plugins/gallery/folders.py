@@ -36,6 +36,7 @@ _ID = re.compile('[a-f0-9]{32}')
 _SCHEMA = '''
 CREATE TABLE IF NOT EXISTS sources(
   scope TEXT PRIMARY KEY, root TEXT NOT NULL UNIQUE, identity TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS source_names(scope TEXT PRIMARY KEY, label TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS source_bins(
   source_key TEXT PRIMARY KEY, identity TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS trash(
@@ -223,7 +224,7 @@ def _item(src, available):
 def _row(scope, relative, version, size, mtime):
     path = Path(relative)
     return dict(scope=scope, relative=relative, version=version, name=path.name,
-                kind='video' if path.suffix.lower() in VIDEO_EXT else 'image',
+                kind='json' if path.suffix.lower() == '.json' else 'video' if path.suffix.lower() in VIDEO_EXT else 'image',
                 size=size, mtime=int(mtime))
 
 
@@ -250,7 +251,7 @@ def _scan(src, *, strict=False):
                     path = Path(entry.path)
                     if stat.S_ISDIR(st.st_mode):
                         stack.append(path)
-                    elif _regular(st) and path.suffix.lower() in MEDIA_EXT:
+                    elif _regular(st) and (path.suffix.lower() in MEDIA_EXT or (path.suffix.lower() == '.json' and st.st_size <= 4194304)):
                         yield _row(src.scope, path.relative_to(src.root).as_posix(),
                                    version_for(st), st.st_size, st.st_mtime)
         except (OSError, CliError):
@@ -327,7 +328,16 @@ def sources() -> list[dict]:
                 result.append(_item(src, False))
             else:
                 result.append(_item(src, True))
+        names = dict(db.execute('SELECT scope,label FROM source_names'))
+        for item in result:
+            item['name'] = names.get(item['scope'], item['name'])
     return result
+
+
+def rename_source(scope, label):
+    with _store() as (db, home), _LOCK, db:
+        _lookup(_catalog(db), scope)
+        db.execute('INSERT OR REPLACE INTO source_names VALUES (?,?)', (scope, label))
 
 
 def add_source(path: str) -> dict:
@@ -396,7 +406,7 @@ def _tree_fingerprint(src):
                     path = Path(entry.path)
                     if stat.S_ISDIR(st.st_mode):
                         stack.append(path)
-                    elif _regular(st) and path.suffix.lower() in MEDIA_EXT:
+                    elif _regular(st) and (path.suffix.lower() in MEDIA_EXT or (path.suffix.lower() == '.json' and st.st_size <= 4194304)):
                         rows.append((entry.name, st.st_size, st.st_mtime_ns))
                 rows.sort()
                 parts.append((rel, dst.st_mtime_ns, tuple(rows)))
@@ -571,6 +581,19 @@ def _target(db, home, scope, relative, version):
     src = _validate(_lookup(catalog, scope), catalog, home)
     path = src.root / _relative(relative)
     return src, path, _file(path, version)
+
+
+def metadata_path(scope, relative, version):
+    if not relative.lower().endswith('.json'):
+        return resolve(scope, relative, version)
+    # JSON is never eligible for file serving, dragging or recycling.
+    _relative(relative + '.png')
+    with _store() as (db, home):
+        catalog = _catalog(db)
+        src = _validate(_lookup(catalog, scope), catalog, home)
+        path = src.root / relative
+        _file(path, version)
+        return path
 
 
 def resolve(scope: str, relative: str, version: str) -> Path:

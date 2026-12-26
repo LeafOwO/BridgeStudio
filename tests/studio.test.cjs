@@ -193,6 +193,9 @@ function accountSettingsHarness(origin='http://127.0.0.1:8196'){
   assert.match(html,/Civitai 官方账号.*?<button [^>]*id="openCivitaiAccount"[^>]*hidden>/s);
   card.hidden=button.hidden=true;
   const doc=h.context.document, events=new EventTarget();
+  Object.assign(h.el('panelHost').classList,{add(){},remove(){}});
+  h.context.setTimeout=(...args)=>setTimeout(...args).unref();
+  h.context.requestAnimationFrame=fn=>fn();
   doc.readyState='complete';doc.addEventListener=()=>{};
   doc.body={classList:{add(){},remove(){}}};
   const settingsTab=h.el('settingsTab');settingsTab.dataset.tab='set';
@@ -219,7 +222,10 @@ function accountSettingsHarness(origin='http://127.0.0.1:8196'){
     await new Promise(setImmediate);
   }
   function loaded(){
-    frame.contentDocument={readyState:'complete',getElementById:id=>id==='openAccount'?{}:null};
+    frame.contentDocument={readyState:'complete',URL:origin+frame.dataset.panelUrl,
+      querySelectorAll:()=>[{sheet:{}},{sheet:{}}],
+      documentElement:{getBoundingClientRect(){},removeAttribute(){}},
+      getElementById:id=>id==='openAccount'?{}:null};
     events.dispatchEvent(new Event('load'));
   }
   return Object.assign(h,{card,button,calls,sent,opened,register,loaded});

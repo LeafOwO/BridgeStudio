@@ -1,5 +1,13 @@
 (function () {
   const $ = (id) => document.getElementById(id);
+  function syncDeveloperTabs() {
+    let enabled = false;
+    try { enabled = localStorage.getItem("bridge.interface.expert") === "on"; } catch {}
+    for (const element of document.querySelectorAll(".developer-tool")) element.hidden = !enabled;
+    if (!enabled && $("tab-link")?.classList.contains("active")) document.querySelector('[data-tab="lib"]')?.click();
+  }
+  syncDeveloperTabs();
+  window.addEventListener("storage", syncDeveloperTabs);
   const state = {
     wf: "", analysis: null, caps: [], promptSinks: [], styleSinks: [],
     role: null, readOnly: false, backups: [], backupsFor: "",
@@ -714,6 +722,21 @@
       }
     });
     if (!card) return;
+    document.addEventListener("dragover", e => {
+      if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; }
+    });
+    document.addEventListener("drop", e => {
+      if (!e.dataTransfer?.files.length) return;
+      e.preventDefault();
+      const files = Array.from(e.dataTransfer.files);
+      if (files.length !== 1 || !/\.json$/i.test(files[0].name)) {
+        setStatus("一次请拖入一份工作流 JSON", true);
+        return;
+      }
+      document.querySelector('[data-tab="imp"]')?.click();
+      loadImportFile(files[0]);
+      card.scrollIntoView({block:"nearest"});
+    });
     const clearDrag = () => { card.style.borderColor = ""; };
     const markDrag = () => { card.style.borderColor = "var(--accent)"; };
     card.addEventListener("dragenter", (e) => { e.preventDefault(); e.stopPropagation(); markDrag(); });

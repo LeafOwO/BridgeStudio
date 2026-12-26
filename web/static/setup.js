@@ -244,7 +244,9 @@ async function importWfFiles(fileList){
         if(file.size > WF_FILE_LIMIT){
           throw new Error(`文件超过 20MB 限制（${Math.ceil(file.size / 1024 / 1024)}MB）`);
         }
+        $('#setupMsg').textContent = `读取 ${results.length}/${files.length} · ${filename}`;
         const text = await readWfFileText(file);
+        $('#setupMsg').textContent = `校验与转换 ${results.length}/${files.length} · ${filename}`;
         const body = {
           text,
           filename,
@@ -252,7 +254,7 @@ async function importWfFiles(fileList){
         };
         const loader = ($('#loraLoader') && $('#loraLoader').value) || '';
         if(loader) body.lora_loader = loader;
-        const r = await api('/api/setup/import', {method:'POST', timeout:130000, body: JSON.stringify(body)});
+        const r = await api('/api/setup/import', {method:'POST', timeout:165000, body: JSON.stringify(body)});
         if(!r || !r.id) throw new Error('导入响应缺少 id');
         entry.ok = true;
         entry.pending = false;
@@ -355,7 +357,7 @@ async function importWfPath(){
   btn.disabled = true;
   $('#setupMsg').textContent = '导入中（要转换工作流，可能十几秒）…';
   try{
-    const r = await api('/api/setup/import', {method:'POST', timeout:130000, body: JSON.stringify({
+    const r = await api('/api/setup/import', {method:'POST', timeout:165000, body: JSON.stringify({
       path: p, overwrite: $('#wfOverwrite').checked, lora_loader: $('#loraLoader').value || undefined
     })});
     const label = r.name || r.id || p;
@@ -485,7 +487,16 @@ async function saveSetup(){
       default_workflow: '',
       workflows: rows.map(({skip, ...rest}) => rest)
     };
-    const r = await api('/api/setup/save', {method:'POST', body: JSON.stringify(payload)});
+    const importedRows = [];
+    let r;
+    for(let i = 0; i < Math.max(1, rows.length); i++){
+      const current = payload.workflows.slice(i, i + 1);
+      if(current.length) $('#setupMsg').textContent = `正在导入 ${i+1}/${rows.length} · ${current[0].path.split(/[\\/]/).pop()}`;
+      r = await api('/api/setup/save', {method:'POST', timeout:170000, body: JSON.stringify({...payload, workflows:current})});
+      importedRows.push(...(r.imported || []));
+      if(!current.length) break;
+    }
+    r.imported = importedRows;
     const imported = r.imported || [];
     const failed = imported.filter(x => x.error);
     let defaultError = '';

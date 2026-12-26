@@ -83,13 +83,67 @@ class GalleryShelfTests(unittest.TestCase):
     def test_local_browser_guards(self):
         self.assertGreaterEqual(len(self.routes), 8)
         for method, name in self.routes:
-            if name not in {'list', 'detail', 'sources', 'thumb', 'source', 'edit', 'batch', 'trash'}:
+            if name not in {'list', 'detail', 'sources', 'thumb', 'source', 'edit', 'batch', 'trash', 'copies'}:
                 continue
             self.assertTrue(self.routes[method, name].local_browser_only)
             for role, ip in [('viewer', '127.0.0.1'), ('admin', '192.0.2.5'), (None, None)]:
                 with plugins.request_context(role, ip), self.assertRaises(CliError) as found:
                     plugins.call_route(self.routes[method, name], {}, {})
                 self.assertEqual(found.exception.code, 'forbidden')
+
+    def test_clean_copy_does_not_touch_source(self):
+        src = self.src.read_bytes()
+        item = self.first()
+        self.assertEqual(item['family'], 'NAI')
+        copy = self.post('copies', **ref(item))
+        result = self.get('copies')
+        self.assertEqual(result['count'], 1)
+        self.assertEqual(copy['scope'], 'share')
+        path = Path(result['directory']) / copy['name']
+        self.assertEqual(path.parent.name, 'Share')
+        self.assertEqual(src, self.src.read_bytes())
+        with Image.open(self.src) as original, Image.open(path) as clean:
+            self.assertEqual(clean.info, {})
+            self.assertEqual(clean.size, original.size)
+            self.assertEqual(clean.tobytes(), original.tobytes())
+        self.assertEqual(self.post('copies', **ref(item))['relative'], path.name)
+        ctx = next(c for c in plugins.discover() if c.plugin_id == 'gallery')
+        self.assertEqual(ctx.gallery_resolve(**ref(copy)), path)
+        path.write_bytes(src)
+        with self.assertRaises(CliError):
+            ctx.gallery_resolve(**ref(copy))
+        with self.assertRaises(CliError):
+            self.post('copies', **ref(self.get('list', kind='video')['items'][0]))
+
+    def test_share_strips_stealth_and_preserves_transparency(self):
+        img = Image.new('RGBA', (64, 32), (13, 26, 39, 255))
+        img.putpixel((60,25), (120,130,140,0))
+        bits = ''.join(format(b,'08b') for b in b'stealth_pngcomp')
+        for j, bit in enumerate(bits):
+            img.putpixel((j//32,j%32), (13,26,39,254+int(bit)))
+        meta = PngImagePlugin.PngInfo()
+        meta.add_itxt('workflow','{"nodes":["private"]}')
+        img.save(self.src, pnginfo=meta)
+        copy = self.post('copies', **ref(self.first()))
+        path = Path(self.get('copies')['directory']) / copy['name']
+        with Image.open(path) as clean:
+            self.assertEqual(clean.info, {})
+            self.assertEqual(clean.getpixel((60,25)), (120,130,140,0))
+            self.assertTrue(all(clean.getpixel((i//32,i%32))[-1] == 255 for i in range(120)))
+
+    def test_folder_and_json_filters(self):
+        obj = dict(positive='a', negative='b', model='krea_2.safetensors', settings={'seed':123})
+        (self.output/'night'/'prompt.json').write_text(json.dumps(obj))
+        (self.output/'ignored.json').write_text('{"unknown":true}')
+        scope = self.first()['scope']
+        root = self.get('list', scope=scope, folder='')
+        self.assertEqual(root['folders'][0]['name'], 'night')
+        page = self.get('list', scope=scope, folder='night', kind='json', family='K2', meta='1')
+        self.assertEqual(page['count'], 1)
+        self.assertEqual(page['items'][0]['url'], '')
+        self.assertEqual(self.get('detail', **ref(page['items'][0]))['positive'], 'a')
+        self.post('source', action='rename', scope=scope, label='图像库')
+        self.assertEqual(self.get('sources')['items'][0]['name'], '图像库')
 
     def test_multisource_and_favorites(self):
         self.post('source', action='add', path=str(self.other))

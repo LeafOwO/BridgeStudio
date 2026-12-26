@@ -243,7 +243,7 @@
       actions.appendChild(actionButton('重试', '重试 ' + nm, 'primary', 'enable', item));
       actions.appendChild(actionButton('关闭', '关闭 ' + nm, '', 'disable', item));
     }
-    actions.appendChild(actionButton('卸载', '卸载 ' + nm, 'danger', 'uninstall', item));
+    actions.appendChild(actionButton('卸载', '卸载 ' + nm, 'danger expert-only', 'uninstall', item));
     if (item.homepage) actions.appendChild(actionButton('插件库', '打开 ' + nm + ' 的插件库', '', 'homepage', item));
     row.appendChild(actions);
     return row;

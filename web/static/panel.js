@@ -147,6 +147,58 @@
     if (id) { var gear = byId('headerSettings'); if (gear) mark(gear, false); }
   }
 
+  // Only the document for the most recent navigation can reveal the frame.
+  var opening = null;
+  function preparePanel(src) {
+    if (opening) clearTimeout(opening.timeout);
+    var pending = opening = {src:src};
+    state.host.setAttribute('aria-busy', 'true');
+    state.host.classList.remove('panel-failed');
+    pending.timeout = setTimeout(function () { failPanel(pending); }, 15000);
+  }
+
+  function failPanel(pending) {
+    if (opening !== pending) return;
+    state.host.classList.add('panel-failed');
+    state.host.setAttribute('aria-busy','false');
+  }
+
+  function revealPanel() {
+    var pending = opening;
+    if (!pending) return;
+    var frame = state.frame;
+    var doc = frame.contentDocument;
+    if (!doc || doc.URL === 'about:blank' || new URL(doc.URL).pathname !== pending.src) return;
+    var links = Array.from(doc.querySelectorAll('link[data-bridge-style]'));
+    if (links.length !== 2) { failPanel(pending); return; }
+    function current() {
+      return opening === pending && frame.contentDocument === doc && frame.dataset.panelUrl === pending.src;
+    }
+    function waitForStyle(link) {
+      return new Promise(function (resolve, reject) {
+        if (link.sheet) { resolve(); return; }
+        link.addEventListener('load', resolve, {once:true});
+        link.addEventListener('error', reject, {once:true});
+      });
+    }
+    Promise.all(links.map(waitForStyle)).then(function () {
+      if (!current()) return;
+      // Commit the inherited palette with transitions suppressed before first paint.
+      doc.documentElement.getBoundingClientRect();
+      requestAnimationFrame(function () {
+        if (!current()) return;
+        doc.documentElement.removeAttribute('data-panel-preparing');
+        requestAnimationFrame(function () {
+          if (!current()) return;
+          clearTimeout(pending.timeout);
+          opening = null;
+          state.host.classList.remove('panel-failed');
+          state.host.setAttribute('aria-busy', 'false');
+        });
+      });
+    }, function () { if (current()) failPanel(pending); });
+  }
+
   function ensureHost() {
     if (state.host) return state.host;
     var host = byId('panelHost');
@@ -156,7 +208,14 @@
     if (state.frame) state.frame.addEventListener('load', function () {
       generation++;
       window.BridgeTheme?.applyFrame(state.frame);
+      revealPanel();
     });
+    var retry = byId('panelRetry');
+    if (retry) retry.onclick = function () {
+      if (!state.id || !opening) return;
+      state.frame.dataset.panelUrl = '';
+      openPanel(state.id, {history:'none'});
+    };
     state.nav = document.querySelector('nav');
     state.main = document.querySelector('main');
     state.genbar = byId('genbar');
@@ -180,8 +239,9 @@
     var src = panel.url || base;
     // 仅外层路由写历史，否则后退时 iframe 已切换但地址仍是旧面板。
     if (state.frame.dataset.panelUrl !== src) {
-      state.frame.contentWindow.location.replace(src);
+      preparePanel(src);
       state.frame.dataset.panelUrl = src;
+      state.frame.contentWindow.location.replace(src);
     }
     state.frame.setAttribute('title', panel.title);
     // Reopening a cached panel causes no load event.
@@ -191,6 +251,7 @@
     if (state.genbar) state.genbar.style.display = 'none';
     document.body.classList.add('panel-open');
     markPanelButton(panel.id);
+    window.BridgeDirectory?.(state.panels, panel.id, state.localAdmin);
 
     var hash = '#panel=' + encodeURIComponent(panel.id);
     if (opts.history === 'push') {
@@ -215,6 +276,7 @@
     document.body.classList.remove('panel-open');
     markPanelButton('');
     markTab(tab);
+    window.BridgeDirectory?.(state.panels, tab, state.localAdmin);
     var mode = (opts || {}).history || 'push';
     if (mode !== 'none') {
       var url = new URL(location.href);
@@ -283,6 +345,7 @@
       mobile.appendChild(btn);
     });
     byId('panelGroup').hidden = !listed.length;
+    window.BridgeDirectory?.(state.panels, state.id || currentTab(), state.localAdmin);
   }
 
   function renderStatusCard() {

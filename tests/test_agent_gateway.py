@@ -27,7 +27,7 @@ def fixture(app):
                  'services/__init__ services/gallery services/queue services/queue_memory services/meta services/studio '
                  'services/run_api services/workflow').split():
         install('py/agentbridge/' + name + '.py')
-    for plugin, extra in {'agent_gateway': '', 'queue': 'web_api.py', 'gallery': 'web_api.py shelf.py folders.py metadata.py reroll.py reroll_map.py',
+    for plugin, extra in {'agent_gateway': '', 'queue': 'web_api.py', 'gallery': 'web_api.py shelf.py folders.py sharing.py metadata.py reroll.py reroll_map.py',
                           'annotations': 'store.py translate.py', 'style': 'service.py',
                           'studio': '', 'meta': ''}.items():
         for name in ['manifest.json', 'plugin.py', *extra.split()]:

@@ -93,13 +93,8 @@ def _online(target: Target) -> bool:
 
 
 def _spawn(script: PureWindowsPath):
-    # 固定解释器、禁用 AutoRun/延迟扩展。/s /c 去掉外层引号，保留带空格的路径。
-    cmd = PureWindowsPath(os.environ["SystemRoot"], "System32", "cmd.exe")
-    return subprocess.Popen(
-        f'"{cmd}" /d /v:off /s /c ""{script}""', executable=str(cmd), cwd=str(script.parent),
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS,
-    )
+    from agentbridge.services import comfy_log
+    return comfy_log.start(script)[0]
 
 
 class Launcher:

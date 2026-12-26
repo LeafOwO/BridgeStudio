@@ -18,3 +18,10 @@
   #mobilePanels button { min-height:32px; padding-block:3px; }
   #mobilePanels:not(:empty) { padding-block:1px; }
 }
+
+.panel-host {position:relative;background-color:var(--bg)}
+.panel-host[aria-busy=true] .panel-frame, .panel-host.panel-failed .panel-frame {
+  visibility:hidden;pointer-events:none;
+}
+.panel-recovery {display:none}
+.panel-host.panel-failed .panel-recovery {display:flex;position:absolute;inset:0;gap:12px;align-items:center;justify-content:center;color:var(--dim)}

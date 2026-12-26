@@ -194,6 +194,21 @@ function createRuntime() {
       disabled: !copyable,
       onclick: () => copyActive(node),
     }));
+    bar.appendChild(el("button", {
+      class: "imi-btn", text: "复制图片", title: "复制当前原图到剪贴板",
+      onclick: async () => {
+        try {
+          const path = currentImage(node).replace(/\\/g, "/").replace(/ \[input\]$/, "").split("/");
+          const filename = path.pop();
+          if (!filename) throw Error("请先选择图片");
+          const query = new URLSearchParams({filename, subfolder: path.join("/"), type:"input"});
+          const res = await api.fetchApi("/view?" + query);
+          if (!res.ok) throw Error("原图读取失败");
+          await copyPixels(await res.blob());
+          setStatus(node, "已复制图片", "ok");
+        } catch (error) { setStatus(node, "复制图片失败 · " + error.message, "err"); }
+      },
+    }));
   }
 
   function renderBody(node) {
@@ -233,6 +248,23 @@ function createRuntime() {
     const st = stateOf(node);
     if (st.tab === INTAKE_TAB || st.tab === SETTINGS_TAB || st.tab === META_TAB) return "";
     return String(getWidget(node, st.tab)?.value ?? "");
+  }
+
+  async function copyPixels(blob) {
+    if (!navigator.clipboard?.write || !window.ClipboardItem) throw Error('需要本机安全页面和剪贴板权限');
+    if (!blob || !blob.type.startsWith('image/') || blob.size > 67108864) throw Error('原图无效或超过 64 MiB');
+    if (blob.type !== 'image/png') {
+      const image = await createImageBitmap(blob);
+      try {
+        if (image.width * image.height > 32000000) throw Error('原图超过 3200 万像素');
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width; canvas.height = image.height;
+        canvas.getContext('2d').drawImage(image, 0, 0);
+        blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (!blob) throw Error('转为 PNG 失败');
+      } finally { image.close(); }
+    }
+    await navigator.clipboard.write([new ClipboardItem({'image/png': blob})]);
   }
 
   async function copyText(text) {

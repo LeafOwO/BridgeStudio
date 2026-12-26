@@ -136,6 +136,7 @@ namespace BridgeDesktop
         int port;
         string mode;
         public event Action Stopped;
+        public bool CleanExit { get { return server != null && server.HasExited && server.ExitCode == 0; } }
         public Uri Origin { get; private set; }
         public bool OwnsPort { get { return server != null && !server.HasExited && Owner(port) == server.Id; } }
 

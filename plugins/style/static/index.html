@@ -6,16 +6,17 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="referrer" content="no-referrer">
-<title>工作流配方</title>
+<title>参数配方</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="/plugin/annotations/annotations.css">
 </head>
 <body>
 <header>
-  <h1>◈ 工作流配方</h1>
+  <h1>◈ 参数配方</h1>
   <span id="count" class="badge">加载中</span>
   <span class="spacer"></span>
-  <input id="search" type="search" placeholder="搜工作流配方 / 工作流" autocomplete="off">
+  <input id="search" type="search" placeholder="搜参数配方 / 工作流" autocomplete="off">
+  <button id="newRecipe" type="button" class="primary">新建配方</button>
   <button id="btnUndo" title="把工作流还回到上一次切换之前">↶ 撤销上次</button>
   <button id="btnRefresh">刷新</button>
 </header>
@@ -24,16 +25,24 @@
   <div id="wfChips"></div>
   <div id="grid"></div>
   <div id="empty" class="empty" hidden>
-    还没有工作流配方。用命令行把当前栈存成一条参数快照：<br>
-    <code>CC style save 你的配方名 --wf moss2 --keys positive,steps,cfg</code>
+    暂无参数配方
   </div>
 </main>
 
 <footer>
   <label class="sync"><input id="syncParent" type="checkbox" checked> 切换后同步主面板</label>
-  <span>点卡片即切换，把参数快照写进工作流 defaults，下次出图生效</span>
+
 </footer>
 
+<dialog id="recipeDialog" aria-labelledby="recipeHeading">
+  <h2 id="recipeHeading">从工作流默认值新建配方</h2>
+  <label>名称 <input id="recipeName" maxlength="100" autocomplete="off"></label>
+  <label>工作流 <select id="recipeWorkflow"></select></label>
+  <div id="recipeFields"></div>
+  <p id="recipeState" role="status"></p>
+  <button id="recipeCancel">取消</button>
+  <button id="recipeSave" class="primary">保存配方</button>
+</dialog>
 <div id="toast"></div>
 
 <script src="/plugin/annotations/annotations.js"></script>

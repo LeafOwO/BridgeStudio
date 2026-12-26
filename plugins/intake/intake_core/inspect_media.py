@@ -261,7 +261,7 @@ def _image(encoded):
     size = metadata._image_size(raw)
     preview = _preview(raw, kind, size)
     parsed = metadata.parse_bytes(raw)
-    if parsed['ok'] and parsed['source'] in ('a1111', 'comfyui', 'novelai'):
+    if parsed['ok'] and parsed['source'] in ('a1111', 'comfyui', 'novelai', 'swarmui'):
         positive, negative = _string(parsed['positive']), _string(parsed['negative'])
         groups = _groups(parsed['groups']) or _tag_groups(positive)
         if parsed['source'] == 'novelai':
@@ -272,8 +272,8 @@ def _image(encoded):
                                negative=negative, groups=groups, parsed=parsed, preview=preview)
         # 有效 LoRA 本身就是绘图信息；仅 A1111 的普通正文需要额外采样证据。
         elif groups or ((positive or negative) and
-                        (parsed['source'] == 'comfyui' or _has_sampling_fields(parsed['sampler']))):
-            label = 'A1111' if parsed['source'] == 'a1111' else 'ComfyUI'
+                        (parsed['source'] in ('comfyui', 'swarmui') or _has_sampling_fields(parsed['sampler']))):
+            label = {'a1111': 'A1111', 'swarmui': 'SwarmUI/MooshieUI'}.get(parsed['source'], 'ComfyUI')
             return _result(parsed['source'], label + ' 绘图元数据', positive=positive, negative=negative,
                            groups=groups, parsed=parsed, preview=preview)
     return _result('none', '未发现绘图提示词或 LoRA', preview=preview, size=size)

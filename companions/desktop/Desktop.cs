@@ -26,11 +26,13 @@ namespace BridgeDesktop
 {
     static class Program
     {
+        internal static bool CpuOnly;
         [STAThread]
         static int Main(string[] args)
         {
             // Keep the command path independent of WinForms and WebView2, even at JIT time.
-            if (args.Length != 0)
+            CpuOnly = args.Length == 1 && args[0] == "--cpu";
+            if (args.Length != 0 && !CpuOnly)
             {
                 try { return LocalService.Command(args); }
                 catch (Exception) { return 1; }
@@ -149,7 +151,8 @@ namespace BridgeDesktop
         readonly Label state;
         readonly bool secondary;
         CoreWebView2Environment environment;
-        bool ready, closed, suspending, hidden;
+        bool ready, closed, suspending, hidden, quitting;
+        NotifyIcon tray;
         FormWindowState previous = FormWindowState.Normal;
         public bool Failed { get; private set; }
 
@@ -180,7 +183,38 @@ namespace BridgeDesktop
             };
             // PerMonitorV2 handles the suggested bounds. Redraw at native DPI; do not scale CSS or zoom.
             DpiChanged += delegate { if (!closed && !view.IsDisposed) { PerformLayout(); view.Invalidate(); } };
-            FormClosed += delegate { closed = true; closing.Cancel(); };
+            if (!popup)
+            {
+                var menu = new ContextMenuStrip();
+                menu.Items.Add("打开 Bridge Studio", null, async delegate { await RestoreFromTray(); });
+                menu.Items.Add("退出后台服务", null, delegate { quitting = true; Close(); });
+                tray = new NotifyIcon { Text = "Bridge Studio", Icon = Icon, ContextMenuStrip = menu };
+                tray.MouseClick += async delegate(object sender, MouseEventArgs args) {
+                    if (args.Button == MouseButtons.Left) await RestoreFromTray();
+                };
+                tray.Visible = true;
+                FormClosing += delegate(object sender, FormClosingEventArgs args) {
+                    if (args.CloseReason != CloseReason.UserClosing || quitting || Failed) return;
+                    args.Cancel = true;
+                    Hide();
+                    UpdateVisibility();
+                };
+            }
+            FormClosed += delegate {
+                closed = true; closing.Cancel();
+                if (tray != null) {
+                    tray.Visible = false;
+                    tray.ContextMenuStrip.Dispose();
+                    tray.Dispose();
+                }
+            };
+        }
+
+        async Task RestoreFromTray()
+        {
+            try { await BringBackAsync(); }
+            catch (OperationCanceledException) { }
+            catch (InvalidOperationException) { }
         }
 
         [DllImport("user32.dll")]
@@ -224,7 +258,7 @@ namespace BridgeDesktop
         void UpdateVisibility()
         {
             if (closed || Failed || view.IsDisposed) return;
-            bool minimized = WindowState == FormWindowState.Minimized ||
+            bool minimized = !Visible || WindowState == FormWindowState.Minimized ||
                 (Owner is StudioWindow && ((StudioWindow)Owner).hidden);
             hidden = minimized;
             if (hidden) pressId = armedId = null;
@@ -262,6 +296,7 @@ namespace BridgeDesktop
         {
             if (closed || Failed) return;
             Failed = true;
+            if (!Visible) Show();
             state.Text = "Bridge Studio\n\n" + message + "\n\n请关闭此窗口后重试。";
             state.Visible = true;
             state.BringToFront();
@@ -271,6 +306,8 @@ namespace BridgeDesktop
         public void ServerStopped()
         {
             if (closed || view.IsDisposed) return;
+            if (service.CleanExit) { quitting = true; Close(); return; }
+            Show();
             Error("工作台后台已退出。");
             closing.Cancel();
             foreach (Form popup in OwnedForms) popup.Close();
@@ -284,7 +321,11 @@ namespace BridgeDesktop
                 await service.Start(closing.Token);
                 closing.Token.ThrowIfCancellationRequested();
                 var profile = Path.Combine(LocalService.Root, ".state", "desktop", "WebView2");
-                environment = await CoreWebView2Environment.CreateAsync(null, profile);
+                bool software = Program.CpuOnly || File.Exists(Path.Combine(LocalService.Root, ".state", "desktop", "cpu-only"));
+                var options = new CoreWebView2EnvironmentOptions();
+                if (software)
+                    options.AdditionalBrowserArguments = "--disable-gpu --disable-gpu-compositing --disable-accelerated-2d-canvas --disable-accelerated-video-decode";
+                environment = await CoreWebView2Environment.CreateAsync(null, profile, options);
                 closing.Token.ThrowIfCancellationRequested();
                 await Prepare(environment);
                 if (!closed && service.OwnsPort) view.CoreWebView2.Navigate(service.Origin.AbsoluteUri);

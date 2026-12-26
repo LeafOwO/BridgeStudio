@@ -342,6 +342,7 @@ function panelHarness(fetchResponses, opts = {}) {
   let currentFetch = responses.shift();
   const context = {
     console, Promise, JSON, URL, URLSearchParams, Array, Object, String, Number,
+    setTimeout: (...args)=>setTimeout(...args).unref(), clearTimeout,
     location: {href: 'http://127.0.0.1:8196/?tab=gen' + (opts.hash || ''), origin: 'http://127.0.0.1:8196', search: '?tab=gen', hash: opts.hash || ''},
     history: {state: null, pushState() {}, replaceState() {}},
     fetch: () => typeof currentFetch === 'function' ? currentFetch() : Promise.resolve(currentFetch),
@@ -464,4 +465,46 @@ test('panel.js rejects bad payloads, parents plugins fallback, prefers empty pan
   deep.setFetch({ok: true, json: async () => ({ok: true, data: {panels: []}})});
   await api.refresh();
   assert.equal(legacy.removed, true);
+});
+
+test('panel only reveals a current, styled document and recovers after stylesheet failure', async () => {
+  const panels=['one','two'].map(id=>({id,title:id,url:'/plugin/'+id+'/'}));
+  const h=panelHarness([{ok:true,json:async()=>({panels})}]);
+  await new Promise(setImmediate);
+  const api=h.context.agentBridgePanels, frame=h.panelFrame, host=h.panelHost;
+  const paint=[];
+  h.context.requestAnimationFrame=fn=>paint.push(fn);
+  function load(id) {
+    const links=[new El('brand'),new El('panel')];
+    frame.contentDocument={
+      URL:h.context.location.origin+'/plugin/'+id+'/',
+      querySelectorAll:()=>links,documentElement:{getBoundingClientRect(){},removeAttribute(){}}
+    };
+    frame.dispatchEvent('load');
+    return links;
+  }
+  const busy=()=>host.getAttribute('aria-busy');
+  api.open('one');
+  const old=load('one');
+  old[0].dispatchEvent('load');
+  await new Promise(setImmediate);
+  assert.equal(busy(),'true'); assert.equal(paint.length,0);
+  api.open('two');
+  const fresh=load('two');
+  old[1].dispatchEvent('load');
+  await new Promise(setImmediate);
+  assert.equal(paint.length,0);
+  fresh[0].dispatchEvent('load');fresh[1].dispatchEvent('load');
+  await new Promise(setImmediate);
+  paint.shift()();assert.equal(busy(),'true');
+  paint.shift()();assert.equal(busy(),'false');
+  api.openTab('gen');api.open('two');
+  assert.equal(busy(),'false');
+  api.open('one');
+  load('one')[0].dispatchEvent('error');
+  await new Promise(setImmediate);
+  assert.equal(host.classList.contains('panel-failed'),true);
+  h.get('panelRetry').click();
+  assert.equal(busy(),'true');
+  assert.equal(host.classList.contains('panel-failed'),false);
 });

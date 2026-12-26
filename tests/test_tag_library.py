@@ -50,7 +50,7 @@ import server  # noqa: E402
 CONTEXTS = {c.plugin_id: c for c in plugins.discover()}
 CTX = CONTEXTS["tag_library"]
 SERVICE = CTX.tag_library_service
-from agentbridge_plugin_tag_library.tag_library_core import anima, db as dbmod, decisions, importers, query, taxonomy, text  # noqa: E402
+from agentbridge_plugin_tag_library.tag_library_core import anima, db as dbmod, decisions, hf_tags, importers, query, taxonomy, text  # noqa: E402
 from agentbridge_plugin_tag_library.tag_library_core.errors import TagLibraryError, respond_data  # noqa: E402
 from agentbridge_plugin_tag_library.tag_library_core.service import TagLibraryService  # noqa: E402
 TAG_ROUTES = {(method, path): handler for method, path, handler in plugins.all_routes()
@@ -864,6 +864,73 @@ class ImportTests(Base):
         self.assertIsNone(self.svc.active_job_id)
         anima_result = self.svc.import_text({"text": anima_text, "format": "anima-pools", "dry_run": False})
         self.assertTrue(anima_result["applied"])
+
+
+class HfTagsTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.svc.imports_dir.mkdir(parents=True)
+        self.path = self.svc.imports_dir / "snapshot.sqlite"
+        with contextlib.closing(sqlite3.connect(self.path)) as conn:
+            conn.execute("CREATE TABLE tags(id INTEGER PRIMARY KEY,name TEXT,category INTEGER,post_count INTEGER)")
+            conn.executemany("INSERT INTO tags VALUES(?,?,?,?)", [(1,"old",1,25),(2,"new_artist",1,42)])
+            conn.commit()
+        raw = self.path.read_bytes()
+        fixture = patch.multiple(hf_tags, SIZE=len(raw), SHA256=hashlib.sha256(raw).hexdigest(), TOTAL=2)
+        fixture.start()
+        self.addCleanup(fixture.stop)
+        self.apply_snapshot([dict(id=2,name="old",category=4,post_count=5)])
+
+    def test_merge_keeps_existing_and_repeating_is_safe(self):
+        for added in (1, 0):
+            job = hf_tags.start(self.svc, {"path":str(self.path)})
+            result = wait_job(self.svc, job["job_id"])
+            self.assertEqual(result["status"], "done", result)
+            self.assertEqual(result["result"]["new_tags"], added)
+        self.assertEqual(self.svc.status()["total_tags"], 2)
+        self.assertTrue(self.svc.status()["hf_ready"])
+        self.assertEqual(self.svc.cli_search("old")["items"][0]["category"], 4)
+        st, _, env, _ = parse_response(call_route("GET","search",q={"category":"1","query":"new"}))
+        self.assertEqual(st, 200)
+        self.assertEqual(env["data"]["items"][0]["name"], "new_artist")
+
+    def test_cancel_with_unread_rows_releases_snapshot_on_windows(self):
+        with contextlib.closing(sqlite3.connect(self.path)) as conn:
+            conn.executemany("INSERT INTO tags VALUES(?,?,?,?)",
+                             ((i, f"artist_{i}", 1, 0) for i in range(3, 6001)))
+            conn.commit()
+        raw = self.path.read_bytes()
+        progress = self.svc._job_progress
+
+        def cancel_writing(job, phase, processed, total):
+            progress(job, phase, processed, total)
+            if phase == "writing" and processed < total:
+                self.svc.cancel_job(job["id"])
+
+        with patch.multiple(hf_tags, SIZE=len(raw), SHA256=hashlib.sha256(raw).hexdigest(), TOTAL=6000), \
+                patch.object(self.svc, "_job_progress", cancel_writing):
+            job = hf_tags.start(self.svc, {"path": str(self.path)})
+            result = wait_job(self.svc, job["job_id"])
+        self.assertEqual(result["status"], "cancelled", result)
+        self.assertEqual(self.svc.status()["total_tags"], 1)
+        self.assertFalse(self.svc.status()["hf_ready"])
+        self.assertFalse(list(self.home.glob("anima-*")))
+
+    def test_bad_digest_cancel_and_access(self):
+        for extra in (dict(role="viewer"), dict(remote="203.0.113.20")):
+            self.assertEqual(call_route("POST","anima-tags",**extra)[0], 403)
+        for body in ({"url":"https://example.org"}, {"proxy_port": -1}):
+            self.assertEqual(call_route("POST","anima-tags",body=body)[0], 400)
+        with self.assertRaises(TagLibraryError):
+            hf_tags._checked_url("https://other.example.org/tags.sqlite")
+        with patch.object(hf_tags, "SHA256", "0"*64):
+            job = hf_tags.start(self.svc, {"path":str(self.path)})
+            self.assertEqual(wait_job(self.svc, job["job_id"])["status"], "error")
+        with patch.object(dbmod, "rebuild_fts", side_effect=importers.CancelledError()):
+            job = hf_tags.start(self.svc, {"path":str(self.path)})
+            self.assertEqual(wait_job(self.svc, job["job_id"])["status"], "cancelled")
+        self.assertEqual(self.svc.status()["total_tags"], 1)
+        self.assertFalse(self.svc.status()["hf_ready"])
 
 
 class AnimaTests(Base):

@@ -30,6 +30,18 @@ def api_workflows(web, q):
         d = registry.describe(spec, full=True)
         try:
             graph = registry.load_graph(spec)
+            from agentbridge.services.lora import studio_fields
+            declared = [f for f in d['fields'] if f['type'] == 'loras']
+            if not declared or all(f.get('lora_draft_error') for f in declared):
+                generated = []
+                if registry.variants(spec):
+                    for mode in registry.variants(spec):
+                        branch = registry.load_graph(spec, {spec['variant_field']:mode})
+                        generated.extend(studio_fields(branch, mode))
+                else:
+                    generated = studio_fields(graph)
+                if generated:
+                    d['fields'] = [f for f in d['fields'] if f not in declared] + generated
             wants: list[tuple[dict, str, str]] = []
             classes: list[str] = []
             for f in d["fields"]:

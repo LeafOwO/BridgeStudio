@@ -23,6 +23,9 @@ pools/
 *.gguf
 *.ckpt
 *.png
+!/docs/images/studio.png
+!/docs/images/composition.png
+!/docs/images/storyboard.png
 *.webp
 *.jpeg
 *.jpg

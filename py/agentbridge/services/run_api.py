@@ -189,9 +189,16 @@ def prepare_submission(workflow: str, params: dict, *, dry_run: bool = False,
     spec = registry.get(workflow)
     if not isinstance(params, dict):
         raise CliError(E_BAD_PARAM, "params 必须是 JSON 对象")
+    from . import lora
+    dynamic = any(str(key).startswith(lora.STUDIO_PREFIX) for key in params)
+    if dynamic:
+        graph = registry.load_graph(spec, params)
+        variant = registry.variant_id(spec, params)
+        extras = lora.studio_fields(graph, variant)
+        spec = dict(spec, fields=[*spec['fields'], *extras])
     registry.validate_param_shape(spec, params)
-
-    graph = registry.load_graph(spec, params)
+    if not dynamic:
+        graph = registry.load_graph(spec, params)
     # defaults 里也可能写了 image 路径：一起过一遍落图，否则它会被原样写进节点
     merged = {**(spec.get("defaults") or {}), **params}
     effective_remote = _effective_remote(remote)
@@ -199,6 +206,8 @@ def prepare_submission(workflow: str, params: dict, *, dry_run: bool = False,
         validate_remote_images(spec, params, effective_remote)
     staged = _stage_images(spec, merged, dry=bool(dry_run), remote=effective_remote)
     graph = registry.apply_values(graph, spec, staged)
+    if dynamic:
+        graph = lora.insert_studio_loras(graph, staged, variant)
     # 对外只报用户真正传的参数，不把整份 defaults 回显
     user_params = {k: v for k, v in staged.items() if k in params}
 

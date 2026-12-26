@@ -24,8 +24,16 @@
       const url = new URL(doc.URL);
       const match = /^\/plugin\/([A-Za-z0-9][A-Za-z0-9_.-]{0,39})\//.exec(url.pathname);
       if (!match || url.origin !== location.origin || url.pathname !== expected) return false;
+      if (!doc.documentElement.dataset.bridgePanel && frame.parentElement?.getAttribute('aria-busy') === 'true') {
+        doc.documentElement.dataset.panelPreparing = 'true';
+      }
       doc.documentElement.dataset.bridgePanel = match[1];
       doc.documentElement.dataset.theme = theme;
+      if (root.dataset.expert) doc.documentElement.dataset.expert = root.dataset.expert;
+      if (root.dataset.motion) doc.documentElement.dataset.motion = root.dataset.motion;
+      if (match[1] === 'toolflow') {
+        for (const element of doc.querySelectorAll('.developer-tool')) element.hidden = root.dataset.expert !== 'on';
+      }
       for (const file of ['theme', 'theme-panel']) {
         if (doc.head.querySelector(`link[data-bridge-style="${file}"]`)) continue;
         const link = doc.createElement('link');

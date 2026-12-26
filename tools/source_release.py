@@ -10,17 +10,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGINS = ('agent_gateway annotations batch civitai_hub extractor gallery hello image intake lora lora_hub meta models preset prompt '
-           'previz qqcollect qqinbox queue run setup status studio style tag_library toolflow viewer web workflow').split()
+           'creative_studio previz qqcollect qqinbox queue run setup status studio style tag_library toolflow viewer web workflow').split()
 GROUPS = {
+    'plugins/creative_studio': 'README.md workspace.py assistant.py jobs.py vision.py',
+    'plugins/creative_studio/static': 'index.html studio.css model.js canvas.js app.js assistant.js library.js',
     '.github/workflows': 'offline.yml',
     '': '.gitignore .gitattributes LICENSE 00-使用与维护手册.html 01-给AI的操作与维护指南.txt README.md CHANGELOG.md FOR_AI.md SECURITY.md THIRD_PARTY.md requirements.txt pyproject.toml 启动面板.cmd',
     'bin': 'agent.cmd comfyctl.cmd comfyctl-web.cmd galleryctl.cmd promptctl.cmd upgrade.cmd 允许手机访问.cmd',
     'docs': 'README.md quickstart.md user.md features.md maintenance.md troubleshooting.md agent-gateway.md plugin-dev.md workers.md release.md upgrade.md ai-upgrade.md previz.md plugin-management.md workflow-adaptation.md',
     'py': 'main.py',
     'py/agentbridge': '__init__.py capabilities_builtin.py cli.py comfy.py comfy_media.py web_access.py plugin_catalog.py config.py filelock.py output.py pathsafe.py plugins.py sqlite_util.py win_dpapi.py media_meta.py worker.py worker_child.py registry.py workflow_store.py ws.py tray.py node_catalog.py',
-    'py/agentbridge/services': '__init__.py applog.py batch.py gallery.py image.py lora.py meta.py models.py nodes.py presets.py progress.py prompt.py queue.py queue_memory.py run.py run_api.py setup.py workflow_fields.py status.py studio.py update.py web.py workflow.py',
+    'py/agentbridge/services': '__init__.py applog.py batch.py comfy_log.py gallery.py image.py lora.py meta.py models.py nodes.py presets.py progress.py prompt.py queue.py queue_memory.py run.py run_api.py setup.py workflow_fields.py status.py studio.py update.py web.py workflow.py',
     'web': 'server.py',
-    'web/static': 'index.html plugin-manage.js theme.css theme-panel.css theme.js jobs.css studio.css desk.css desk.js panel.css panel.js bridge-sdk.js core.js app.js gallery.js jobs.js presets-lora.js settings.js setup.js status.js shelf-keys.js workflow.js media-shelf.js media-shelf.css shelf-reroll.js shelf-reroll.css shelf-library.js shelf-library.css shelf-drag.js',
+    'web/static': 'index.html plugin-manage.js theme.css theme-panel.css theme.js jobs.css studio.css desk.css desk.js composer.css composer.js shell.js shell.css panel.css panel.js bridge-sdk.js core.js app.js gallery.js jobs.js presets-lora.js settings.js setup.js status.js shelf-keys.js workflow.js media-shelf.js media-shelf.css shelf-reroll.js shelf-reroll.css shelf-library.js shelf-library.css shelf-drag.js',
     'workflows/_builtin': 'moss.json moss.api.json anima.json anima.api.json krea2.json krea2.api.json mimi_moss_k2.json mimi_moss_k2.api.json mimi_moss_k2.moss.api.json mimi_moss_k2.k2.api.json mimi_moss_k2_native.json mimi_moss_k2_native.api.json mimi_moss_k2_native.moss.api.json mimi_moss_k2_native.k2.api.json',
     'companions/desktop': 'Desktop.cs Service.cs Removal.cs RemovalFiles.cs RemovalPlan.cs build_removal.py app.manifest app.config build.py desktop_host.py README.md',
     'plugins/annotations': 'store.py translate.py',
@@ -28,7 +30,7 @@ GROUPS = {
     'plugins/workflow': 'web_api.py',
     'plugins/run': 'web_api.py',
     'plugins/queue': 'web_api.py',
-    'plugins/gallery': 'web_api.py shelf.py folders.py metadata.py reroll.py reroll_map.py',
+    'plugins/gallery': 'web_api.py shelf.py folders.py sharing.py metadata.py reroll.py reroll_map.py',
     'plugins/image': 'web_api.py',
     'plugins/models': 'web_api.py',
     'plugins/preset': 'web_api.py',
@@ -38,7 +40,7 @@ GROUPS = {
     'plugins/civitai_hub': 'assets.py buzz.py client.py daily.py generate.py generate_mapping.py generate_preflight.py media.py normalize.py plugin.py README.md',
     'plugins/civitai_hub/static': 'index.html app.css app.js',
     'plugins/setup': 'web_api.py',
-    'plugins/status': 'launcher.py',
+    'plugins/status': 'launcher.py metrics.py',
     'plugins/hello': 'README.md',
     'plugins/hello/wordstats': 'manifest.json plugin.py',
     'plugins/qqinbox': 'inbox.py receiver.py README.md',
@@ -60,7 +62,7 @@ GROUPS = {
     'plugins/qqcollect/qqcollect_core': '__init__.py config.py store.py qce.py textscan.py service.py integration.py thumbs.py groupfiles.py file_jobs.py transfers.py',
     'plugins/qqcollect/static': 'index.html app.css app.js logic.js',
     'plugins/tag_library': 'README.md',
-    'plugins/tag_library/tag_library_core': '__init__.py errors.py taxonomy.py text.py db.py query.py decisions.py importers.py anima.py service.py',
+    'plugins/tag_library/tag_library_core': '__init__.py errors.py taxonomy.py text.py db.py query.py decisions.py importers.py anima.py hf_tags.py service.py',
     'plugins/tag_library/data': 'taxonomy.json static_tag_data.seed.json general_card_registry.seed.json',
     'plugins/tag_library/static': 'index.html app.css logic.js app.js',
     'plugins/intake/static': 'index.html app.css app.js app-core.js app-ingest.js app-styles.js app-gen.js app-gallery.js app-manage.js logic.js',
@@ -74,6 +76,12 @@ GROUPS = {
     'plugins/civitai_hub/tests': 'test_assets_link.py test_buzz.py test_client.py test_daily.py test_generate.py test_http.py test_media.py test_proxy.py',
 }
 GROUPS['tests'] += ' test_group_files.py test_release_privacy.py'
+GROUPS['tests'] += ' test_creative_studio.py creative.test.cjs'
+GROUPS['web/static'] += ' creative-bridge.js workspaces.js workspaces.css'
+GROUPS['plugins/creative_studio/static'] += ' studio-tools.js studio-ui.css icons.js'
+GROUPS['plugins/creative_studio'] += ' LUCIDE-LICENSE.txt'
+GROUPS['docs/images'] = 'studio.png composition.png storyboard.png'
+GROUPS['docs'] += ' screenshots.json'
 
 
 def collect() -> dict[str, bytes]:
@@ -110,7 +118,13 @@ PRIVATE = {
 
 def audit(files):
     issues = []
+    approved = json.loads(files.get('docs/screenshots.json', b'{}'))
     for rel, data in files.items():
+        if rel.startswith('docs/images/') and rel.endswith('.png'):
+            if (not data.startswith(b'\x89PNG\r\n\x1a\n') or len(data)>3*1024*1024
+                    or hashlib.sha256(data).hexdigest()!=approved.get(rel)):
+                raise ValueError('Screenshot must be reviewed: '+rel)
+            continue
         text = data.decode('utf-8-sig')
         if rel.endswith('.py'):
             compile(text, rel, 'exec')

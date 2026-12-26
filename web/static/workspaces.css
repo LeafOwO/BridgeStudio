@@ -1,0 +1,50 @@
+#app .brand,#app .navGroup{letter-spacing:0}
+nav.organized>button,nav.organized>.navGroup,#app:has(nav.organized) #mobilePanels{display:none}
+.toolDirectory{width:100%;min-height:0;flex:1;display:flex;flex-direction:column;gap:16px}
+.toolList{min-height:0;overflow:auto;scrollbar-width:thin;display:flex;flex-direction:column;gap:4px;padding:3px}
+.toolSearch[type=search]{width:100%;min-height:36px;border-radius:7px;font-size:13px;flex-shrink:0}
+.toolDock{display:none}
+nav .toolHeading,nav .toolEntry{border:0;width:100%;border-radius:7px;min-height:39px;font-size:14px;letter-spacing:0}
+nav .toolHeading{color:var(--fg);font-weight:600;gap:11px}
+nav .toolHeading .ico{width:18px;height:18px}
+nav .toolHeading.selected{color:var(--accent)}
+.disclose{margin-left:auto;font-weight:400;font-size:19px;line-height:16px;color:var(--dim)}
+nav .toolEntry{padding:7px 9px 7px 43px;min-height:36px;font-size:13px}
+nav .toolEntry:before{content:"";background:var(--line);width:1px;position:absolute;left:21px;inset-block:-2px}
+nav .toolEntry.chosen{color:var(--accent);font-weight:650;background:var(--accent-soft)}
+nav .toolEntry.chosen:before{background:var(--accent);width:3px;height:14px;top:11px;left:20px;border-radius:2px}
+.toolEmpty{padding:15px;color:var(--dim);font-size:13px}
+#app:has(nav.organized) .panel-host:has(iframe[data-panel-url="/plugin/creative_studio/"]){padding:0}
+iframe[data-panel-url="/plugin/creative_studio/"]{border-radius:0;border:none}
+@media(max-width:760px){
+  nav.organized{position:relative;display:block;z-index:18}
+  .toolDock{display:flex;align-items:center;justify-content:space-around}
+  .toolDock .dockButton{flex:1;min-width:0;font-size:12px}
+  .dockButton.selected{color:var(--accent);background:var(--accent-soft)}
+  nav.organized .toolDirectory{display:none;position:absolute;bottom:100%;inset-inline:0;background:var(--panel);padding:12px 16px;max-height:66dvh;border-top:1px solid var(--line);box-shadow:0 -8px 20px #0001}
+  nav.organized.directoryOpen .toolDirectory{display:flex}
+  nav.organized .toolList button{flex-direction:row;justify-content:flex-start;text-align:left;min-height:40px}
+  nav.organized .toolHeading{padding-inline:12px}
+}
+
+.toolGroup {flex:none;min-width:0}
+.toolRegion {display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden}
+.toolEntries {min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:3px;transform:translateY(-7px)}
+.toolGroup.expanded .toolRegion {grid-template-rows:1fr;opacity:1;visibility:visible}
+.toolGroup.expanded .toolEntries {transform:translateY(0)}
+.toolHeading .disclose {display:grid;place-items:center;width:18px;height:18px;transform-origin:center}
+.toolGroup.expanded .disclose {transform:rotate(90deg)}
+.toolEntries .toolEntry:focus-visible {outline-offset:-2px}
+
+ :root[data-motion=on] .toolRegion {transition:grid-template-rows 360ms cubic-bezier(.28,.12,.24,1),opacity 185ms ease,visibility 0s linear 360ms}
+ :root[data-motion=on] .toolGroup.expanded .toolRegion {transition-delay:0s,45ms,0s}
+ :root[data-motion=on] .toolEntries {transition:transform 360ms cubic-bezier(.28,.12,.24,1)}
+ :root[data-motion=on] .disclose {transition:transform 320ms cubic-bezier(.28,.12,.24,1)}
+ :root[data-motion=on] .toolEntries .toolEntry {animation:none}
+@media(max-width:760px){
+ nav.organized .toolDirectory {display:flex;visibility:hidden;transform:translateY(16px);opacity:0;pointer-events:none}
+ nav.organized.directoryOpen .toolDirectory {visibility:visible;transform:translateY(0);opacity:1;pointer-events:auto}
+ 
+  :root[data-motion=on] nav.organized .toolDirectory {transition:transform 320ms var(--ease),opacity .18s ease,visibility 0s linear .32s}
+  :root[data-motion=on] nav.organized.directoryOpen .toolDirectory {transition-delay:0s}
+}

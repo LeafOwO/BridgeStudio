@@ -263,6 +263,12 @@ def _conditioning(nodes, ref, role):
         kind, inputs = nodes[nid]
         if 'conditioningzeroout' in kind:
             return None
+        for key in ('layout_json', 'prompt_json', 'json_prompt', 'bbox_prompt', 'bbox_json', 'layout', 'moss_prompt', role, 'text', 'prompt', 'value', 'string'):
+            raw = inputs.get(key)
+            if isinstance(raw, dict):
+                raw = json.dumps(raw, ensure_ascii=False)
+            if isinstance(raw, str) and raw.lstrip().startswith(('{', '[')):
+                return _text(raw) or None
         keys = [role, 'text', 'prompt', 'caption', 'value', 'string', 'text_g', 'text_l',
                 'clip_l', 'clip_g', 't5xxl', 'conditioning', 'conditioning_1', 'conditioning_2']
         sep = ' '
@@ -287,6 +293,65 @@ def _conditioning(nodes, ref, role):
     return visit(ref, 0)
 
 
+def _stack_entries(inputs):
+    """Read structured loader slots only. Never infer an enabled Zml item from its name."""
+    def unwrap(v):
+        return v.get("__value__", v) if isinstance(v, dict) else v
+
+    def pick(row, *keys):
+        return next((unwrap(row[k]) for k in keys if k in row and unwrap(row[k]) is not None), None)
+
+    def visit(value, depth=0):
+        value = unwrap(value)
+        if depth > 8:
+            return
+        if isinstance(value, list):
+            for v in value:
+                yield from visit(v, depth + 1)
+        elif isinstance(value, dict):
+            if any(k in value for k in ("item_type", "lora", "name", "lora_name", "file_name", "filename", "path")):
+                yield value
+            else:
+                for v in value.values():
+                    yield from visit(v, depth + 1)
+
+    for key, val in inputs.items():
+        strict = key == "lora_loader_data"
+        slot = re.fullmatch(r"lora_?\d+", key, re.I)
+        if not (strict or slot or key in ("loras", "lora_stack", "lora_list", "lora_data")):
+            continue
+        raw = unwrap(val)
+        if isinstance(raw, str):
+            if len(raw) > 4 * 1024 * 1024:
+                continue
+            try:
+                raw = json.loads(raw)
+            except (ValueError, RecursionError):
+                continue
+        if isinstance(raw, dict):
+            raw = raw.get("entries", raw.get("loras", raw))
+        for row in visit(raw):
+            if strict and (row.get("item_type") != "lora" or row.get("enabled") is not True):
+                continue
+            if row.get("item_type", "lora") != "lora" or any(
+                    str(unwrap(row.get(k, True))).lower() in ("false", "0", "no", "off", "") for k in ("enabled", "on", "active")):
+                continue
+            name = pick(row, "lora_name", "lora", "name", "filename", "file_name", "path")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            mw = pick(row, "weight", "model_weight", "strength", "strength_model", "model_strength", "lora_weight", "stength")
+            cw = pick(row, "clip_weight", "clipStrength", "strength_clip", "clip_strength", "strengthTwo")
+            yield name.strip(), mw if mw is not None else 1.0, cw, "lora_manager" if key == "loras" else key
+
+
+def _stack(inputs):
+    for name, mw, cw, origin in _stack_entries(inputs):
+        weight = _number(mw)
+        clip = weight if cw is None else _number(cw)
+        if _basename(name) and weight is not None and clip is not None:
+            yield dict(name=_basename(name), model_weight=weight, clip_weight=clip, origin=origin)
+
+
 def _model(nodes, ref):
     model, loras, seen = '', [], set()
     nid = _link(ref)
@@ -303,6 +368,7 @@ def _model(nodes, ref):
                     if weight is not None:
                         item[key] = weight
                 loras.append(item)
+        loras.extend(reversed(list(_stack(inputs))[:max(0, 32 - len(loras))]))
         nid = _link(inputs.get('model'))
     return model, loras[::-1]
 
@@ -346,6 +412,29 @@ def _comfy(obj, *, details=False):
     return None
 
 
+def _swarmui_loras(raw):
+    """SwarmUI 的 loras 字段："name:w1:w2, name:w, name"。"""
+    if not isinstance(raw, str):
+        return []
+    out = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        fields = part.split(":")
+        weights: list[str] = []
+        while len(fields) > 1 and len(weights) < 2 and re.fullmatch(r"\s*[-+]?\d*\.?\d+\s*", fields[-1]):
+            weights.insert(0, fields.pop())
+        name = ":".join(fields).strip()
+        if not name:
+            continue
+        model_weight = _number(weights[0]) if weights else 1.0
+        clip_weight = _number(weights[1]) if len(weights) > 1 else model_weight
+        out.append({"name": name, "model_weight": model_weight, "clip_weight": clip_weight,
+                    "origin": "swarmui"})
+    return out
+
+
 def _parse(fields, png, *, details=False):
     if png and any(_text(fields.get(k), 128).casefold() == 'novelai' for k in ('software', 'source')):
         return _novelai(fields)
@@ -355,6 +444,11 @@ def _parse(fields, png, *, details=False):
         obj = _object(value)
         if not obj:
             continue
+        p = obj.get("sui_image_params")
+        if isinstance(p, dict):
+            settings = _settings({**p, "cfg": p.get("cfgscale", p.get("cfg")), "sampler_name": p.get("sampler")})
+            return _result("swarmui", p.get("prompt"), p.get("negativeprompt") or p.get("negative_prompt"),
+                           settings, _basename(p.get("model")), _swarmui_loras(p.get("loras"))[:32])
         for graph in (obj, _object(obj.get('prompt')), _object(obj.get('workflow'))):
             if graph:
                 result = _comfy(graph, details=details)
@@ -462,7 +556,9 @@ def _extra_comfy(nodes, parsed):
         kind, inputs = nodes[nid]
         if 'lora' in kind:
             items = []
-            if 'loras' in inputs:
+            if 'lora_loader_data' in inputs or any(k in inputs for k in ('lora_stack', 'lora_list', 'lora_data')) or 'power lora' in kind:
+                items.extend(_stack(inputs))
+            elif 'loras' in inputs:
                 raw = inputs['loras']
                 if isinstance(raw, dict):
                     raw = raw.get('__value__', raw.get('loras'))

@@ -76,7 +76,7 @@ test('default bindings are numpad arrows and Delete, labels are readable, other 
   const h = harness(), api = h.api;
   assert.deepEqual({...api.keys()}, {
     prev: 'Numpad4', next: 'Numpad6', zoomIn: 'Numpad8', zoomOut: 'Numpad2',
-    favorite: '', delete: 'Delete', zoomReset: '', close: '',
+    favorite: '', delete: 'Delete', zoomReset: 'Digit0', fullscreen: 'KeyG', close: '',
   });
   assert.equal(api.label('Numpad4'), '小键盘 ←');
   assert.equal(api.label('Numpad6'), '小键盘 →');
@@ -92,7 +92,9 @@ test('default bindings are numpad arrows and Delete, labels are readable, other 
   assert.equal(api.actionForEvent({code: 'Delete', key: 'Delete'}), 'delete');
   assert.equal(api.actionForEvent({code: 'Numpad4', ctrlKey: true}), '');
   assert.equal(api.actionForEvent({key: 'Numpad2'}), 'zoomOut');
-  assert.equal(api.actionForEvent({code: 'KeyF'}), '');
+  assert.equal(api.actionForEvent({code: 'KeyG'}), 'fullscreen');
+  assert.equal(api.actionForEvent({code:'ArrowRight'}), 'next');
+  assert.equal(api.actionForEvent({code:'ArrowDown'}), 'zoomOut');
 });
 
 test('custom bindings validate, persist, conflict-check and reset cleanly', () => {
@@ -106,7 +108,7 @@ test('custom bindings validate, persist, conflict-check and reset cleanly', () =
   assert.equal(events.length, 1);
   const conflict = api.setKey('zoomReset', 'KeyF');
   assert.equal(conflict.ok, false); assert.equal(conflict.reason, 'conflict'); assert.match(conflict.message, /收藏/);
-  assert.equal(api.keyFor('zoomReset'), '');
+  assert.equal(api.keyFor('zoomReset'), 'Digit0');
   assert.equal(api.setKey('close', 'Escape').reason, 'reserved');
   assert.equal(api.setKey('close', '').reason, 'invalid');
   assert.equal(api.clearKey('prev'), true);
@@ -121,7 +123,7 @@ test('custom bindings validate, persist, conflict-check and reset cleanly', () =
   const saved = harness(JSON.stringify({version: 1, keys: {favorite: 'KeyG', zoomReset: 'Delete', close: 'Bogus+', prev: 'Escape'}}));
   assert.equal(saved.api.keyFor('favorite'), 'KeyG');
   assert.equal(saved.api.keyFor('delete'), 'Delete');
-  assert.equal(saved.api.keyFor('zoomReset'), '');
+  assert.equal(saved.api.keyFor('zoomReset'), 'Digit0');
   assert.equal(saved.api.keyFor('prev'), 'Numpad4');
   const broken = harness('{bad json');
   assert.equal(broken.api.keyFor('prev'), 'Numpad4');
@@ -131,7 +133,7 @@ test('settings card renders rows, records keys, cancels capture and clears or re
   const h = harness(), api = h.api;
   const host = h.ids.galleryShortcutList, status = h.ids.shortcutStatus, reset = h.ids.shortcutReset;
   const rows = () => host.children;
-  assert.equal(rows().length, 8);
+  assert.equal(rows().length, 9);
   const rowFor = label => rows().find(row => row.children[0].children[0].textContent === label);
   const keyButton = label => rowFor(label).children[1];
   assert.equal(keyButton('上一张').textContent, '小键盘 ←');
@@ -156,14 +158,14 @@ test('settings card renders rows, records keys, cancels capture and clears or re
   keyButton('适应窗口').click();
   h.press({key: 'F', code: 'KeyF'});
   assert.match(status.textContent, /已用于/);
-  assert.equal(api.keyFor('zoomReset'), '');
+  assert.equal(api.keyFor('zoomReset'), 'Digit0');
   assert.equal(keyButton('适应窗口').textContent, '请按键…（Esc 取消）');
 
   // Esc cancels an active capture without changing bindings.
   h.press({key: 'Escape', code: 'Escape'});
-  assert.equal(api.keyFor('zoomReset'), '');
+  assert.equal(api.keyFor('zoomReset'), 'Digit0');
   assert.match(status.textContent, /已取消/);
-  assert.equal(keyButton('适应窗口').textContent, '未设置');
+  assert.equal(keyButton('适应窗口').textContent, '0');
 
   // Clicking elsewhere also cancels; Esc is reserved while recording.
   keyButton('关闭查看器').click();

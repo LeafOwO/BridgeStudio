@@ -93,18 +93,41 @@ def main() -> int:
 
     src_path = safe_file(args.src)
     dst_path = safe_file(args.dst)
-    ui = json.loads(src_path.read_text(encoding="utf-8"))
-    if "nodes" not in ui:
-        print("UI", file=sys.stderr)
+    try:
+        ui = json.loads(src_path.read_text(encoding="utf-8-sig"))
+    except (ValueError, RecursionError) as exc:
+        print(f"读取工作流失败，请检查 JSON 是否完整。{exc}", file=sys.stderr)
         return 2
-    info = fetch_object_info(args.comfy)
-    api = build(ui, info)
+    if not isinstance(ui, dict) or not isinstance(ui.get("nodes"), list):
+        from toolflow_core.format import validate_api, META_KEYS
+        try:
+            if isinstance(ui, dict) and isinstance(ui.get("prompt"), dict) and "class_type" not in ui["prompt"]:
+                ui = ui["prompt"]
+            if not isinstance(ui, dict):
+                raise ValueError("请选择 ComfyUI 的画布或 API 工作流 JSON")
+            validate_api(ui)
+            graph = {k: n for k, n in ui.items() if k not in META_KEYS and not k.startswith("_")}
+            dst_path.write_text(json.dumps(graph, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            return 0
+        except Exception as exc:
+            print(f"无法识别工作流。{exc}", file=sys.stderr)
+            return 2
+    if len(ui["nodes"]) > 10000 or len(ui.get("links") or []) > 30000:
+        print("工作流超过 10000 个节点或 30000 条连线，请拆分后导入", file=sys.stderr)
+        return 2
+    try:
+        info = fetch_object_info(args.comfy)
+    except (OSError, ValueError) as exc:
+        print(f"读取 ComfyUI /object_info 失败，请确认服务已启动并核对端口。{exc}", file=sys.stderr)
+        return 2
+    try:
+        api = build(ui, info)
+    except Exception as exc:
+        print(f"展开子图或映射节点失败。{exc}", file=sys.stderr)
+        return 2
     dst_path.parent.mkdir(parents=True, exist_ok=True)
-    dst_path.write_text(json.dumps(api, ensure_ascii=False, indent=2), encoding="utf-8")
+    dst_path.write_text(json.dumps(api, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"{dst_path}, total {len(api)} nodes")
-    for nid, n in api.items():
-        print(f"  {nid:>4} {n['class_type']:<28} title={n['_meta']['title']} "
-              f"inputs={list(n['inputs'].keys())}")
     return 0
 
 

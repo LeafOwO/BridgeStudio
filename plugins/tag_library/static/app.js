@@ -105,6 +105,7 @@ function copyText(text) {
 
 var S = {
   status: null,
+  category: '1', offset: 0, searchTimer: null,
   structure: null,
   anima: null,
   primaryKind: 'tag',
@@ -178,6 +179,10 @@ function renderTop() {
     sendTop.hidden = pickerMode() || !statusCanWrite();
     sendTop.disabled = !statusCanWrite() || S.selected.size === 0;
   }
+  var local = S.status.local_admin && statusCanWrite();
+  $('#hfPanel').hidden = !local;
+  setText('#hfState', S.status.hf_ready ? '已合并 · 3819f834' : '只补充缺少的标签');
+  if (local && S.status.hf_job && S.status.hf_job !== S.jobId) startJobPolling(S.status.hf_job, $('#hfMsg'));
   var panel = $('#pathPanel');
   if (panel) panel.hidden = !S.status.local_admin;
 }
@@ -186,6 +191,13 @@ function renderNav() {
   var tree = $('#navTree');
   if (!tree) return;
   clear(tree);
+  tree.appendChild(el('button', {
+    type: 'button', class: 'nav-item' + (S.primaryKind === 'catalog' ? ' active' : ''),
+    onclick: function () { openCatalog(); }
+  }, el('span', { text: '全库搜索' }), el('span', { class: 'nav-sub', text: S.status.hf_ready ? 'Anima' : '本地' })));
+  if (S.status.local_admin && statusCanWrite()) tree.appendChild(el('button', {
+    type: 'button', class: 'nav-item', text: 'Anima 在线标签库', onclick: openImportDialog
+  }));
   var groups = (S.structure && S.structure.groups) || [];
   groups.forEach(function (group) {
     tree.appendChild(el('div', { class: 'nav-group-title', text: group.group }));
@@ -201,10 +213,11 @@ function renderNav() {
   tree.appendChild(el('div', { class: 'nav-group-title', text: 'Anima 词库' }));
   var anima = S.anima;
   if (!anima || !anima.imported) {
+    if (!statusCanWrite()) return;
     tree.appendChild(el('button', {
       type: 'button', class: 'nav-item',
       onclick: function () { openImportDialog(); }
-    }, el('span', { text: 'Anima 词库（未导入）· 去导入' })));
+    }, el('span', { text: '衣橱预设 · 未导入' })));
   } else {
     (anima.sections || []).forEach(function (section) {
       var active = S.primaryKind === 'anima' && S.animaSection && S.animaSection.id === section.id;
@@ -220,6 +233,19 @@ function renderSubs() {
   var list = $('#subList');
   if (!list) return;
   clear(list);
+  if (S.primaryKind === 'catalog') {
+    setText('#subHeadTitle', '标签分类');
+    setText('#subNote', '');
+    var counts = S.status.by_category || {};
+    CATEGORIES.forEach(function (pair) {
+      var count = pair[0] ? counts[pair[0]] || 0 : S.status.total_tags;
+      list.appendChild(el('button', {
+        type:'button', class:'sub-item' + (pair[0] === S.category ? ' active' : ''),
+        onclick: function () { S.category = pair[0]; renderSubs(); loadCatalog(0); }
+      }, el('span',{text:pair[1]}), el('span',{class:'sub-query',text:count.toLocaleString()})));
+    });
+    return;
+  }
   var title = $('#subHeadTitle');
   var note = $('#subNote');
   if (S.primaryKind === 'anima' && S.animaSection) {
@@ -260,7 +286,66 @@ function cacheKeyFor(sub) {
   return [S.primary ? S.primary.id : '', sub.name || '', sub.taxonomyCategory || '', sub.query || ''].join('|');
 }
 
+var CATEGORIES = [['1','画师'],['4','角色'],['3','作品'],['0','通用'],['5','元标签'],['','全部']];
+
+function resetSearch(catalog) {
+  clearTimeout(S.searchTimer);
+  S.searchTerm = '';
+  $('#poolFilter').value = '';
+  $('#poolFilter').placeholder = catalog ? '搜索当前分类…' : '池内过滤…';
+  $('#poolFilter').maxLength = catalog ? 120 : 4096;
+  $('#subFilter').hidden = catalog;
+  $('#catalogPager').hidden = true;
+}
+
+async function openCatalog() {
+  stopReviewTimer();
+  S.primaryKind = 'catalog';
+  S.primary = S.activeSub = S.animaSection = null;
+  S.category = S.status.total_artists || !S.status.total_tags ? '1' : '';
+  resetSearch(true);
+  renderNav();
+  renderSubs();
+  await loadCatalog(0);
+}
+
+async function loadCatalog(offset) {
+  if (S.primaryKind !== 'catalog') return;
+  var gen = ++S.generation;
+  S.offset = Math.max(0, offset);
+  var group = CATEGORIES.find(function (pair) { return pair[0] === S.category; });
+  showNotice('');
+  setText('#mainTitle', group[1]);
+  setText('#mainScope', S.status.hf_ready ? '本地 · Anima' : '本地');
+  setText('#mainMeta', '查询中…');
+  $('#catalogPager').hidden = true;
+  $('#emptyState').hidden = true;
+  $('#gridSentinel').hidden = true;
+  S.rows = S.renderList = [];
+  clear($('#cardGrid'));
+  try {
+    var data = await api('search?' + new URLSearchParams({
+      category:S.category, query:S.searchTerm.trim().replace(/^@/,''), offset:String(S.offset)
+    }));
+    if (gen !== S.generation) return;
+    S.rows = data.items;
+    var count = data.total;
+    setText('#mainMeta', count.toLocaleString() + ' 条');
+    setText('#statusText','就绪');
+    $('#catalogPager').hidden = !count;
+    $('#catalogPrev').disabled = !S.offset;
+    $('#catalogNext').disabled = S.offset + data.limit >= count;
+    setText('#catalogPage', (1 + Math.floor(S.offset / data.limit)) + ' / ' + Math.ceil(count / data.limit));
+    renderCards();
+    updateStatusCounts(S.rows);
+    renderBadges(S.rows);
+  } catch (e) {
+    if (gen === S.generation) setServiceError(e);
+  }
+}
+
 async function selectPrimary(item) {
+  if (S.primaryKind === 'catalog') resetSearch(false);
   S.primaryKind = 'tag';
   S.primary = item;
   S.animaSection = null;
@@ -385,6 +470,7 @@ async function refreshRanking(primary, sub, gen) {
 }
 
 function selectAnimaSection(section) {
+  if (S.primaryKind === 'catalog') resetSearch(false);
   S.primaryKind = 'anima';
   S.animaSection = section;
   S.animaField = '__all__';
@@ -430,6 +516,7 @@ function animaOptions() {
 }
 
 function filteredRows() {
+  if (S.primaryKind === 'catalog') return S.rows;
   if (S.primaryKind === 'anima') return [];
   return L.filterPool(S.rows, S.searchTerm);
 }
@@ -453,7 +540,15 @@ function renderCards() {
   } else {
     S.renderList = filteredRows();
     if (!S.renderList.length) {
-      if (empty) { empty.hidden = false; empty.textContent = S.rows.length ? '没有匹配的标签' : '这个子分类暂无标签'; }
+      if (empty) {
+        empty.hidden = false;
+        empty.textContent = S.rows.length || S.searchTerm ? '没有匹配的标签' : '该分类暂无标签';
+        if (S.status && !S.status.total_tags) {
+          empty.textContent = '本地标签库为空';
+          if (statusCanWrite()) empty.appendChild(el('button', {class:'btn btn-primary',type:'button',
+            text:S.status.local_admin ? '导入 Anima 或本地词库' : '数据导入', onclick:openImportDialog}));
+        }
+      }
       if (sentinel) sentinel.hidden = true;
       return;
     }
@@ -546,7 +641,10 @@ function buildTagCard(tag) {
         toggleTagSelection(tag.name, !S.selected.has(key));
       }
     },
-    ondblclick: function () { copyText(tag.name).then(function () { toast('已复制：' + tag.name); }, function () { toast('复制失败'); }); }
+    ondblclick: function () {
+      var value = outputTag(tag);
+      copyText(value).then(function () { toast('已复制：' + value); }, function () { toast('复制失败'); });
+    }
   },
     top,
     el('div', { class: 'card-title', text: L.displayName(tag.name, tag.translated) }),
@@ -602,8 +700,13 @@ function buildAnimaCard(item) {
   return card;
 }
 
+function outputTag(tag) {
+  return S.primaryKind === 'catalog' && tag.category === 1 && $('#catalogAt').checked
+    ? '@' + tag.name.replace(/^@/, '') : tag.name;
+}
+
 function toggleTagSelection(name, checked) {
-  if (checked) S.selected.set(name, name);
+  if (checked) S.selected.set(name, outputTag(S.rows.find(function (t) { return t.name === name; }) || {name:name}));
   else S.selected.delete(name);
   syncSelectionUI();
 }
@@ -914,7 +1017,27 @@ function openImportDialog() {
   if (!statusCanWrite()) { toast('只读账号不能导入'); return; }
   var dialog = $('#importDialog');
   renderAnimaMeta();
-  if (dialog) dialog.showModal();
+  if (dialog) {
+    dialog.showModal();
+    dialog.querySelector('.dialog-body').scrollTop = 0;
+  }
+}
+
+async function importHf(offline) {
+  var msg = $('#hfMsg');
+  var body = {};
+  if (offline) body.path = $('#hfPath').value.trim();
+  else if ($('#hfPort').value) body.proxy_port = Number($('#hfPort').value);
+  if (S.jobId) { msg.textContent = '已有导入任务'; return; }
+  msg.textContent = '准备中…';
+  $('#hfFetch').disabled = $('#hfOffline').disabled = true;
+  try {
+    var data = await api('anima-tags', {body:body});
+    startJobPolling(data.job_id, msg);
+  } catch (e) {
+    msg.textContent = e.message || '启动失败';
+    $('#hfFetch').disabled = $('#hfOffline').disabled = false;
+  }
 }
 
 function closeDialogById(id) {
@@ -1049,13 +1172,19 @@ function clearAnimaSelection() {
 function stopJobTimer() {
   if (S.jobTimer) { clearTimeout(S.jobTimer); S.jobTimer = null; }
   S.jobId = null;
+  $('#hfFetch').disabled = $('#hfOffline').disabled = false;
 }
 
 function startJobPolling(jobId, msgNode) {
   stopJobTimer();
   S.jobId = jobId;
   var box = $('#jobBox');
-  if (box) box.hidden = false;
+  var hf = msgNode === $('#hfMsg');
+  if (box) {
+    msgNode.after(box);
+    box.hidden = false;
+  }
+  $('#hfFetch').disabled = $('#hfOffline').disabled = hf;
   function tick() {
     if (S.jobId !== jobId) return;
     api('jobs?id=' + encodeURIComponent(jobId)).then(function (job) {
@@ -1068,14 +1197,25 @@ function startJobPolling(jobId, msgNode) {
       }
       if (text) text.textContent = '任务 ' + job.kind + '：' + job.status + ' / ' + job.phase +
         ' ' + (job.processed || 0) + '/' + (job.total || 0);
+      if (hf && text) {
+        var phase = {downloading:'读取词库',writing:'合并',indexing:'建立索引'}[job.phase] || '准备中';
+        text.textContent = phase + (job.total > 1 ? ' ' + Math.floor(job.processed * 100 / job.total) + '%' : '…');
+      }
       if (job.status === 'done' || job.status === 'error' || job.status === 'cancelled') {
         stopJobTimer();
         if (box) box.hidden = true;
-        if (job.status === 'done') {
+        if (job.status === 'done' && hf) {
+          msgNode.textContent = '已合并，新增 ' + job.result.new_tags.toLocaleString() + ' 条';
+          toast(msgNode.textContent);
+          S.primaryKind = 'catalog';
+          closeDialogById('importDialog');
+          reloadAfterDataChange();
+        } else if (job.status === 'done') {
           if (msgNode) msgNode.textContent = formatStatsMessage(Object.assign({ applied: true, target: 'tags' }, job.result || {}));
           reloadAfterDataChange();
         } else if (job.status === 'error') {
           if (msgNode) msgNode.textContent = '任务失败：' + (job.error && job.error.message ? job.error.message : '未知错误');
+          if (hf) { $('#hfNetwork').open = true; toast(msgNode.textContent); }
         } else if (msgNode) {
           msgNode.textContent = '任务已取消';
         }
@@ -1122,7 +1262,9 @@ async function reloadAfterDataChange() {
     renderNav();
     renderAnimaMeta();
     renderSelectionBar();
-    if (S.primaryKind === 'anima') {
+    if (S.primaryKind === 'catalog') {
+      await openCatalog();
+    } else if (S.primaryKind === 'anima') {
       var sectionId = S.animaSection && S.animaSection.id;
       var found = S.anima && S.anima.imported && S.anima.sections.find(function (s) { return s.id === sectionId; });
       if (found) selectAnimaSection(found); else renderSubs();
@@ -1141,7 +1283,8 @@ function clearTagCache() {
   S.scope = null;
   S.generation++;
   stopReviewTimer();
-  if (S.primaryKind === 'anima') {
+  if (S.primaryKind === 'catalog') loadCatalog(0);
+  else if (S.primaryKind === 'anima') {
     renderCards();
     setText('#statusText', '已清除缓存');
   } else if (S.primary && S.activeSub) {
@@ -1172,6 +1315,10 @@ function bindEvents() {
     reloadAfterDataChange();
   });
   $('#btnImport').addEventListener('click', openImportDialog);
+  $('#hfFetch').addEventListener('click', function () { importHf(false); });
+  $('#hfOffline').addEventListener('click', function () { importHf(true); });
+  $('#catalogPrev').addEventListener('click', function () { loadCatalog(S.offset - 60); });
+  $('#catalogNext').addEventListener('click', function () { loadCatalog(S.offset + 60); });
   $('#btnSendTop').addEventListener('click', openSendDialog);
   $('#btnSendSel').addEventListener('click', openSendDialog);
   $('#btnPickSel').addEventListener('click', pickerSend);
@@ -1185,6 +1332,12 @@ function bindEvents() {
   $('#subFilter').addEventListener('input', function (ev) { S.subFilter = ev.target.value; renderSubs(); });
   $('#poolFilter').addEventListener('input', function (ev) {
     S.searchTerm = ev.target.value;
+    if (S.primaryKind === 'catalog') {
+      ++S.generation;
+      clearTimeout(S.searchTimer);
+      S.searchTimer = setTimeout(function () { loadCatalog(0); }, 230);
+      return;
+    }
     renderCards();
     if (S.primaryKind !== 'anima') {
       updateStatusCounts(filteredRows());
@@ -1233,11 +1386,7 @@ async function boot() {
     renderNav();
     renderAnimaMeta();
     renderSelectionBar();
-    var groups = (S.structure && S.structure.groups) || [];
-    var firstItem = null;
-    if (groups.length && groups[0].items && groups[0].items.length) firstItem = groups[0].items[0];
-    if (firstItem) await selectPrimary(firstItem);
-    else setText('#mainTitle', '词库为空');
+    await openCatalog();
   } catch (e) {
     var message = (e && e.message) || '加载失败';
     showNotice(message);

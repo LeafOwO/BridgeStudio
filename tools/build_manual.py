@@ -13,6 +13,7 @@ PAGES = [
     ('使用', 'start', '安装与首次登录', 'docs/quickstart.md'),
     ('使用', 'use', '从看图到生成', 'docs/user.md'),
     ('使用', 'features', '功能与插件速查', 'docs/features.md'),
+    ('使用', 'creative-studio', '创作工坊 B+', 'plugins/creative_studio/README.md'),
     ('使用', 'previz-guide', '构图预演（试验版）', 'docs/previz.md'),
     ('维护', 'care', '停机、备份与迁移', 'docs/maintenance.md'),
     ('维护', 'fix', '按症状排障', 'docs/troubleshooting.md'),

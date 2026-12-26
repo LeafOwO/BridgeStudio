@@ -171,3 +171,69 @@
   #shelfLightbox .ms-viewbar { padding-block:4px; }
   #tab-gal #shelfBulkBar { position:static; }
 }
+
+#settingsGroups {display:flex; flex-wrap:wrap; gap:5px; margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid var(--line)}
+#settingsGroups button[aria-pressed=true] {background:var(--accent-soft); color:var(--accent); border-color:var(--accent)}
+#tab-set .settings-away {display:none!important}
+#shelfLightboxStage {overflow:hidden; touch-action:none; user-select:none}
+#shelfLightboxStage img {cursor:grab}
+#shelfLightboxStage img:active {cursor:grabbing}
+#shelfLightbox.ms-full, #shelfLightbox.ms-compare {width:100%;height:100%;border:0;border-radius:0}
+#shelfLightbox:is(.ms-full,.ms-compare) .ms-view {grid-template-columns:1fr; grid-template-rows:auto minmax(0,1fr); grid-template-areas:'bar' 'stage'}
+#shelfLightbox:is(.ms-full,.ms-compare) #shelfDetailScroll, .ms-compare .ms-pager {display:none!important}
+#shelfLightbox.ms-full .ms-view {grid-template-rows:0 minmax(0,1fr)}
+#shelfLightbox.ms-full .ms-viewbar {position:absolute; inset:0 0 auto; z-index:5; background:color-mix(in srgb,var(--panel) 90%,transparent)}
+.ms-full .ms-viewbar:not(:hover):not(:focus-within), .ms-full #shelfZoom:not(:hover):not(:focus-within) {opacity:.12}
+#shelfLightboxStage .ms-pane {position:absolute;inset:0;overflow:hidden;background:repeating-conic-gradient(#323538 0 25%,#292c2e 0 50%) 50% / 20px 20px}
+#shelfLightboxStage.side .ms-pane:first-child {right:50%}
+#shelfLightboxStage.side .ms-pane:nth-child(2) {left:50%}
+.ms-wipe {position:absolute; top:0; bottom:0; width:3px; background:white; box-shadow:0 0 6px #0009; cursor:ew-resize}
+.ms-wipe::after {content:"↔";position:absolute;top:50%;left:-14px;line-height:32px;width:32px;text-align:center;border-radius:50%;background:white;color:#21262c}
+.ms-compare-name {position:absolute;top:8px;left:8px;max-width:45%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:5px 8px;background:#121619cf;color:#fff;border-radius:4px}
+.ms-pane:nth-child(2) .ms-compare-name {right:8px;left:auto}
+.ms-pair-tools {position:absolute;top:46px;left:50%;transform:translateX(-50%);width:max-content;max-width:96%;padding:4px;background:var(--panel);border-radius:6px}
+.ms-pair-tools input {width:min(32vw,210px)}
+#shelfZoom {z-index:3}
+.ms-frame:focus-visible {outline:3px solid var(--accent);outline-offset:-3px}
+body:has(#shelfLightbox[open]) {overflow:hidden}
+
+#shelfFolders {margin-block:10px;max-height:160px;overflow:auto}
+#shelfFolders button {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#shelfFolders .ms-child {border-color:var(--line);color:var(--fg)}
+.ms-json {margin:auto;align-self:center;overflow-wrap:anywhere;font-family:monospace}
+.ms-evidence {position:absolute;bottom:6px;left:6px;max-width:90%;background:#121820da;color:#fff;font-size:11px;padding:3px 6px;border-radius:4px;pointer-events:none}
+#shelfMeta[aria-pressed=true] {color:var(--accent);background:var(--accent-soft)}
+
+#shareBar {margin:10px 0; padding-top:10px;border-top:1px solid var(--line)}
+#shareBar label {display:flex;gap:7px;align-items:center;cursor:pointer}
+#shareBar input {width:32px;height:18px;appearance:none;outline-offset:3px;border-radius:12px;cursor:pointer;margin:0;background:var(--dim);border:0}
+#shareBar input:checked {background:var(--accent)}
+#shareBar input::before {display:block;content:"";width:14px;height:14px;margin:2px;background:white;border-radius:50%}
+#shareBar input:checked::before {transform:translateX(14px)}
+#shareProgress {font-size:13px;overflow-wrap:anywhere;color:var(--dim)}
+#shareGrid {display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:8px;max-height:36vh;overflow:auto;margin:8px 0}
+#shareGrid .ms-share-card {position:relative;min-width:0}
+#shareGrid button.ms-frame {display:block;position:relative;width:100%;aspect-ratio:1;padding:0;overflow:hidden}
+#shareGrid img {width:100%;height:100%;object-fit:contain}
+#shareGrid input {position:absolute;top:6px;left:6px;width:16px;height:16px;z-index:1}
+
+#loraMini .loraitem {flex-wrap:wrap;gap:6px}
+#loraMini .nm {flex-basis:100px}
+.lm-cover {width:46px;height:54px;object-fit:cover;border-radius:5px;background:var(--field);color:var(--dim);font-size:11px;display:grid;place-items:center}
+.lm-sliders {display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;width:100%}
+.lm-sliders label {display:flex;gap:8px;align-items:center;font-size:12px}
+.lm-sliders input {flex:1;padding:0;min-width:0}
+
+#comfyLogs .row {flex-wrap:wrap;margin:10px 0}
+#comfyLogs :is(textarea,select,input,pre) {min-width:0;max-width:100%}
+#comfyLogs textarea {width:100%}
+#comfyText,#logExcerpt,#logReply {font:13px/1.6 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+#comfyLogs summary {cursor:pointer;font-weight:600}
+
+#tab-gal #shelfFamily {width:auto;flex:0 1 120px}
+#shelfFolders:has(>button:only-child) {display:none}
+@media(max-width:600px) {
+  header .themeControl #toolbarTheme {opacity:0;position:absolute;inset:0;width:100%;height:100%}
+  header .themeControl {position:relative}
+  #tab-gal #shelfFamily {flex:1 1 110px}
+}

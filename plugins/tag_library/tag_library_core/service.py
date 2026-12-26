@@ -17,7 +17,7 @@ from agentbridge import config, plugins, sqlite_util
 from agentbridge.filelock import FileLock
 from agentbridge.output import CliError
 
-from . import anima, db as dbmod, decisions, importers, query, taxonomy
+from . import anima, db as dbmod, decisions, hf_tags, importers, query, taxonomy
 from .errors import TagLibraryError
 from .text import normalize_tag_list, safe_basename, trim_shared
 
@@ -347,6 +347,7 @@ class TagLibraryService:
             by_category = {}
             for row in conn.execute("SELECT category, COUNT(*) FROM tags GROUP BY category").fetchall():
                 by_category[str(row[0])] = int(row[1] or 0)
+            hf_ready = dbmod.read_metadata(conn, hf_tags.META) == hf_tags.REVISION
             seed_raw = dbmod.read_metadata(conn, dbmod.SEED_VERSION_KEY)
             try:
                 seed_version = int(seed_raw) if seed_raw is not None else None
@@ -378,7 +379,14 @@ class TagLibraryService:
             "can_write": self.ctx.can_write(),
             "local_admin": role == "admin" and self.ctx.is_loopback(),
             "anima_imported": anima_imported,
+            "hf_ready": hf_ready,
+            "hf_job": self._current_hf_job() if role == "admin" and self.ctx.is_loopback() else None,
         }
+
+    def _current_hf_job(self):
+        with self._job_lock:
+            job = self._jobs.get(self.active_job_id)
+            return job["id"] if job and job["kind"] == "hf_tags" else None
 
     def structure(self) -> dict:
         with self._read_conn() as conn:

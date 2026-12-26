@@ -1958,6 +1958,19 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 self._send(err("bad_param", "请求体必须是 JSON 对象"))
                 return
+        if parsed.path == '/api/service/exit':
+            host = loopback_host_header(self.headers, self.server.server_address[1])
+            if (_req.role != 'admin' or not plugins.is_loopback(self.client_address[0])
+                    or not host or is_proxied_headers(self.headers) or 'Authorization' in self.headers
+                    or self.headers.get_all('Origin', []) != ['http://' + host]
+                    or self.headers.get_all('Sec-Fetch-Site', []) not in ([], ['same-origin'])
+                    or not loopback_origin_ok(self.headers, host, 'POST')
+                    or body != {'confirm': 'exit-bridge-studio'}):
+                self._send(err('forbidden', '仅限本机管理员确认退出。', status=403))
+                return
+            self._send(ok({'stopping': True}))
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
         self._dispatch("POST", body)
 
 

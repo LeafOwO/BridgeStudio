@@ -441,11 +441,70 @@ def _link_of(node: dict, key: str, nodes: dict):
     return _link((node.get("inputs") or {}).get(key), nodes)
 
 
+def _stack_entries(inputs):
+    """Read structured loader slots only. Never infer an enabled Zml item from its name."""
+    def unwrap(v):
+        return v.get("__value__", v) if isinstance(v, dict) else v
+
+    def pick(row, *keys):
+        return next((unwrap(row[k]) for k in keys if k in row and unwrap(row[k]) is not None), None)
+
+    def visit(value, depth=0):
+        value = unwrap(value)
+        if depth > 8:
+            return
+        if isinstance(value, list):
+            for v in value:
+                yield from visit(v, depth + 1)
+        elif isinstance(value, dict):
+            if any(k in value for k in ("item_type", "lora", "name", "lora_name", "file_name", "filename", "path")):
+                yield value
+            else:
+                for v in value.values():
+                    yield from visit(v, depth + 1)
+
+    for key, val in inputs.items():
+        strict = key == "lora_loader_data"
+        slot = re.fullmatch(r"lora_?\d+", key, re.I)
+        if not (strict or slot or key in ("loras", "lora_stack", "lora_list", "lora_data")):
+            continue
+        raw = unwrap(val)
+        if isinstance(raw, str):
+            if len(raw) > 4 * 1024 * 1024:
+                continue
+            try:
+                raw = json.loads(raw)
+            except (ValueError, RecursionError):
+                continue
+        if isinstance(raw, dict):
+            raw = raw.get("entries", raw.get("loras", raw))
+        for row in visit(raw):
+            if strict and (row.get("item_type") != "lora" or row.get("enabled") is not True):
+                continue
+            if row.get("item_type", "lora") != "lora" or any(
+                    str(unwrap(row.get(k, True))).lower() in ("false", "0", "no", "off", "") for k in ("enabled", "on", "active")):
+                continue
+            name = pick(row, "lora_name", "lora", "name", "filename", "file_name", "path")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            mw = pick(row, "weight", "model_weight", "strength", "strength_model", "model_strength", "lora_weight", "stength")
+            cw = pick(row, "clip_weight", "clipStrength", "strength_clip", "clip_strength", "strengthTwo")
+            yield name.strip(), mw if mw is not None else 1.0, cw, "lora_manager" if key == "loras" else key
+
+
 def _node_loras(node: dict) -> list:
     """单个节点贡献的 LoRA 列表（已做 clip 回填、active 归一）。"""
     class_type = str(node.get("class_type") or "")
     inputs = node.get("inputs") or {}
     lowered = class_type.lower()
+
+    if "lora_loader_data" in inputs or any(k in inputs for k in ("lora_stack", "lora_list", "lora_data")) or (
+            "loras" in inputs and ("loramanager" not in lowered or isinstance(inputs["loras"], dict))):
+        rows = []
+        for name, mw, cw, origin in _stack_entries(inputs):
+            weight = _as_float(mw, 1.0)
+            rows.append(dict(name=name, model_weight=weight, clip_weight=_as_float(cw, weight), active=True, origin=origin))
+        return rows
 
     if "power lora loader" in lowered:
         # rgthree 把槽位平铺在 inputs 上：只有 `lora_<N>` 且值为 dict 的才是槽，
@@ -467,7 +526,7 @@ def _node_loras(node: dict) -> list:
             slots.append((int(match.group(1)), {
                 "name": name.strip(),
                 "model_weight": strength,
-                "clip_weight": strength,
+                "clip_weight": _as_float(value.get("strengthTwo", value.get("clip_strength")), strength),
                 "active": active,
             }))
         slots.sort(key=lambda pair: pair[0])
@@ -703,8 +762,10 @@ def _collect_text(nodes: dict, start, res: dict, visited=frozenset(), depth: int
             return _done(_collect_text(nodes, linked, res, guarded, depth + 1, _state))
         return _done("")
 
-    for key in ("text", "value", "string", "prompt"):
+    for key in ("layout_json", "prompt_json", "json_prompt", "bbox_prompt", "bbox_json", "layout", "moss_prompt", "text", "value", "string", "prompt"):
         value = inputs.get(key)
+        if isinstance(value, dict):
+            value = json.dumps(value, ensure_ascii=False)
         if isinstance(value, str) and value.strip():
             return _done(value.strip())
         linked = _link(value, nodes)
@@ -1047,6 +1108,53 @@ def _parse_a1111_params(line: str) -> dict:
     return params
 
 
+def _swarmui_loras(raw):
+    """SwarmUI 的 loras 字段："name:w1:w2, name:w, name"。"""
+    if not isinstance(raw, str):
+        return []
+    out = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        fields = part.split(":")
+        weights: list[str] = []
+        while len(fields) > 1 and len(weights) < 2 and re.fullmatch(r"\s*[-+]?\d*\.?\d+\s*", fields[-1]):
+            weights.insert(0, fields.pop())
+        name = ":".join(fields).strip()
+        if not name:
+            continue
+        model_weight = _as_float(weights[0]) if weights else 1.0
+        clip_weight = _as_float(weights[1]) if len(weights) > 1 else model_weight
+        out.append({"name": name, "model_weight": model_weight, "clip_weight": clip_weight,
+                    "active": True})
+    return out
+
+
+def parse_swarmui(text):
+    obj = _load_json(text) if isinstance(text, str) and text.lstrip().startswith("{") else None
+    p = obj.get("sui_image_params") if isinstance(obj, dict) else None
+    if not isinstance(p, dict):
+        return None
+
+    def field(k):
+        return p[k].strip() if isinstance(p.get(k), str) else ""
+
+    model, loras = field("model"), _swarmui_loras(p.get("loras"))
+    out = _empty()
+    out.update(ok=True, source="swarmui", positive=field("prompt"),
+               negative=field("negativeprompt") or field("negative_prompt"),
+               model=dict(unet=model, vae=field("vae"), clip=""),
+               groups=[dict(stage=_stage_of(model), unet=model, loras=loras)] if model or loras else [],
+               sampler=dict(seed=_as_int(p.get("seed")), steps=_as_int(p.get("steps")),
+                            cfg=_as_float(p.get("cfgscale", p.get("cfg"))),
+                            sampler=field("sampler"), scheduler=field("scheduler")))
+    size = [_as_int(p.get(k)) for k in ("width", "height")]
+    if all(size):
+        out["size"] = size
+    return out
+
+
 def parse_a1111(text: str):
     """A1111 parameters 文本 → 结构；不匹配返回 None。"""
     if not isinstance(text, str) or not text.strip():
@@ -1377,6 +1485,14 @@ def parse_bytes(data: bytes) -> dict:
                 return result
         except Exception as error:  # noqa: BLE001
             _warn(result, "comfy_parse_failed:%s" % type(error).__name__)
+
+    if params_text and params_text.lstrip().startswith("{"):
+        try:
+            parsed = parse_swarmui(params_text)
+            if parsed:
+                return _accept(parsed)
+        except (ValueError, TypeError, OverflowError, RecursionError) as error:
+            _warn(result, "swarmui_parse_failed:%s" % type(error).__name__)
 
     if params_text:
         try:

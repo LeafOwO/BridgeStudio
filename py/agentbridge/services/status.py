@@ -144,28 +144,8 @@ def run_up(args) -> int:
     if not bat.is_file():
         raise CliError(E_COMFY_DOWN, f"启动脚本不存在：{bat}", hint="检查 config.json 的 comfy_start_bat。")
 
-    # 日志落到 .state/logs：脱离控制台后仍然能拿到真实报错，超时不再是黑箱
-    log_path = config.state_dir("logs") / f"comfy_start_{time.strftime('%Y%m%d_%H%M%S')}.log"
-    flags = 0
-    for name in ("CREATE_NEW_PROCESS_GROUP", "DETACHED_PROCESS"):
-        flags |= getattr(subprocess, name, 0)
-    log_f = None
-    try:
-        try:
-            log_f = open(log_path, "wb")
-        except OSError:
-            log_f = None
-        subprocess.Popen(
-            ["cmd", "/c", str(bat)],
-            cwd=str(bat.parent),
-            stdin=subprocess.DEVNULL,
-            stdout=log_f if log_f else subprocess.DEVNULL,
-            stderr=subprocess.STDOUT if log_f else subprocess.DEVNULL,
-            creationflags=flags,
-        )
-    finally:
-        if log_f:
-            log_f.close()
+    from . import comfy_log
+    _, log_path = comfy_log.start(bat)
 
     started = time.time()
     while time.time() - started < args.wait:

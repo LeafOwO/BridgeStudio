@@ -17,9 +17,9 @@
 <nav class="tabs">
   <button data-tab="lib" class="active">工作流库</button>
   <button data-tab="imp">导入与资产</button>
-  <button data-tab="edit">参数编辑</button>
+  <button data-tab="edit">提示词与参数</button>
   <button data-tab="run">运行与预检</button>
-  <button data-tab="link">联动（高级）</button>
+  <button class="developer-tool" data-tab="link">联动（高级）</button>
 </nav>
 <main>
   <div id="ro-banner" class="banner" hidden>只读会话（viewer）：写操作已禁用，仅可查看与浏览。</div>
@@ -52,11 +52,11 @@
   <section id="tab-imp" class="tab">
     <div class="card" id="imp-card">
       <h2>导入工作流</h2>
-      <div class="hint">先选文件或粘贴 JSON，用「预览（不写入）」检查分析结果；确认后点「导入并写入」。</div>
+
       <div class="row">
         <input type="file" id="imp-file" accept=".json,application/json" hidden>
         <button id="imp-file-pick" type="button">选择工作流文件</button>
-        <span class="hint" id="imp-file-hint" style="margin-top:0">也可把 .json 拖到导入卡片或下方文本框（单个 ≤20MB）</span>
+        <span class="hint" id="imp-file-hint" style="margin-top:0">JSON · 最大 20 MiB</span>
       </div>
       <div class="row">
         <input id="imp-id" placeholder="工作流 id（可留空，自动按文件名生成）">
@@ -94,8 +94,8 @@
   </section>
 
   <section id="tab-edit" class="tab">
-    <div class="card">
-      <h2>字段 / 默认值</h2>
+    <div class="card developer-tool">
+      <h2>字段与默认值</h2>
       <div class="hint">fields / defaults 均为 JSON；保存前会校验节点/输入是否存在且不是链接。可先「载入」，或用导入分析结果填充 fields。</div>
       <h3>fields（JSON 数组）</h3>
       <div class="hint">示例：<code>[{"key":"positive","label":"正向提示词","type":"textarea","node":"6","input":"text","default":""}]</code></div>
@@ -109,8 +109,8 @@
         <button id="fill-fields" type="button">用分析结果填充 fields</button>
       </div>
     </div>
-    <div class="card">
-      <h2>节点标量参数</h2>
+    <div class="card developer-tool">
+      <h2>节点参数</h2>
       <div class="row">
         <input id="node-id" placeholder="节点 id">
         <input id="node-input" placeholder="输入名">
@@ -138,8 +138,8 @@
   <section id="tab-run" class="tab">
     <div class="card">
       <h2>预检 / 运行</h2>
-      <div class="hint">params 为 JSON 对象（字段 key → 值），例如 <code>{"positive":"1girl", "steps":8}</code>；留空等同于 <code>{}</code>。</div>
-      <textarea id="run-params" class="code" placeholder='{"positive": "1girl", "steps": 8}'></textarea>
+
+      <textarea id="run-params" class="code developer-tool" placeholder='{"positive": "1girl", "steps": 8}'></textarea>
       <div class="row">
         <button id="run-validate">预检</button>
         <button id="run-go" class="primary">提交</button>
@@ -148,7 +148,7 @@
     </div>
   </section>
 
-  <section id="tab-link" class="tab">
+  <section id="tab-link" class="tab developer-tool">
     <details class="card">
       <summary>能力清单（高级）</summary>
       <div id="cap-list" class="list"></div>

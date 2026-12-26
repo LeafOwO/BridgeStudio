@@ -44,6 +44,9 @@ NOTES = 'type id favorite color tags note translation digest target updated'
 PAGE = 'items total offset limit more count next_cursor cursor libraries library_id library_ids include_text'
 JOB = 'prompt_id status workflow submitted nodes'
 POLICY = {
+    ('creative_studio', 'creative.catalog'): ('read', 'limit offset', 'version count items'),
+    ('creative_studio', 'creative.page'): ('read', 'id!', 'version id title positive negative items'),
+    ('creative_studio', 'creative.suggest'): ('write', 'id! section! original text!', 'id version status'),
     ('meta', 'system.plugins'): ('read', '', 'plugins'),
     ('status', 'system.status'): ('read', 'full', 'comfy_up output_dir_exists device vram vram_used_gb vram_total_gb vram_free_gb comfy_version queue current_prompt_id counts workflows workflow_count'),
     ('studio', 'studio.overview'): ('read', '', 'default workflows panels plugins invalid_workflows plugin_errors'),

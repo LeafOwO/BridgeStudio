@@ -34,3 +34,38 @@ def setup(ctx):
 
     ctx.register_route("GET", "/api/status/launcher", get_launcher)
     ctx.register_route("POST", "/api/status/launcher", start_launcher)
+
+    def logs(query, body):
+        authorize(query)
+        from agentbridge.services import comfy_log
+        from agentbridge import config
+        return comfy_log.read(config.state_dir('logs'), body)
+
+    logs.local_browser_only = True
+    ctx.register_route("POST", "/api/status/comfy-log", logs)
+
+    def performance(query, body=None):
+        authorize(query)
+        from . import metrics
+        return metrics.read()
+
+    performance.local_browser_only = True
+    ctx.register_route('GET', '/api/status/metrics', performance)
+
+    def renderer(query, body):
+        authorize(query)
+        from agentbridge import config
+        flag = config.state_dir('desktop') / 'cpu-only'
+        if body:
+            if set(body) != {'cpu'} or type(body['cpu']) is not bool:
+                raise CliError(E_BAD_PARAM, '渲染模式无效')
+            if body['cpu']:
+                if not flag.exists():
+                    with flag.open('xb'):
+                        pass
+            else:
+                flag.unlink(missing_ok=True)
+        return dict(cpu=flag.is_file())
+
+    renderer.local_browser_only = True
+    ctx.register_route('POST', '/api/status/renderer', renderer)

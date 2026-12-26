@@ -8,6 +8,7 @@ SaveImage/Ksampler 缺省值 → 推断 fields → 注册。推断不出来的�
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -820,10 +821,71 @@ def _safe_upload_filename(raw: str | None) -> str:
     return name
 
 
+def _fingerprint(path):
+    if not 0 < path.stat().st_size <= MAX_WORKFLOW_BYTES:
+        raise CliError(E_BAD_PARAM, "工作流为空或超过 20 MiB，请移除内嵌图片或拆分子图后再导入")
+    with path.open("rb") as fh:
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+        return digest.hexdigest()
+
+
+def _previous_import(src, raw_id, explicit, source_name, digest, loader, overwrite):
+    from .. import workflow_store
+
+    candidates, matches = [], []
+    for key, spec in registry.load_all().items():
+        if explicit and raw_id != key:
+            continue
+        if source_name:
+            same = (not spec.get("source_path") and
+                    (spec.get("source_name") == source_name or
+                     spec.get("description") == f"从 {source_name} 自动导入"))
+        else:
+            same = bool(spec.get("source_path")) and _norm_path_key(spec["source_path"]) == _norm_path_key(src)
+        if not same:
+            continue
+        if overwrite:
+            candidates.append(key)
+        fp = registry.get_wf_file(key)
+        if not fp or (not overwrite and spec.get("import_loader", "") != (loader or "")):
+            continue
+        try:
+            cached = spec.get("source_sha256")
+            if not cached:
+                copy = fp.parent / f"_src_{key}.ui.json"
+                if _is_link_or_reparse_path(copy):
+                    continue
+                cached = _fingerprint(copy)
+            if cached != digest:
+                continue
+            if overwrite:
+                matches.append(key)
+                continue
+            api = workflow_store.resolve_graph(spec)
+            if not api.is_file() or not api.stat().st_size:
+                continue
+        except (OSError, CliError):
+            continue
+        return key, dict(id=key, path=source_name or str(src), skipped=True, spec_file=str(fp),
+                         api_file=str(api), nodes=spec.get("import_nodes"), prompt_slot=spec.get("prompt_slot"),
+                         fields=[f["key"] for f in spec["fields"]], notes=["内容未变，已复用工作流"])
+    if candidates:
+        if len(candidates) == 1:
+            return candidates[0], None
+        if len(matches) == 1:
+            return matches[0], None
+        raise CliError(E_BAD_PARAM, "存在多个同名工作流，无法确定要覆盖的版本",
+                       hint="请指定工作流 ID 或取消覆盖。候选 ID 为 " + "、".join(candidates[:10]))
+    return raw_id, None
+
+
 def import_one(ui_json: str | Path, wf_id: str | None = None, name: str | None = None,
                lora_loader: str | None = None, overwrite: bool = False,
                comfy_python: str | None = None, allow_external: bool = False,
-               source_path: str | None = None, source_name: str | None = None) -> dict:
+               source_path: str | None = None, source_name: str | None = None,
+               upload_auto: bool = False) -> dict:
     """导入一个 UI 格式工作流：转 API graph、补缺省值、推断字段、注册。
 
     `allow_external=False` 时源文件必须落在 ComfyUI 的 workflows 目录里；
@@ -834,7 +896,10 @@ def import_one(ui_json: str | Path, wf_id: str | None = None, name: str | None =
     if allow_external:
         from .. import pathsafe
 
-        src = pathsafe.safe_local_file(ui_json, max_bytes=MAX_WORKFLOW_BYTES)
+        temp_upload = (source_path == "" and bool(source_name)
+                       and Path(ui_json).parent == config.state_dir("workflow_store") / "tmp"
+                       and bool(re.fullmatch(r"upload_[a-z0-9_]+\.json", Path(ui_json).name)))
+        src = pathsafe.safe_local_file(ui_json, allow_state=temp_upload)
         if src is None:
             raise CliError(E_NOT_FOUND, "找不到文件或不允许读取")
         if src.suffix.lower() != ".json":
@@ -859,22 +924,31 @@ def import_one(ui_json: str | Path, wf_id: str | None = None, name: str | None =
     else:
         raw_id = _auto_workflow_id(src.stem)
 
+    digest = _fingerprint(src)
+    raw_id, cached = _previous_import(src, raw_id, explicit_id and not upload_auto, source_name,
+                                      digest, lora_loader, overwrite)
+    if cached:
+        return cached
+
     tmp_dir = config.state_dir("workflow_store") / "tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     fd, api_name = tempfile.mkstemp(prefix="convert_", suffix=".api.json", dir=str(tmp_dir))
     os.close(fd)
     api_out = Path(api_name)
-    env = {**os.environ, "AGENT_BRIDGE_UI_ROOTS": str(src.parent) + "," + str(tmp_dir)}
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "AGENT_BRIDGE_UI_ROOTS": str(src.parent) + "," + str(tmp_dir)}
     try:
         proc = subprocess.run(
             [str(config.load().get("comfy_python") or sys.executable),
-             str(conv), str(src), str(api_out)],
+             "-X", "utf8", str(conv), "--comfy", config.load().get("comfy_url") or "http://127.0.0.1:8188",
+             str(src), str(api_out)],
             capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
-            timeout=120,
+            timeout=120, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except subprocess.TimeoutExpired:
-        raise CliError("convert_failed", "UI → API 转换超时（120 秒）")
+        api_out.unlink(missing_ok=True)
+        raise CliError("convert_failed", "UI → API 转换超时（120 秒），请检查 ComfyUI 节点信息或拆分子图重试")
     except OSError as exc:
+        api_out.unlink(missing_ok=True)
         raise CliError("convert_failed", f"无法启动转换进程：{exc}")
     if proc.returncode != 0 or not api_out.exists():
         with contextlib.suppress(OSError):
@@ -887,7 +961,12 @@ def import_one(ui_json: str | Path, wf_id: str | None = None, name: str | None =
         with contextlib.suppress(OSError):
             api_out.unlink()
 
-    if not explicit_id:
+    if not isinstance(graph, dict) or not graph:
+        raise CliError("convert_failed", "没有转换出可用节点，请检查工作流格式和缺少的自定义节点")
+    if digest != _fingerprint(src):
+        raise CliError("convert_failed", "转换期间源文件发生变化，请保存后重试")
+    if not explicit_id and not (overwrite and raw_id in registry.load_all() and
+                                _norm_path_key(registry.get(raw_id).get("source_path", "")) == _norm_path_key(src)):
         raw_id = _unique_workflow_id(raw_id)
 
     for nid, node in graph.items():
@@ -915,11 +994,16 @@ def import_one(ui_json: str | Path, wf_id: str | None = None, name: str | None =
         "fields": auto["fields"],
         "defaults": auto["defaults"],
         "source_path": recorded_source,
+        "source_name": display_name,
+        "import_loader": lora_loader or "",
+        "import_nodes": len(graph),
+        "source_sha256": digest,
     }
     fp = registry.register(spec, overwrite=overwrite, graph=graph)
 
     # 源画布旁路保存：失败不影响导入，只记提示
     warnings = list(auto["notes"])
+    warnings.extend(line[:300] for line in (proc.stderr or "").splitlines()[:10] if line.startswith("[warn]"))
     src_copy = fp.parent / f"_src_{raw_id}.ui.json"
     try:
         shutil.copy2(src, src_copy)
@@ -965,7 +1049,8 @@ def import_upload(
     safe_filename = _safe_upload_filename(filename)
     resolved_id = str(wf_id).strip() if wf_id is not None else ""
     if not resolved_id:
-        resolved_id = _unique_workflow_id(_auto_workflow_id(Path(safe_filename).stem))
+        resolved_id = _auto_workflow_id(Path(safe_filename).stem)
+        resolved_id = _unique_workflow_id(resolved_id)
     resolved_name = str(name).strip() if name is not None else ""
     if not resolved_name:
         resolved_name = Path(safe_filename).stem
@@ -996,6 +1081,7 @@ def import_upload(
             allow_external=True,
             source_path="",
             source_name=safe_filename,
+            upload_auto=not bool(str(wf_id or "").strip()),
         )
     finally:
         with contextlib.suppress(OSError):
@@ -1126,7 +1212,7 @@ def save_setup(payload: dict) -> dict:
                         )
                     )
                 except CliError as exc:
-                    imported.append({"path": item.get("path"), "error": exc.message})
+                    imported.append({"path": item.get("path"), "error": exc.message + (" · " + exc.hint if exc.hint else "")})
             finally:
                 _import_slots.release()
 

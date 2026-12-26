@@ -1,6 +1,14 @@
 # 画师与图鉴
 
-`tag_library` 是 Bridge Studio 的独立插件：在本地浏览/检索标签库、按五类策略取数、查看校对状态，并把选中的标签发送到抽取器或通过 iframe picker 加入抽取器编辑框。插件不随包分发任何外部词库数据；所有标签与译文都来自用户自行导入的本地文件或本地数据库。
+`tag_library` 在本地浏览和检索标签，支持校对状态、多选复制、发送到抽取器和回填。首次运行只有分类及少量映射，主库默认为空。可自行导入本地数据，或由本机管理员按需下载一次社区标签库。离线使用和检索无需联网。
+
+## Anima 在线标签库
+
+1. 打开「素材 → 画师与图鉴 → Anima 在线标签库」，选择「下载并合并」。也可以从「数据导入」进入。下载的是 [freedumb2000/anima-tagger-artifacts](https://huggingface.co/datasets/freedumb2000/anima-tagger-artifacts) 公开数据集的 `tags.sqlite`，约 30 MiB，可能包含成人标签。数据集页面标注 CC0-1.0，原始数据来源见其说明。下载由本地后台发起，无需账号，不会发送搜索词和本地图片。
+2. 下载后校验字节数和 SHA-256，按名称保留已有标签，在一个事务中补充缺少的标签并重建索引。数据库只导入名称、类别和热度。失败或取消时事务回滚。临时文件自动清理。重复导入同一版本不会复制已有词条。
+3. 「全库搜索」每页 60 条，支持画师、角色、作品、通用、元标签及全部。画师默认带 @ 复制，可在选择前取消勾选。原始快照实测 273,009 条，其中 125,560 条画师、84,486 条角色、16,986 条作品、45,389 条通用和 588 条元标签。未附中文翻译、画师示例图或细分风格分类。内容来自社区，模型不一定认识每个标签。
+4. 下载超时可展开「代理与离线导入」，填写本机 HTTP 代理端口再重试。也可另行下载[同一版本文件](https://huggingface.co/datasets/freedumb2000/anima-tagger-artifacts/resolve/3819f8341e6675df3b0034bcdab37b0de9f6c56e/tags.sqlite)，放入数据目录的 `.state/tag_library/imports/`，输入该文件的绝对路径后点击「校验并合并离线文件」。请勿覆盖正在使用的主库。
+5. 锁定修订 `3819f8341e6675df3b0034bcdab37b0de9f6c56e`，大小 31,338,496 字节，SHA-256 为 `4ec8f9a7e70956b00d892a8105bf421a519d9b86e8fb17ce333010b69dedebd4`。本功能只下载标签文件。衣橱 JSON 预设有单独的导入入口和许可。
 
 ## 功能
 
@@ -38,7 +46,7 @@
 
 上游 V6 自 2026-11-24 起采用 PolyForm Strict 1.0.0：禁止商业使用、二次包装/再分发、移除或篡改署名来源链接；允许个人非商业使用与修改自用。词库含 18+ 内容。商业、衍生或转载请联系原作者取得许可；本插件与上游无隶属或背书关系。旧本地副本许可可能不同（仓库声明此前版本为 GPL-3.0，而本地 V4 副本自带 MIT LICENSE、本地 MOSS 副本根目录无 LICENSE），请按各自副本的 LICENSE/README 核对，本插件不默认任何旧副本许可。
 
-导入方式：从上游项目 `presets/anima_v4_pools.json` 下载，或选择本地节点副本中的同格式 JSON（≤4MB），通过「数据导入 → Anima 词库（外部词库，本地导入）」预演后确认导入（覆盖前有前端二段提示），或执行 CLI `comfyctl tag_library import <path>`（自动识别 Anima JSON，无需 `--confirm-replace`）。导入后替换当前 Anima 单行数据包，不影响标签/译文/裁决/排名缓存；API 不返回 `source_path`，`source_file` 仅保留 basename，`source_sha256` 为插件对导入 JSON 字节计算的 SHA-256，`source_meta_sha256` 仅在上游值匹配十六进制时保留。
+导入方式：从上游项目 `presets/anima_v4_pools.json` 下载，或选择本地节点副本中的同格式 JSON（≤4MB），通过「数据导入 → Anima 衣橱预设（本地 JSON）」预演后确认导入（覆盖前有前端二段提示），或执行 CLI `comfyctl tag_library import <path>`（自动识别 Anima JSON，无需 `--confirm-replace`）。导入后替换当前 Anima 单行数据包，不影响标签/译文/裁决/排名缓存；API 不返回 `source_path`，`source_file` 仅保留 basename，`source_sha256` 为插件对导入 JSON 字节计算的 SHA-256，`source_meta_sha256` 仅在上游值匹配十六进制时保留。
 
 **canon 预设展开说明**：`preset` 字段的 `value` 由本插件独立 clean-room 实现，按导入 JSON 中 `canon[preset]` 对象的原始键序遍历，跳过 `n_canon` 与空值，按逗号拆分、去首尾空白、小写、按首次出现去重保序并以 `, ` 连接。该顺序是插件自己的展示/复制格式，可能与上游节点生成文本的顺序不同、不保证逐字一致；需要上游节点原始输出请使用上游节点。空 `value` 选项（占位）保留展示卡片但不可选/复制/发送；缺失 canon 预设时回退 raw 并标记 `preset_missing` 与导入警告。
 

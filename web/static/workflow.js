@@ -8,12 +8,12 @@ function chipHtml(w){
        + `${esc(w.name||w.id)}${badge}</button>`;
 }
 let workflowListSeq = 0;
-async function loadWorkflows(){
+async function loadWorkflows(preferred){
   const seq = ++workflowListSeq;
   const r = await api('/api/workflows');
   if(seq !== workflowListSeq) return;
   const list = r.workflows || [];
-  const pref = state.wf || r.default || '';
+  const pref = preferred || state.wf || r.default || '';
   $('#wfChips').innerHTML = list.map(chipHtml).join('');
   $('#wfChips').querySelectorAll('.chip').forEach(c=>{
     c.onclick = ()=>selectWf(c.dataset.id);
@@ -39,6 +39,8 @@ async function loadWorkflows(){
 let selection = 0;
 async function selectWf(id){
   const request = ++selection;
+  const caption=$('#flowTitle');
+  if(caption) caption.textContent='正在加载工作流…';
   state.loading = true;
   updateSubmit();
   try{
@@ -47,6 +49,11 @@ async function selectWf(id){
     keepDraft();
     state.wf = id;
     state.detail = d;
+    const title=$('#flowTitle');
+    if(title) title.textContent=d.name || id;
+    const browser=$('#modelBrowser');
+    if(browser) {browser.hidden=true;$('#addModel')?.setAttribute?.('aria-expanded','false');}
+    loraAddSearchSeq++;
     if(typeof loadPresets === 'function') loadPresets('prompt', id);
     document.querySelectorAll('#wfChips .chip').forEach(c=>{
       c.classList.toggle('active', c.dataset.id===id);
@@ -60,7 +67,7 @@ async function selectWf(id){
     $('#validation').hidden = true;
     if($('#tab-lora').classList.contains('active')) loadStack(id);
     else state.loraWf=null;
-  }catch(e){ if(request===selection) toast(e.message); }
+  }catch(e){ if(request===selection){ if(caption) caption.textContent=state.detail?.name || '选择工作流';toast(e.message); } }
   finally{ if(request===selection){ state.loading=false; updateSubmit(); } }
 }
 
@@ -147,7 +154,17 @@ function makeParamField(f, d){
 function renderParams(d){
   const host=$('#params'); host.innerHTML='';
   const fields=(d.fields||[]).filter(f=>f.type!=='loras' && !f.hidden);
-  const normal=fields.filter(f=>f.key!==d.prompt_slot && f.key!=='negative' && !f.advanced);
+  const parts=$('#promptParts');
+  const isPart=f=>parts && f.type==='textarea' && !f.advanced && f.key!==d.prompt_slot && f.key!=='negative'
+    && (f.section==='提示词' || (!f.section && /^(?:positive_|negative_|prompt_|quality_prefix$)/.test(f.key)));
+  if(parts){
+    parts.innerHTML='';
+    for(const f of fields.filter(isPart)){
+      const title=(/^negative_/.test(f.key) && !/^反向/.test(f.label||'')?'反向 · ':'')+(f.label||f.key);
+      parts.appendChild(makeParamField({...f,label:title+(f.node?' · #'+f.node+'.'+f.input:'')},d));
+    }
+  }
+  const normal=fields.filter(f=>f.key!==d.prompt_slot && f.key!=='negative' && !f.advanced && !isPart(f));
   const advanced=fields.filter(f=>f.key!==d.prompt_slot && f.key!=='negative' && f.advanced);
   let curSec=null, group=null;
   for(const f of normal){
@@ -172,6 +189,8 @@ function renderParams(d){
   }
   // 提示词默认值：正向填上，反向留空（留空=用工作流默认）
   const pos = (d.fields||[]).find(f=>f.key===d.prompt_slot);
+  const target=$('#promptTarget');
+  if(target)target.textContent=pos ? (pos.label||pos.key)+(pos.node?' · #'+pos.node+'.'+pos.input:'') : '未识别到正向输入';
   $('#positive').value = pos?.default ?? '';
   const neg = (d.fields||[]).find(f=>f.key==='negative');
   $('#positive').disabled=!d.prompt_slot;
@@ -187,7 +206,8 @@ function applyVariantVisibility(d){
   const variant=currentVariant(d);
   const fmap={};
   for(const f of d.fields||[]) fmap[f.key]=f;
-  document.querySelectorAll('#params [data-fkey]').forEach(el=>{
+  const wrappers=[...document.querySelectorAll('#params [data-fkey]'),...document.querySelectorAll('#promptParts [data-fkey]')];
+  wrappers.forEach(el=>{
     const f=fmap[el.dataset.fkey];
     el.hidden=!f || !!f.hidden || !fieldVisibleInVariant(f, variant);
     if(f && f.variant_defaults && typeof f.variant_defaults==='object'){
@@ -215,6 +235,7 @@ function applyVariantVisibility(d){
   const neg=fmap['negative'];
   const negShow=!!(neg && !neg.hidden && fieldVisibleInVariant(neg, variant));
   $('#negative').hidden=$('#negativeLabel').hidden=!negShow;
+  $('#negativeLabel').textContent='反向提示词 · 可选'+(neg?.node?' · #'+neg.node+'.'+neg.input:'');
   const dims=$('#dimensions');
   if(dims){
     const w=fmap['width'], h=fmap['height'];
@@ -231,6 +252,9 @@ function collectParams(){
   if(slot) p[slot] = $('#positive').value.trim();
   const negEl = $('#negative');
   if(!negEl.hidden && negEl.value.trim()) p['negative'] = negEl.value.trim();
+  document.querySelectorAll('#promptParts [data-k]').forEach(el=>{
+    if(!el.hidden && !el.closest?.('[hidden]')) p[el.dataset.k]=el.value;
+  });
   document.querySelectorAll('#params [data-k]').forEach(el=>{
     if(el.hidden) return;
     if(el.closest && el.closest('[hidden]')) return;
@@ -345,7 +369,7 @@ function renderLoraSelector(d){
   const visible=visibleLoraFields(d);
   const active=visible.find(f=>f.key===state.loraActiveKey) || visible[0];
   if(bar){
-    bar.hidden=!visible.length;
+    bar.hidden=!visible.length || (visible.length===1 && active?.virtual && !active.lora_model_only);
     if(nameEl){
       nameEl.hidden=!active;
       if(active) nameEl.textContent=visible.length>1 ? 'LoRA 组' : (active.label||active.key);
@@ -384,10 +408,17 @@ function renderLoraMini(d){
   if(!host) return;
   const arr=loraFields(d);
   if(!arr.length){
-    host.style.display='none'; state.loraFields=[]; state.loraDrafts={}; state.loraDetail=null;
+    host.style.display='';
+    if($('#addModel')) $('#addModel').disabled=true;
+    $('#loraCount').textContent='0 / 0';
+    if($('#loraBatch')) $('#loraBatch').hidden=true;
+    if($('#loraStackBar')) $('#loraStackBar').hidden=true;
+    $('#loraMini').textContent=(d.fields||[]).find(f=>f.lora_draft_error)?.lora_draft_error || '未找到可连接的模型输入';
+    state.loraFields=[]; state.loraDrafts={}; state.loraDetail=null;
     state.loraActiveKey=null; state.loraStack=null; state.loraDirty=false; state.loraTarget=null;
     return;
   }
+  if($('#addModel')) $('#addModel').disabled=false;
   const variant=currentVariant(d);
   const drafts={};
   for(const f of arr){
@@ -424,28 +455,55 @@ function refreshLoraForVariant(d){
   }
 }
 
+const loraInfo = new Map();
+function loraCover(it) {
+  let path = String(it?.preview || '');
+  if (path.includes('?')) path = new URLSearchParams(path.split('?')[1]).get('path') || '';
+  if (!path || /^(?:[a-z]+:|[\\/])/i.test(path)) return '<span class="lm-cover"><svg class="ico" aria-hidden="true"><use href="#bi-lora"/></svg></span>';
+  return '<img loading="lazy" class="lm-cover" alt="LoRA" src="/api/lora-preview?path='+encodeURIComponent(path)+'">';
+}
 function renderLoraEditor(){
   const st = state.loraStack || [];
   const host = $('#loraMini');
   $('#loraCount').textContent = st.filter(x=>x.active).length + ' / ' + st.length;
+  const field=(state.loraFields||[]).find(f=>f.key===state.loraActiveKey);
+  const modelOnly=field?.lora_model_only;
   host.innerHTML = st.map((it,i) =>
-    `<div class="loraitem" data-i="${i}">
-       <input type="checkbox" data-role="active" ${it.active?'checked':''} style="width:auto">
-       <span class="nm" title="${esc(it.name)}" style="${it.active?'':'opacity:.45'}">${esc(it.name)}</span>
-       ${[['strength','Model'],['clipStrength','CLIP']].map(([role,label])=>
-         `<label class="st">${label}<input type="number" data-role="${role}" aria-label="${esc(it.name)} ${label}" value="${esc(it[role]??'')}" step="any" style="width:68px;display:block"></label>`).join('')}
-       <button class="x" data-role="del">✕</button>
-     </div>`).join('') || '<div class="hint">空栈（本次出图不带 LoRA）</div>';
+    `<div class="loraitem ${it.active?'':'muted-layer'}" data-i="${i}">
+       <div class="lm-top">
+         ${loraCover(loraInfo.get(it.name))}
+         <span class="nm" title="${esc(it.name)}">${esc(it.name.split(/[\\/]/).pop())}</span>
+         <button type="button" data-move="-1" aria-label="上移" title="上移" ${i===0?'disabled':''}><svg class="ico" aria-hidden="true"><use href="#st-arrow-up"/></svg></button>
+         <button type="button" data-move="1" aria-label="下移" title="下移" ${i===st.length-1?'disabled':''}><svg class="ico" aria-hidden="true"><use href="#st-arrow-down"/></svg></button>
+         <input type="checkbox" role="switch" aria-label="启用 ${esc(it.name)}" title="启用或停用" data-role="active" ${it.active?'checked':''}>
+         <button type="button" data-role="del" aria-label="移除" title="移除"><svg class="ico" aria-hidden="true"><use href="#st-trash-2"/></svg></button>
+       </div>
+       <div class="lm-weights">${[['strength','模型'],['clipStrength','CLIP']].map(([role,label])=>
+         `<label ${modelOnly&&role==='clipStrength'?'hidden':''}><span>${label}</span>
+           <input type="range" min="-2" max="2" step=".01" data-slide="${role}" aria-label="${label}权重" value="${esc(it[role]??1)}">
+           <input type="number" data-role="${role}" aria-label="${esc(it.name)} ${label}" value="${esc(it[role]??'')}" step="any">
+         </label>`).join('')}</div>
+     </div>`).join('') || '<button type="button" class="empty-stack"><svg class="ico" aria-hidden="true"><use href="#st-plus"/></svg> 添加 LoRA</button>';
   host.querySelectorAll('.loraitem').forEach(el => {
     const i = +el.dataset.i;
+    el.querySelectorAll?.('button[data-move]').forEach(button => button.onclick=()=>{
+      const j=i+Number(button.dataset.move);
+      if (j<0 || j>=st.length) return;
+      [st[i],st[j]]=[st[j],st[i]];
+      state.loraDirty=true; renderLoraEditor();
+    });
     el.querySelector('[data-role=active]').onchange = e => {
       state.loraStack[i].active = e.target.checked; state.loraDirty = true; renderLoraEditor();
     };
     // oninput：边输边记，不等失焦（失焦在手机上经常不触发）
     for(const role of ['strength','clipStrength']){
-      el.querySelector(`[data-role=${role}]`).oninput = e => {
+      const number=el.querySelector(`[data-role=${role}]`);
+      const slider=el.querySelector(`[data-slide=${role}]`);
+      if(slider) slider.oninput=()=>{number.value=slider.value;number.oninput({target:number});};
+      number.oninput = e => {
         const value=e.target.value;
         state.loraStack[i][role]=value==='' ? null : Number(value);
+        if(slider && value!=='') slider.value=value;
         state.loraDirty=true;
       };
     }
@@ -453,6 +511,19 @@ function renderLoraEditor(){
       state.loraStack.splice(i,1); state.loraDirty = true; renderLoraEditor();
     };
   });
+  const batch=$('#loraBatch');
+  if(batch) batch.hidden=!st.length && !state.loraDirty;
+  if(batch) batch.onclick=e=>{
+    const op=e.target.closest?.('[data-op]')?.dataset.op || e.target.dataset.op;
+    if(!op || (['clear','restore'].includes(op) && st.length && !confirm('确认更改当前 LoRA 草稿？'))) return;
+    if(op==='restore') {
+      const field=visibleLoraFields(state.loraDetail).find(f=>f.key===state.loraActiveKey);
+      if(!field) return;
+      state.loraStack=parseLoraDefault(field);
+    } else if(op==='clear') state.loraStack=[];
+    else for(const item of st) item.active=op==='enable';
+    state.loraDirty=op!=='restore';renderLoraEditor();
+  };
   syncActiveLoraDraft();
 }
 
@@ -463,20 +534,41 @@ async function searchLoraToAdd(){
   const seq = ++loraAddSearchSeq;
   box.innerHTML = '<div class="hint">搜索中…</div>';
   try{
-    const d = await api('/api/lora-list?grep=' + encodeURIComponent(g));
+    let d={items:[]}, note='';
+    const fullName = validLoraName(g) && /\.(safetensors|ckpt|pt)$/i.test(g) && !$('#loraFavOnly')?.checked;
+    try {if(!fullName) d=await api('/api/lora-list?grep=' + encodeURIComponent(g));}
+    catch(e){note=e.message;}
     if(seq !== loraAddSearchSeq) return;
     const inStack = new Set((state.loraStack||[]).map(x => x.name.toLowerCase()));
-    box.innerHTML = (d.items||[]).slice(0, 20).map(i => {
-      const has = inStack.has((i.name||'').toLowerCase());
+    const items=(d.items||[]).filter(i=>!$('#loraFavOnly')?.checked || i.favorite).slice(0, 40);
+    const native=state.loraFields?.find(f=>f.key===state.loraActiveKey);
+    const which=i=>(native?.virtual || native?.input==='lora_name' ? (i.rel||i.file||i.name) : i.name).replaceAll('\\','/');
+    for(const item of items) loraInfo.set(which(item),item);
+    if(!items.length && !$('#loraFavOnly')?.checked && validLoraName(g) && /\.(safetensors|ckpt|pt)$/i.test(g)){
+      items.push({name:g,dir:'按文件名添加'});
+    }
+    box.innerHTML = items.map(i => {
+      const has = inStack.has(which(i).toLowerCase());
       const base = i.base_model ? ` · ${esc(i.base_model)}` : '';
-      return `<div class="loraitem"><span class="nm">${esc(i.name)}<div class="hint">${esc(i.dir||'')}${base}</div></span>
-        <button data-name="${esc(i.name)}" ${has?'disabled':''}>${has?'已在栈':'加'}</button></div>`;
-    }).join('') || '<div class="hint">没找到</div>';
+      const words = [].concat(i.trigger_words||[]).join(', ');
+      return `<div class="loraitem">${loraCover(i)}<span class="nm" title="${esc(i.note||'')}">${i.favorite?'★ ':''}${esc(i.name)}<div class="hint">${esc(i.dir||'')}${base}</div>
+        <div class="hint">${esc((i.tags||[]).slice(0,6).join(' · '))}</div></span>
+        ${words?`<button data-words="${esc(words)}" title="${esc(words)}">复制触发词</button>`:''}` + `
+        <button data-name="${esc(which(i))}" ${has?'disabled':''}>${has?'已添加':'添加'}</button></div>`;
+    }).join('') || '<div class="hint">'+esc(note || '没有匹配的 LoRA')+'</div>';
+    box.querySelectorAll('button[data-words]').forEach(b=>b.onclick=async()=>{
+      try { await navigator.clipboard.writeText(b.dataset.words); toast('已复制触发词'); }
+      catch { toast('剪贴板不可用'); }
+    });
     box.querySelectorAll('button[data-name]').forEach(b => {
       b.onclick = () => {
+        if(!state.loraActiveKey || state.loading || seq!==loraAddSearchSeq) return;
+        if((state.loraStack||[]).length>=128) return toast('每组最多 128 条 LoRA');
         state.loraStack = state.loraStack || [];
         state.loraStack.push({name:b.dataset.name, strength:0.7, clipStrength:0.7, active:true});
-        state.loraDirty = true; renderLoraEditor(); searchLoraToAdd();
+        state.loraDirty = true; renderLoraEditor();
+        $('#modelBrowser').hidden=true; $('#addModel').setAttribute('aria-expanded','false');
+        $('#loraAddSearch').value='';
       };
     });
   }catch(e){ if(seq === loraAddSearchSeq) box.innerHTML = `<div class="hint">${esc(e.message)}</div>`; }

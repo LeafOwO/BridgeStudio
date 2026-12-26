@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import re
 import json
 import os
 import sqlite3
@@ -16,7 +17,7 @@ from agentbridge.services import gallery
 from . import folders, metadata
 from .web_api import output_scope
 
-PARSER_VERSION = 1
+PARSER_VERSION = 2
 
 def _json_object(raw, fallback):
     if not raw:
@@ -148,25 +149,61 @@ def _cached(db, keys):
     return db.execute('SELECT * FROM media WHERE scope=? AND relative=? AND version=?', keys).fetchone()
 
 
+def _family(auto):
+    source = auto.get('source', '')
+    model = str(auto.get('model') or '').lower()
+    hits = set()
+    if source == 'novelai' or re.search(r'(?:^|[^a-z])(?:novelai|nai)(?![a-z])', model):
+        hits.add('NAI')
+    if re.search(r'(?:^|[^a-z])moss(?![a-z])', model):
+        hits.add('MOSS')
+    if re.search(r'(?:^|[^a-z])(?:krea[ _.-]*2|k2)(?![a-z0-9])', model):
+        hits.add('K2')
+    return next(iter(hits)) if len(hits) == 1 else ''
+
+
+def _json_metadata(path, verify):
+    with path.open('rb') as fh:
+        verify(os.fstat(fh.fileno()))
+        raw = fh.read(4194305)
+    if len(raw) > 4194304:
+        return {}
+    obj = json.loads(raw.decode('utf-8-sig'))
+    if not isinstance(obj, dict):
+        return {}
+    result = metadata._parse({'parameters': obj}, False)
+    if result:
+        return result
+    if isinstance(obj.get('nodes'), list) and any(isinstance(n, dict) and 'type' in n for n in obj['nodes']):
+        return dict(source='comfyui')
+    if isinstance(obj.get('positive'), str) and ('negative' in obj or 'settings' in obj):
+        settings = obj.get('settings')
+        return metadata._result('json', obj['positive'], obj.get('negative'),
+                                metadata._settings(settings if isinstance(settings, dict) else {}),
+                                metadata._basename(obj.get('model')))
+    return {}
+
+
 def _parse(db, keys):
     cached = _cached(db, keys)
     if cached and cached['parser'] == PARSER_VERSION and cached['auto']:
         return _json_object(cached['auto'], {})
-    path = folders.resolve(*keys)
+    path = folders.metadata_path(*keys)
     def check_handle(st):
         if folders.version_for(st) != keys[2]:
             raise CliError('version_conflict', '读取期间文件已被替换，请刷新。')
 
     try:
-        auto = metadata.inspect_media(path, verify=check_handle)
+        auto = (_json_metadata(path, check_handle) if path.suffix.lower() == '.json'
+                else metadata.inspect_media(path, verify=check_handle))
     except OSError:
         # Leave this version pending. Retry on the next deliberate refresh, not in a loop.
-        folders.resolve(*keys)
+        folders.metadata_path(*keys)
         return None
     except (ValueError, UnicodeError, RecursionError):
         # Cache damaged and unsupported media too. The fallback below preserves older values.
         auto = {'positive': '', 'negative': '', 'settings': {}, 'source': ''}
-    folders.resolve(*keys)
+    folders.metadata_path(*keys)
     if not auto.get('source') and cached and cached['auto']:
         auto = _json_object(cached['auto'], {})
     db.execute('''INSERT INTO media(scope, relative, version, parser, auto) VALUES (?,?,?,?,?)
@@ -190,6 +227,9 @@ def _decorate(row, default, favorite, marks, auto, manual, *, full=False):
                 url='/api/gallery/file?' + query, source=auto.get('source', ''),
                 positive=manual.get('positive', auto.get('positive', '')),
                 negative=manual.get('negative', auto.get('negative', '')))
+    data['family'] = _family(auto)
+    if row['kind'] == 'json':
+        data['url'] = ''
     if row['kind'] == 'image':
         data['thumb'] = '/api/gallery/thumb?' + query
     if full:
@@ -252,7 +292,11 @@ def _enrich(db, candidates, args):
 def listing(q):
     scope = q.get('scope', '')
     kind = q.get('kind', '')
-    require(kind in ('', 'image', 'video'))
+    require(kind in ('', 'image', 'video', 'json'))
+    folder = text(q.get('folder', ''), 2048)
+    family = q.get('family', '')
+    require(family in ('', 'NAI', 'MOSS', 'K2'))
+    meta_only = q.get('meta') == '1'
     limit = number(q.get('limit', '48'), 1, 200)
     offset = number(q.get('offset', '0'), 0, 1000000)
     term = text(q.get('q', ''), 256).strip().casefold()
@@ -278,6 +322,17 @@ def listing(q):
                   ELSE EXISTS(SELECT 1 FROM stars s WHERE s.scope=i.scope AND s.relative=i.relative) END'''
         candidates = '''FROM catalog.media_index i LEFT JOIN media m USING(scope,relative,version)
                         WHERE i.snapshot_id=:snapshot'''
+        children = []
+        if 'folder' in q and not exact and scope:
+            args['prefix'] = folder + '/' if folder else ''
+            candidates += ' AND substr(i.relative,1,length(:prefix))=:prefix'
+            tail = 'substr(i.relative,length(:prefix)+1)'
+            sub = f"substr({tail},1,instr({tail},'/')-1)"
+            children = [dict(name=r[0], count=r[1]) for r in db.execute(
+                f"SELECT {sub} AS child,COUNT(*) " + candidates +
+                f" AND instr({tail},'/')>0 GROUP BY child ORDER BY child COLLATE NOCASE", args)]
+            if not (term or tag or favorite_only or family or meta_only or kind):
+                candidates += f" AND instr({tail},'/')=0"
         if kind:
             candidates += ' AND i.kind=:kind'
         if exact:
@@ -296,6 +351,13 @@ def listing(q):
         # not yet knowable. Do not confuse off-page rows with unparsed rows.
         count, pending = db.execute('SELECT COUNT(*), COUNT(CASE WHEN ' + _PENDING +
                                     ' THEN 1 END) ' + candidates, args).fetchone()
+        if family:
+            db.create_function('family_of', 1, lambda raw: _family(_json_object(raw, {})))
+            args['family'] = family
+            candidates += ' AND family_of(m.auto)=:family'
+        known = "coalesce(json_extract(CASE WHEN json_valid(m.auto) THEN m.auto END,'$.source'),'')<>''"
+        candidates += ' AND ' + (known if meta_only else "(i.kind!='json' OR " + known + ")")
+        count = db.execute('SELECT COUNT(*) ' + candidates, args).fetchone()[0]
         sql = 'SELECT i.*, m.auto, m.manual, ' + star + ' AS favorite ' + candidates + _ORDER
         if not term:
             sql += _PAGE
@@ -321,12 +383,12 @@ def listing(q):
     items = [_decorate(row, sources[row['scope']]['default'], fav, marks, auto, manual)
              for row, fav, auto, manual in page]
     return dict(items=items, count=count, offset=offset, more=offset + len(items) < count,
-                pending=pending, annotations=enabled, snapshot=snapshot_id)
+                pending=pending, annotations=enabled, snapshot=snapshot_id, folders=children)
 
 
 def detail(q):
     keys = identity(q)
-    path = folders.resolve(*keys)
+    path = folders.metadata_path(*keys)
     source = _sources().get(keys[0])
     if not source:
         raise CliError('stale_root', '目录已切换。')
@@ -338,9 +400,9 @@ def detail(q):
         manual = _json_object(cached['manual'], {}) if cached and cached['manual'] else {}
         fav = _is_star(keys, source['default'], gallery.load_fav(), _favorite_set(db), config.output_dir().resolve())
     marks, enabled = annotations(note_key(*keys[:2]))
-    st = folders.resolve(*keys).stat()
+    st = folders.metadata_path(*keys).stat()
     row = dict(scope=keys[0], relative=keys[1], version=keys[2], name=path.name, size=st.st_size,
-               mtime=int(st.st_mtime), kind='video' if path.suffix.lower() in gallery.VIDEO_EXT else 'image')
+               mtime=int(st.st_mtime), kind='json' if path.suffix.lower() == '.json' else 'video' if path.suffix.lower() in gallery.VIDEO_EXT else 'image')
     return dict(_decorate(row, source['default'], fav, marks, auto, manual, full=True), annotations=enabled)
 
 
@@ -369,6 +431,9 @@ def change_source(body):
         if body.get('action') == 'add':
             added = folders.add_source(text(body.get('path'), 4096, empty=False))
             return {'scope': added['scope'], 'items': folders.sources()}
+        elif body.get('action') == 'rename':
+            folders.rename_source(text(body.get('scope'), 128, empty=False), text(body.get('label'), 80, empty=False))
+            return {'scope': body['scope'], 'items': folders.sources()}
         elif body.get('action') == 'remove':
             folders.remove_source(text(body.get('scope'), 128, empty=False))
         else:
@@ -487,7 +552,8 @@ def thumbnail(q):
 
 
 def register(ctx):
-    ctx.gallery_resolve = folders.resolve
+    from . import sharing
+    ctx.gallery_resolve = sharing.resolve
     ctx.gallery_version = folders.version_for
     from . import reroll
     reroll.register(ctx)
@@ -509,6 +575,8 @@ def register(ctx):
         rows = folders.trash(q.get('scope', ''))
         return {'items': rows, 'count': len(rows)}
 
+    mount('GET', 'copies', sharing.listing)
+    mount('POST', 'copies', sharing.write)
     mount('GET', 'sources', lambda q: {'items': folders.sources()})
     mount('GET', 'list', listing)
     mount('GET', 'detail', detail)

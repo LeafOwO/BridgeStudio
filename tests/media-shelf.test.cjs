@@ -129,7 +129,7 @@ test('filters, continuation, pagination and source add/remove use only documente
     pending:3,annotations:true,more:q.offset === '0',offset:Number(q.offset)} : undefined;
   $('galKind').value = 'image'; $('onlyFavorites').ariaPressed = 'true'; $('galQuery').value = ' a+b & # '; $('shelfTag').value = ' 雨 ';
   await h.load(true);
-  assert.deepEqual(log.reads[1].q,{scope:'A',kind:'image',fav:'1',tag:'雨',q:'a+b & #',offset:'0',limit:'48'});
+  assert.deepEqual(log.reads[1].q,{scope:'A',folder:'',kind:'image',fav:'1',tag:'雨',q:'a+b & #',offset:'0',limit:'48'});
   assert.equal($('shelfPendingBuild').hidden,false); await h.load(false);
   assert.equal(log.reads.at(-1).q.offset,'1'); assert.equal($('gal').children.length,2);
   assert.equal($('more').hidden,true); await $('shelfPendingBuild').click(); assert.equal(log.reads.at(-1).q.offset,'0');

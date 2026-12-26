@@ -82,6 +82,48 @@ class SetupFlowTests(unittest.TestCase):
         self.stack.enter_context(patch.object(setup, '_scan_cache', {}))
         self.stack.enter_context(patch.object(setup, '_default_bases_cache', None))
 
+    def test_same_filename_overwrite_targets_one_registration(self):
+        (self.app / 'tools').mkdir()
+        (self.app / 'tools/ui2api.py').touch()
+        def convert(cmd, **kwargs):
+            name = json.loads(Path(cmd[-2]).read_text(encoding='utf8'))['name']
+            graph = {'1':{'class_type':'CLIPTextEncode', 'inputs':{'text':name}}}
+            Path(cmd[-1]).write_text(json.dumps(graph), encoding='utf8')
+            return SimpleNamespace(returncode=0, stdout='', stderr='')
+        def upload(name, **kw):
+            return setup.import_upload(json.dumps(dict(name=name)), 'similar.json', **kw)['id']
+        with patch.object(setup.subprocess, 'run', side_effect=convert) as run:
+            a, b = upload('alpha'), upload('beta')
+            self.assertNotEqual(a,b)
+            original = registry.get_wf_file(a).parent / f'_src_{a}.ui.json'
+            saved = original.read_bytes()
+            self.assertEqual(upload('beta', overwrite=True),b)
+            self.assertEqual(original.read_bytes(),saved)
+            with self.assertRaisesRegex(CliError,'多个同名'):
+                upload('gamma',overwrite=True)
+            self.assertEqual(run.call_count,3)
+            self.assertEqual(upload('gamma',overwrite=True,wf_id=b),b)
+            self.assertEqual(original.read_bytes(),saved)
+            self.assertEqual(registry.load_graph(registry.get(a))['1']['inputs']['text'],'alpha')
+
+    def test_repeat_large_workflow(self):
+        (self.app / 'tools').mkdir()
+        (self.app / 'tools/ui2api.py').touch()
+        graph = {'1': {'class_type':'CLIPTextEncode', 'inputs':{'text':'test'}}}
+        def convert(cmd, **kwargs):
+            Path(cmd[-1]).write_text(json.dumps(graph), encoding='utf-8')
+            return SimpleNamespace(returncode=0, stdout='', stderr='')
+        data = json.dumps({'nodes':[{'id':i, 'type':'CLIPTextEncode', 'widgets_values':['z'*1200]}
+                                    for i in range(8000)]})
+        with patch.object(setup.subprocess, 'run', side_effect=convert) as run:
+            first = setup.import_upload(data, 'big.json')
+            second = setup.import_upload(data, 'big.json')
+            self.assertTrue(second['skipped'])
+            self.assertEqual(first['id'], second['id'])
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(setup.import_upload(data, 'big.json', overwrite=True)['id'], first['id'])
+            self.assertEqual(run.call_count, 2)
+
     def test_detect_comfy_finds_nested_downloads_and_onedrive(self):
         target = (self.home / 'Downloads' / 'ComfyUI_windows_portable_nvidia'
                   / 'ComfyUI_windows_portable' / 'ComfyUI')
@@ -212,6 +254,41 @@ class SetupFlowTests(unittest.TestCase):
         self.assertEqual(fields['aspect_ratio']['lookup'], ['19', 'aspect_ratio'])
         self.assertEqual(fields['megapixels']['type'], 'float')
         self.assertNotIn('negative', fields)
+
+    def test_multi_prompt_targets_and_writeback(self):
+        from agentbridge import registry
+        graph = {
+            'a': dict(class_type='KSampler', inputs=dict(positive=['p', 0], negative=['n', 0])),
+            'b': dict(class_type='KSamplerAdvanced', inputs=dict(positive=['s', 0], negative=['n', 0])),
+            'p': dict(class_type='CLIPTextEncode', inputs=dict(text=['j', 0])),
+            'n': dict(class_type='CLIPTextEncodeSDXL', inputs=dict(text_g='low', text_l='low2')),
+            'j': dict(class_type='JoinStringMulti', inputs=dict(string_1=['q',0], string_2=['m',0], delimiter=' ')),
+            'q': dict(class_type='PrimitiveString', inputs=dict(value='quality'*20), _meta=dict(title='质量正文')),
+            'm': dict(class_type='PrimitiveStringMultiline', inputs=dict(value=''), _meta=dict(title='主提示词')),
+            's': dict(class_type='CLIPTextEncode', inputs=dict(text='second')),
+        }
+        spec = setup.auto_fields(graph)
+        fields = [f for f in spec['fields'] if f['type'] == 'textarea']
+        self.assertEqual(len(fields), 5)
+        self.assertEqual(next(f['node'] for f in fields if f['key']==spec['prompt_slot']), 'm')
+        changed = registry.apply_values(graph, spec, {f['key']:f['key'] for f in fields})
+        for field in fields:
+            self.assertEqual(changed[field['node']]['inputs'][field['input']], field['key'])
+        self.assertEqual(changed['j'], graph['j'])
+        self.assertEqual(changed['p'], graph['p'])
+        self.assertEqual(graph['m']['inputs']['value'], '')
+
+    def test_prompt_zeroed_branch_does_not_hide_live_branch(self):
+        graph = {
+            'a': dict(class_type='KSampler',inputs=dict(positive=['p',0],negative=['j',0])),
+            'p': dict(class_type='CLIPTextEncode',inputs=dict(text='sun')),
+            'j': dict(class_type='ConditioningCombine',inputs=dict(conditioning_1=['z',0],conditioning_2=['n',0])),
+            'z': dict(class_type='ConditioningZeroOut',inputs=dict(conditioning=['p',0])),
+            'n': dict(class_type='CLIPTextEncode',inputs=dict(text='rain')),
+        }
+        fields = {f['key']: f for f in setup.auto_fields(graph)['fields']}
+        self.assertEqual(fields['negative']['node'], 'n')
+        self.assertEqual(fields['positive']['node'], 'p')
 
     def test_list_options_accepts_new_combo_schema(self):
         from agentbridge.comfy import list_options

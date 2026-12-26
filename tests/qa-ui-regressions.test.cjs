@@ -259,6 +259,22 @@ test('LoRA page rejects empty, non-finite and invalid weights without posting', 
   assert.equal(h.get('savedState').textContent, '未保存');
 });
 
+test('prompt preset retains additional inputs but leaves temporary model branches in this draft', async () => {
+  const h = presetsHarness();
+  h.state.wf = 'demo';
+  h.state.detail = {prompt_slot:'positive'};
+  h.context.prompt = () => 'Segments';
+  h.context.collectParams = () => ({positive:'sky', positive_2:'clouds', negative_2:'',
+    studio_loras_dual_1:[{name:'sample'}], seed:'123'});
+  h.get('positive').value = 'sky';
+  h.setApi(async () => ({items:[]}));
+  await h.p.savePreset('prompt');
+  const body = JSON.parse(h.calls[0][1].body);
+  assert.equal(body.positive, 'sky');
+  assert.deepEqual(body.params, {positive_2:'clouds', negative_2:'', seed:'123'});
+  assert.match(h.toasts[0], /临时 LoRA/);
+});
+
 test('prompt presets load per workflow, block without selection and refresh state.detail after apply', async () => {
   const h = presetsHarness();
   h.p.state.wf = 'demo';

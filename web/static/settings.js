@@ -436,3 +436,44 @@ $('#feOpenToolflow').onclick = () => {
   }
 };
 
+
+(function groupSettings(){
+  const nav = document.getElementById?.('settingsGroups');
+  if (!nav?.parentElement?.querySelectorAll) return;
+  const sections = [
+    ['常规', ['experience','themePicker','updateCard']],
+    ['工作流与模型', ['defWfSel','lmToggle','feOpenToolflow']],
+    ['图库', ['shortcutCard']],
+    ['插件与账号', ['pluginManageCard','civitaiAccountCard']],
+    ['维护', ['cfgBox','devToggle']]
+  ];
+  const buttons = sections.map(([label, ids], index) => {
+    const button = document.createElement('button');
+    button.type = 'button'; button.textContent = label;
+    button.onclick = () => {
+      buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === index)));
+      for (const [,group] of sections) for (const id of group) {
+        document.getElementById(id)?.closest('.card')?.classList.toggle('settings-away', !ids.includes(id));
+      }
+    };
+    nav.append(button); return button;
+  });
+  buttons[0].click();
+  const exit = document.getElementById('studioExit');
+  if (exit && ['localhost','127.0.0.1','[::1]'].includes(location.hostname)) {
+    exit.hidden = false;
+    exit.onclick = async () => {
+      if (!confirm('确认退出 Bridge Studio 后台服务？连接的面板将断开，正在运行的 ComfyUI 保持独立运行。')) return;
+      exit.disabled = true;
+      try {
+        await api('/api/service/exit',{method:'POST',body:JSON.stringify({confirm:'exit-bridge-studio'})});
+        exit.textContent = '服务正在退出';
+      } catch (error) { exit.disabled = false; toast(error.message); }
+    };
+  }
+  document.getElementById('shelfKeysOpen').onclick = () => {
+    document.getElementById('headerSettings').click();
+    buttons[2].click(); buttons[2].focus();
+  };
+})();
+

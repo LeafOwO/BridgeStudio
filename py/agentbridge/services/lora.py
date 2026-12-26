@@ -135,6 +135,8 @@ def manager_loras(page: int = 1, size: int = 500, search: str | None = None) -> 
                 "base_model": it.get("base_model"),
                 "tags": it.get("tags") or [],
                 "preview": it.get("preview_url"),
+                "trigger_words": it.get("trained_words") or it.get("trigger_words") or [],
+                "note": str(it.get("notes") or "")[:2048],
                 "favorite": bool(it.get("favorite")),
                 "usage": it.get("usage_count"),
                 "file_path": it.get("file_path"),
@@ -503,3 +505,146 @@ def rebuild_chain(graph: dict, entries: list[dict]) -> dict:
             elif slot == 1 and use_clip:
                 g[nid]["inputs"][k] = [tail, 1]
     return g
+
+
+# Runtime-only fields. Compute targets from the registered graph, never from browser links.
+STUDIO_PREFIX = "studio_loras_"
+
+
+def _studio_slots(graph):
+    def edge(value):
+        if (isinstance(value, list) and len(value) == 2 and type(value[1]) is int
+                and isinstance(value[0], (str, int)) and str(value[0]) in graph):
+            return str(value[0]), value[1]
+
+    def inputs(nid):
+        return graph[nid].get("inputs") or {}
+
+    def clip_inputs(sampler):
+        seen, clips = set(), set()
+        todo = [inputs(sampler).get(k) for k in ("positive", "negative", "conditioning")]
+        while todo and len(seen) < 1024:
+            ref = edge(todo.pop())
+            if not ref or ref[0] in seen:
+                continue
+            nid = ref[0]
+            seen.add(nid)
+            for k, val in inputs(nid).items():
+                if k == "clip" and edge(val):
+                    clips.add((nid, k))
+                elif k not in ("model", "vae", "image", "latent", "samples") and edge(val):
+                    todo.append(val)
+        return clips if not todo else None
+
+    slots = []
+    for nid, n in graph.items():
+        ins = inputs(nid)
+        if n.get('class_type') not in ('LoraLoader','LoraLoaderModelOnly'):
+            continue
+        if (not edge(ins.get('model')) or not isinstance(ins.get('lora_name'), str)
+                or any(isinstance(ins.get(k), list) for k in ('strength_model','strength_clip'))):
+            continue
+        slots.append(dict(native=nid, model=ins['model'], clip=ins.get('clip'),
+                          defaults=[dict(name=ins['lora_name'], strength=ins.get('strength_model',1),
+                                         clipStrength=ins.get('strength_clip',ins.get('strength_model',1)), active=True)]))
+    if slots:
+        return slots[:64]
+    groups = {}
+    complete = True
+    for nid, node in graph.items():
+        data = inputs(nid)
+        ref = edge(data.get('model'))
+        if not ref or not (any(k in data for k in ('positive', 'conditioning')) or
+                           node.get('class_type') in ('KSampler','KSamplerAdvanced','BasicGuider','CFGGuider')):
+            continue
+        if ref not in groups and len(groups) >= 64:
+            complete = False
+            continue
+        g = groups.setdefault(ref, dict(model=data['model'], model_ports=[], clip_ports=set(), defaults=[]))
+        g['model_ports'].append((nid, 'model'))
+        if complete:
+            ports = clip_inputs(nid)
+            if ports is None:
+                complete = False
+            else:
+                g['clip_ports'].update(ports)
+    # A shared encoder would leak CLIP changes into other model branches.
+    owners = {}
+    for g in groups.values():
+        for port in g['clip_ports']:
+            owners[port] = owners.get(port, 0) + 1
+    for g in groups.values():
+        ports = g['clip_ports']
+        refs = {edge(inputs(nid)[k]) for nid, k in ports}
+        if complete and len(refs) == 1 and all(owners[p] == 1 for p in ports):
+            nid,k = next(iter(ports))
+            g['clip'] = inputs(nid)[k]
+        else:
+            g['clip_ports'] = set()
+    return list(groups.values())
+
+
+def studio_fields(graph, variant=None):
+    items = []
+    for i, slot in enumerate(_studio_slots(graph)):
+        nid = slot.get('native') or slot['model'][0]
+        source = graph[str(nid)]
+        inputs = source.get('inputs') or {}
+        name = inputs.get('unet_name') or inputs.get('ckpt_name') or source.get('class_type')
+        key = STUDIO_PREFIX + (str(variant) + '_' if variant else '') + str(i)
+        item = dict(key=key, node=key, input='loras', type='loras', virtual=True,
+                    label=f'{name} · #{nid}', default_items=slot['defaults'],
+                    lora_model_only=not slot.get('clip'))
+        if variant:
+            item['variants'] = [str(variant)]
+        items.append(item)
+    return items
+
+
+def insert_studio_loras(graph, params, variant=None):
+    slots = _studio_slots(graph)
+    idx = None
+    for i, slot in enumerate(slots):
+        key = STUDIO_PREFIX + (str(variant) + '_' if variant else '') + str(i)
+        if key not in params:
+            continue
+        values = params[key]
+        if not isinstance(values, list) or len(values) > 128:
+            raise CliError(E_BAD_PARAM, '每组最多 128 个 LoRA')
+        model, clip = slot['model'], slot.get('clip')
+        native = slot.get('native')
+        if native:
+            old = graph.pop(native)['inputs']
+            model, clip = old['model'], old.get('clip')
+        for j, entry in enumerate(registry.parse_lora_specs(values)):
+            if not entry['active']:
+                continue
+            name = entry['name'].strip().replace(chr(92), '/')
+            if (not name or len(name)>512 or ':' in name or any(x in ('','.','..') for x in name.split('/'))
+                    or not name.isprintable()):
+                raise CliError(E_BAD_PARAM, 'LoRA 需要模型目录内的相对名称')
+            if idx is None:
+                idx = _lora_index()
+            if not name.lower().endswith(tuple(LORA_EXTS)):
+                name = resolve_lora_name(name, idx)
+            elif name.replace('/', chr(92)) in idx:
+                name = idx[name.replace('/', chr(92))]
+            new = f'bs_lora_{i}_{j}'
+            while new in graph or new == native:
+                new += '_'
+            ins = dict(model=model, lora_name=name, strength_model=float(entry['strength']))
+            if clip:
+                ins.update(clip=clip, strength_clip=float(entry['clipStrength']))
+            graph[new] = dict(class_type='LoraLoader' if clip else 'LoraLoaderModelOnly', inputs=ins)
+            model, clip = [new,0], [new,1] if clip else None
+        if native:
+            for node in graph.values():
+                for port, link in node['inputs'].items():
+                    if isinstance(link, list) and len(link)==2 and str(link[0]) == native:
+                        node['inputs'][port] = clip if link[1] == 1 else model
+        else:
+            for nid, port in slot['model_ports']:
+                graph[nid]['inputs'][port] = model
+            for nid, port in slot['clip_ports']:
+                graph[nid]['inputs'][port] = clip
+    return graph

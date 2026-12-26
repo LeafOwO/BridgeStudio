@@ -33,7 +33,7 @@
     <section class="col-sub" aria-label="核心分类">
       <div class="col-head">
         <span id="subHeadTitle">核心分类</span>
-        <span class="sync">SYNC: ACTIVE</span>
+        <span class="sync">本地词库</span>
       </div>
       <div id="subNote" class="note"></div>
       <input id="subFilter" class="input" type="search" placeholder="快速筛选..." autocomplete="off" spellcheck="false">
@@ -62,6 +62,12 @@
         </div>
         <div id="selError" class="sel-error" role="alert"></div>
       </div>
+      <div id="catalogPager" class="row" hidden>
+        <button type="button" class="btn" id="catalogPrev" aria-label="上一页" title="上一页">‹</button>
+        <span id="catalogPage" class="muted"></span>
+        <button type="button" class="btn" id="catalogNext" aria-label="下一页" title="下一页">›</button>
+        <label class="check"><input id="catalogAt" type="checkbox" checked>画师加 @</label>
+      </div>
       <div id="cardGrid" class="grid"></div>
       <div id="gridSentinel" class="sentinel" hidden>加载更多…</div>
       <div id="emptyState" class="empty" hidden></div>
@@ -83,6 +89,21 @@
       <button class="btn btn-icon" type="button" data-close="importDialog" aria-label="关闭">✕</button>
     </div>
     <div class="dialog-body">
+      <section id="hfPanel" class="panel" hidden>
+        <h3>Anima 在线标签库</h3>
+        <div class="hint"><a href="https://huggingface.co/datasets/freedumb2000/anima-tagger-artifacts" target="_blank" rel="noopener noreferrer">Hugging Face · freedumb2000</a> · 29.9 MiB · 273,009 条 · 英文 · 含成人标签</div>
+        <div class="row">
+          <button type="button" id="hfFetch" class="btn btn-primary">下载并合并</button>
+          <span class="muted" id="hfState"></span>
+        </div>
+        <details id="hfNetwork"><summary>代理与离线导入</summary>
+          <label>本机 HTTP 代理端口<input id="hfPort" class="input" type="number" min="1" max="65535" placeholder="跟随系统"></label>
+          <a href="https://huggingface.co/datasets/freedumb2000/anima-tagger-artifacts/resolve/3819f8341e6675df3b0034bcdab37b0de9f6c56e/tags.sqlite" target="_blank" rel="noopener noreferrer">下载指定版本 tags.sqlite</a>
+          <input id="hfPath" class="input" type="text" aria-label="离线词库绝对路径" placeholder=".state/tag_library/imports 内的文件绝对路径">
+          <button id="hfOffline" type="button" class="btn">校验并合并离线文件</button>
+        </details>
+        <div id="hfMsg" class="hint" role="status"></div>
+      </section>
       <section class="panel">
         <h3>标签数据集</h3>
         <p class="hint">支持千绘 tags.sqlite / danbooru-dictionary / 插件快照 JSON / CSV / TSV / TXT（文本上限 8MB）。</p>
@@ -130,7 +151,7 @@
         <div id="pathMsg" class="hint" aria-live="polite"></div>
       </section>
       <section id="animaPanel" class="panel">
-        <h3>Anima 词库（外部词库，本地导入）</h3>
+        <h3>Anima 衣橱预设（本地 JSON）</h3>
         <p class="hint">本插件不随包分发该词库。作者：灵冻不冻（lingdongbudong）。上游仓库：<a href="https://github.com/lingdongbudong/Comfyui-Anima-Wardrobe-V6" target="_blank" rel="noopener noreferrer">Comfyui-Anima-Wardrobe-V6</a>。许可证：PolyForm Strict License 1.0.0；<a href="https://github.com/lingdongbudong/Comfyui-Anima-Wardrobe-V6/blob/main/NOTICE.md" target="_blank" rel="noopener noreferrer">NOTICE</a>。含 18+ 内容，仅限个人非商业本地使用，禁止再分发；商业、衍生或转载请联系原作者取得许可。本插件与上游无隶属或背书关系。请从上游项目 presets/anima_v4_pools.json 下载，或选择本地已有副本导入；旧版本副本请按各自 LICENSE/README 核对许可。</p>
         <p class="hint">canon 预设按导入 JSON 原始键序展开，为独立 clean-room 实现，可能与上游节点输出顺序不同；需要上游节点原始输出请使用上游节点。</p>
         <input id="animaFile" type="file" accept=".json">

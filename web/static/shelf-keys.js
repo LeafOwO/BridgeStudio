@@ -9,7 +9,8 @@
     {id: 'zoomOut', label: '缩小', desc: '缩小当前图片', def: 'Numpad2'},
     {id: 'favorite', label: '收藏 / 取消收藏', desc: '切换当前作品的收藏状态', def: ''},
     {id: 'delete', label: '移入回收站', desc: '删除当前作品（需按回车确认）', def: 'Delete'},
-    {id: 'zoomReset', label: '适应窗口', desc: '图片恢复适应窗口大小', def: ''},
+    {id: 'zoomReset', label: '适应窗口', desc: '图片恢复适应窗口大小', def: 'Digit0'},
+    {id: 'fullscreen', label: '全屏', desc: '进入或退出沉浸看图', def: 'KeyG'},
     {id: 'close', label: '关闭查看器', desc: '关闭图库详情弹层', def: ''},
   ];
   const ACTION_IDS = ACTIONS.map(a => a.id);
@@ -130,7 +131,7 @@
     for (const id of ACTION_IDS) {
       const combo = next[id];
       if (!combo) continue;
-      if (used.has(combo)) next[id] = '';
+      if (used.has(combo)) next[id] = used.has(DEFAULT_KEYS[id]) ? '' : DEFAULT_KEYS[id];
       else used.add(combo);
     }
     bindings = next;
@@ -156,7 +157,10 @@
     const combo = comboFromEvent(e);
     if (!combo) return '';
     for (const action of ACTIONS) if (bindings[action.id] && bindings[action.id] === combo) return action.id;
-    return '';
+    const id = {ArrowLeft:'prev', PageUp:'prev', ArrowRight:'next', PageDown:'next',
+      ArrowUp:'zoomIn', Equal:'zoomIn', 'Shift+Equal':'zoomIn', NumpadAdd:'zoomIn',
+      ArrowDown:'zoomOut', Minus:'zoomOut', NumpadSubtract:'zoomOut'}[combo];
+    return id && bindings[id] === DEFAULT_KEYS[id] ? id : '';
   }
 
   function isReserved(combo) {
@@ -276,7 +280,9 @@
       const row = doc.createElement('div'); row.className = 'shortcut-row';
       const info = doc.createElement('div'); info.className = 'shortcut-info';
       const title = doc.createElement('strong'); title.textContent = action.label;
-      const desc = doc.createElement('span'); desc.className = 'hint'; desc.textContent = action.desc;
+      const aliases = {prev:'← / Page Up',next:'→ / Page Down',zoomIn:'↑ / +',zoomOut:'↓ / −'};
+      const desc = doc.createElement('span'); desc.className = 'hint';
+      desc.textContent = action.desc + (aliases[action.id] && bindings[action.id]===action.def ? ' · '+aliases[action.id] : '');
       info.append(title, desc);
       const current = bindings[action.id];
       const key = doc.createElement('button');

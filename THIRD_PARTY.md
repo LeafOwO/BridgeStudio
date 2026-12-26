@@ -1,6 +1,14 @@
 # 第三方组件与再分发
 
+创作中心的流程设计参考 [Penna](https://github.com/storyAura/Penna)，在现有 Python 与 Web 插件架构中实现。未分发其模型、字库、角色数据或应用程序。
+
+创作中心的 `static/icons.js` 是 `lucide-static` 0.468.0 中选用的图标路径数据，保留 [Lucide 与 Feather 许可](plugins/creative_studio/LUCIDE-LICENSE.txt)。
+
 [MIT](LICENSE) 适用于项目自身代码。保留原版权声明、许可正文与免责声明。依赖不因与本项目打包而改为 MIT。源码分发提供依赖声明、锁定摘要和构建脚本，不包含解释器或 SDK 二进制。
+
+## 可选标签数据
+
+「画师与图鉴」提供 [Anima 社区标签来源](https://huggingface.co/datasets/freedumb2000/anima-tagger-artifacts) 的按需下载入口。源码和便携版均不附带该数据库、模型或衣橱预设。数据来源、固定修订、校验值和独立衣橱预设的说明见[标签库文档](plugins/tag_library/README.md)。
 
 ## Windows 包使用条件
 

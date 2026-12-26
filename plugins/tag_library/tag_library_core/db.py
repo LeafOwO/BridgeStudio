@@ -465,7 +465,7 @@ def replace_clear(db: sqlite3.Connection) -> None:
         "local_translations", "copyright_search_aliases", "tag_library_category_items",
     ):
         db.execute(f"DELETE FROM {table}")
-    db.execute("DELETE FROM metadata WHERE key = ?", (FTS_STAMP_KEY,))
+    db.execute("DELETE FROM metadata WHERE key IN (?, 'anima_hf_revision')", (FTS_STAMP_KEY,))
 
 
 def touch_indexed(db: sqlite3.Connection) -> None:

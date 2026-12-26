@@ -42,3 +42,59 @@
 [data-bridge-panel="viewer"] :is(.dropbox,#metaText,#findImage) { background:var(--card); border-color:var(--line); }
 [data-bridge-panel="intake"] .dropzone.over { background:var(--accent-soft); border-color:var(--accent); }
 [data-bridge-panel="viewer"] .stage { color:#f5f7ff; }
+
+[data-bridge-panel="tag_library"] { --panel-2:var(--panel2); --danger:var(--err); }
+[data-bridge-panel="tag_library"] :is(.col-sub,.preview,.dialog-body .panel,.cat-badge,.btn:not(.btn-primary)) { background:var(--panel2);color:var(--fg);border-color:var(--line); }
+[data-bridge-panel="tag_library"] :is(.sub-item.active,.nav-item.active,.card.selected,.sub-item:hover,.nav-item:hover,.cat-badge) {background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
+[data-bridge-panel="tag_library"] :is(.sync,a,.linkbtn) {color:var(--accent)}
+[data-bridge-panel="tag_library"] .panel {border-radius:8px}
+[data-bridge-panel="tag_library"] .app {height:100vh}
+@media(max-width:900px){[data-bridge-panel="tag_library"] .app {height:auto}}
+
+/* The collector also runs standalone. Override its fixed dark colors only inside Studio. */
+:root[data-bridge-panel="qqcollect"] { --danger:var(--err); }
+[data-bridge-panel="qqcollect"] :is(button,.pill,.chip,.textpre,.thumb-wrap,.similar-item img) {
+  background:var(--field);color:var(--fg);border-color:var(--line);
+}
+[data-bridge-panel="qqcollect"] :is(button:hover:not(:disabled),button.on,.tabs button.on,.chip.lora,.card-tools button.on) {
+  background:var(--accent-soft);color:var(--accent);border-color:var(--accent);
+}
+[data-bridge-panel="qqcollect"] button.accent:not(:disabled) {
+  background:var(--accent);border-color:var(--accent);color:var(--on-accent);
+}
+[data-bridge-panel="qqcollect"] button:disabled {
+  background:var(--panel2);color:var(--dim);border-color:var(--line);opacity:1;
+}
+[data-bridge-panel="qqcollect"] :is(.panel,.tabs,.card,dialog) {background:var(--card);border-color:var(--line)}
+[data-bridge-panel="qqcollect"] .tabs button:not(.on) {background:transparent;border-color:transparent}
+[data-bridge-panel="qqcollect"] :is(.badge,.panel.warn,.pill.warn,.chip.fav) {
+  background:color-mix(in srgb,var(--warn) 7%,var(--card));color:var(--warn);border-color:color-mix(in srgb,var(--warn) 50%,var(--line));
+}
+[data-bridge-panel="qqcollect"] :is(.card-prompt,.crow-title,.crow-body) {color:var(--fg)}
+[data-bridge-panel="qqcollect"] :is(.stat-row,.meta-group,.similar-item) {border-color:var(--line)}
+[data-bridge-panel="qqcollect"] :is(button.danger:not(:disabled),.pill.err,.notice.error) {
+  color:var(--err);border-color:color-mix(in srgb,var(--err) 50%,var(--line));background:color-mix(in srgb,var(--err) 7%,var(--card));
+}
+[data-bridge-panel="qqcollect"] .pill.on {color:var(--ok);border-color:var(--ok)}
+[data-bridge-panel="qqcollect"] .card-tools button:not(.on) {background:var(--card);color:var(--fg)}
+
+:root[data-bridge-panel] :is(button,input:not([type=checkbox],[type=radio],[type=range]),textarea,select,.panel,.card,dialog) {border-radius:7px;letter-spacing:0}
+:root[data-bridge-panel] :is(button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible) {outline:2px solid var(--focus);outline-offset:2px}
+:root[data-bridge-panel] :is(.tabs,.toolbar,.tabbar) {border-color:var(--line)}
+:root[data-bridge-panel] :is(.tabs button.on,.tabs button.active,.tabs button[aria-selected=true]) {color:var(--accent);background:var(--accent-soft);border-color:transparent;font-weight:600}
+:root[data-bridge-panel] :is(.card,.panel,.modalbox,dialog) {box-shadow:none}
+:root[data-bridge-panel] button:disabled {cursor:not-allowed}
+:root[data-bridge-panel=toolflow]:not([data-expert=on]) :is(.developer-tool,[data-tab=link],#tab-link) {display:none!important}
+
+#recipeDialog {width:min(480px,90vw);padding:20px;max-height:85vh;overflow:auto}
+#recipeDialog h2 {margin:0 0 14px}
+#recipeDialog>label {display:grid;grid-template-columns:65px minmax(0,1fr);gap:8px;margin:10px 0;align-items:center}
+#recipeDialog :is(select,input) {min-width:0}
+#recipeFields {display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));gap:8px;margin-top:18px}
+#recipeFields label {display:flex;gap:6px;align-items:center;overflow-wrap:anywhere}
+#recipeState {color:var(--warn)}
+
+/* The host removes this after the initial themed layout. */
+:root[data-panel-preparing], :root[data-panel-preparing] *, :root[data-panel-preparing] *::before, :root[data-panel-preparing] *::after {
+  transition:none!important;animation:none!important;
+}

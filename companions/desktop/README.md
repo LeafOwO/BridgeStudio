@@ -4,7 +4,9 @@
 
 ## 后台运行与托盘
 
-`Bridge Studio.exe --start` 启动独立 `background` 后台时不保留窗口；后台 Web 服务会在 Windows 通知区域添加 Bridge Studio 托盘图标：单击/双击打开面板，右键菜单可打开程序所在目录或退出后台服务。同样，`启动面板.cmd` / `bin\comfyctl-web.cmd` 默认带 `--tray`，`py/main.py web --tray` 可按需启用。桌面窗口模式（`Bridge Studio.exe` 无参数）不添加托盘图标。托盘使用 Python 标准库通过 Win32 API 实现，不依赖 WebView 或第三方包；添加失败时 Web 服务继续运行。
+双击 `Bridge Studio.exe` 打开桌面工作台，`Bridge Studio.exe --cpu` 使用软件渲染。点击主窗口右上角的 X 后保留服务和托盘，单击图标或重新运行程序可恢复窗口。退出服务请用托盘右键菜单或「设置 → 维护」。
+
+`Bridge Studio.exe --start` 启动独立的网页后台。该模式下单击托盘图标打开浏览器。`启动面板.cmd` 和 `bin\comfyctl-web.cmd` 默认带 `--tray`，`py/main.py web --tray` 也可按需启用。
 
 ## 卸载器
 

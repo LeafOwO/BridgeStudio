@@ -181,6 +181,55 @@ class GalleryMetadataTests(unittest.TestCase):
         self.assertEqual(result['negative'], '')
         self.assertNotIn('seed', result['settings'])
 
+    def parse_three(self, key, obj):
+        def load(name, path):
+            spec = importlib.util.spec_from_file_location(name, ROOT / path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+        inspector = load('inspector', 'companions/ComfyUI-Image-Meta-Inspector/parsers.py')
+        intake = load('intake', 'plugins/intake/intake_core/metadata.py')
+        image = png(tag(key, obj, b'iTXt'))
+        return (inspector.analyze_metadata({key: json.dumps(obj)}),
+                self.inspect(image), intake.parse_bytes(image))
+
+    def test_layout_and_loader_roundtrip(self):
+        source = graph()
+        layout = dict(bbox_format='xyxy', bbox_coord_space='pixel', summary={'caption': 'a  b'},
+                      items=[dict(caption='x <lora:ink:0.5>', bbox=[0, 21, 900, 1011])])
+        source['76'] = dict(class_type='MossBBox', inputs={'layout_json':json.dumps(layout)})
+        source['3']['inputs']['text'] = ['76', 0]
+        model = '1'
+        for n in range(5):
+            slots = [dict(item_type='folder' if i == 2 else 'lora', name=f'm{n}_{i}',
+                          enabled=i < 3, weight=0.6, clip_weight=0) for i in range(61)]
+            payload = dict(entries=slots if n % 2 else dict(enumerate(slots)))
+            source[str(n+10)] = dict(class_type='ZmlPowerLoraLoader', inputs={
+                'lora_loader_data':json.dumps(payload) if n < 3 else payload, 'model':[model,0]})
+            model = str(n+10)
+        source['5']['inputs']['model'] = [model,0]
+        node, shelf, intake = self.parse_three('prompt', source)
+        for result in (node, shelf, intake):
+            self.assertEqual(json.loads(result['positive']), layout)
+            self.assertEqual(result['negative'], 'dust')
+        for stack in (node['loras'], shelf['loras'], intake['groups'][0]['loras']):
+            self.assertEqual([(x['name'], x['model_weight'], x['clip_weight'], x['origin']) for x in stack],
+                             [(f'm{n}_{i}', .6, 0, 'lora_loader_data') for n in range(5) for i in range(2)])
+
+    def test_swarmui_across_readers(self):
+        payload = dict(sui_image_params=dict(prompt='海', negativeprompt='云', cfgscale='2.5', steps='25',
+                       seed='9039455730938400635', sampler='er_sde', scheduler='simple', width=768, height=1368,
+                       model='moss.safetensors', loras=','.join(f'a:b{i}:.4:1' for i in range(8))))
+        node, shelf, intake = self.parse_three('parameters', payload)
+        for result in (node, shelf, intake):
+            self.assertEqual((result['source'], result['positive'], result['negative']), ('swarmui', '海', '云'))
+        for stack in (node['loras'], shelf['loras'], intake['groups'][0]['loras']):
+            self.assertEqual(len(stack), 8)
+            self.assertEqual((stack[0]['name'], stack[0]['model_weight'], stack[0]['clip_weight']), ('a:b0', .4, 1))
+        self.assertEqual(intake['size'], [768, 1368])
+        self.assertEqual(intake['sampler']['seed'], 9039455730938400635)
+        self.assertEqual(shelf['settings']['seed'], '9039455730938400635')
+
     def test_api_graph_fields_and_image_text_variants(self):
         for kind in (b'tEXt', b'zTXt', b'iTXt'):
             with self.subTest(kind=kind), patch('zlib.decompress', side_effect=AssertionError('unbounded')):

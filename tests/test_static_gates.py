@@ -106,7 +106,7 @@ class StaticGateTests(unittest.TestCase):
         pattern = re.compile(
             r"(?:\bwindow\.)?\bparent(?:\.(?:document|state)\b|\s*\[\s*['\"](?:document|state)['\"]\s*\])")
         for name, data in _files().items():
-            if name.startswith("tests/"):
+            if name.startswith("tests/") or not name.endswith((".js", ".html")):
                 continue
             text = data.decode("utf-8-sig")
             if name.endswith(".js"):

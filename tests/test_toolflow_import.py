@@ -840,6 +840,38 @@ class ToolflowImportTests(unittest.TestCase):
         self.assertIn("2", {s["node"] for s in an["prompts"]["positive"]["sources"]})
         self.assertEqual(an["prompts"]["composed_text"], "best quality photo")
 
+    def test_toolflow_and_drop_share_prompt_targets_and_preserve_graph(self):
+        from agentbridge.services.workflow_fields import auto_fields
+        from toolflow_core import analyzer
+        graph = {
+            "a": dict(class_type="KSampler", inputs=dict(positive=["p", 0], negative=["n", 0])),
+            "b": dict(class_type="KSamplerAdvanced", inputs=dict(positive=["m", 0], negative=["n2", 0])),
+            "p": dict(class_type="CLIPTextEncode", inputs=dict(text=["j", 0])),
+            "m": dict(class_type="CLIPTextEncode", inputs=dict(text="second sampler")),
+            "n": dict(class_type="CLIPTextEncodeSDXL", inputs=dict(text_g="fog", text_l="rain")),
+            "n2": dict(class_type="CLIPTextEncode", inputs=dict(text="cold")),
+            "j": dict(class_type="JoinStringMulti", inputs=dict(
+                inputcount=3, string_1=["q", 0], string_2=["body", 0], string_3="", delimiter=", ")),
+            "q": dict(class_type="PrimitiveString", inputs=dict(value="quality"*20), _meta=dict(title="质量正文")),
+            "body": dict(class_type="PrimitiveStringMultiline", inputs=dict(value=""), _meta=dict(title="正文")),
+        }
+        original = copy.deepcopy(graph)
+        report = analyzer.analyze(graph)["prompts"]
+        expected = {("q","value"), ("body","value"), ("m","text"), ("j","string_3"),
+                    ("n","text_g"), ("n","text_l"), ("n2","text")}
+        for spec in (report, auto_fields(graph)):
+            fields = [f for f in spec["fields"] if f["type"] == "textarea"]
+            self.assertEqual(next(f["node"] for f in fields if f["key"]==spec["prompt_slot"]), "body")
+            self.assertEqual(len(fields), len(expected))
+            self.assertEqual({(f["node"], f["input"]) for f in fields}, expected)
+            self.assertEqual(sum(f["key"].startswith("negative") for f in fields), 3)
+            result = registry.apply_values(graph, spec, {f["key"]: f["key"] for f in fields})
+            for f in fields:
+                self.assertEqual(result[f["node"]]["inputs"][f["input"]], f["key"])
+            self.assertEqual(result["j"]["inputs"]["string_2"], ["body", 0])
+            self.assertEqual(result["j"]["inputs"]["delimiter"], ", ")
+        self.assertEqual(graph, original)
+
     def test_multi_variant_fields_validate_and_promote_variants(self):
         from agentbridge import registry as reg, workflow_store
         from toolflow_core import editor

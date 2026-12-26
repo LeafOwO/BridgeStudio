@@ -52,6 +52,8 @@ print(sum(row['exposed'] is True for row in rows))
 
 ## 如何选对能力
 
+- 创作工坊 B+ 由 `creative_studio` 提供。经授权用 `creative.catalog` 列页、`creative.page` 按 id 读稿。仅 `creative.suggest` 可写入待审建议，传 id、section、original、text，顶层 confirm=true；采纳留在面板。不得读取模型密钥、长期偏好、私有聊天或直接执行模型输出。详见插件说明。
+
 - 查插件：`meta` + `system.plugins`。查工作台和工作流入口：`studio` + `studio.overview`。列工作流：`toolflow` + `workflow.catalog`。只在用户允许读取该项目内容时使用后两项。
 - 群聊采集器（独立版 `qqcollect`）与群聊采集器 · AstrBot 插件版（`qqinbox`）只在本地 Web 面板使用，均未加入 Agent 网关 POLICY；`qqcollect` 读取本机 QCE/OneBot 并在 `.state/qqcollect/` 保存群号、图片、提示词、黑名单/特别关心配置与下载的群文件（`group_files/`），QCE token 只按配置路径本地读取，不要经网关尝试访问或外发这些内容；`qqinbox` 过滤配置存于 `.state/qqinbox/filters.json`，均由本机管理员面板使用。
 - 画师与图鉴（`tag_library`）只在本地 Web 面板/CLI 使用，未加入 Agent 网关 POLICY；通过网关调用其能力会得到 `capability_not_exposed`。

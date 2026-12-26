@@ -217,7 +217,9 @@ class DesktopLifecycle(unittest.TestCase):
     def test_abandoned_client(self):
         import _winapi as win
         identity = self.command('--start')
-        key = hashlib.sha256((str(self.root) + '\\').upper().encode('utf-8')).hexdigest().upper()
+        sid = subprocess.check_output([str(Path(os.environ['SystemRoot']) / 'System32' / 'whoami.exe'),
+                                       '/user', '/fo', 'csv', '/nh']).strip().rsplit(b',', 1)[1].strip(b'"')
+        key = hashlib.sha256((str(self.root) + '\\').upper().encode('utf-8') + b'|' + sid).hexdigest().upper()
         pipe = '\\\\.\\pipe\\BridgeStudio-' + key
         win.WaitNamedPipe(pipe, 3000)
         handle = win.CreateFile(pipe, 0xc0000000, 0, 0, 3, 0, 0)

@@ -6,6 +6,21 @@ function loraWeightValue(value, fallback=0){
 }
 
 async function loadStack(wf){
+  const jump=$('#jumpInlineLora');
+  const setEditable=ok=>{
+    if(!jump?.closest) return;
+    const card=jump.closest('.card');
+    if(!card) return;
+    for(let s=card.nextElementSibling; s; s=s.nextElementSibling) s.hidden=!ok;
+    jump.hidden=ok;
+    $('#savedState').textContent=ok?'修改后自动保存':'';
+  };
+  setEditable(false);
+  if(jump) jump.onclick=async()=>{
+    window.agentBridgePanels.openTab('gen');
+    if(state.wf!==wf) await selectWf(wf);
+    if(state.wf===wf) document.querySelector('[data-jump="loraCard"]')?.click();
+  };
   state.loraWf = wf;
   if(!Array.isArray(state.stack)) state.stack = [];
   $('#stack').replaceChildren();
@@ -19,11 +34,11 @@ async function loadStack(wf){
     if(wf!==state.loraWf) return;
     state.stack = [];
     $('#stackCount').textContent = '—';
-    $('#stack').innerHTML = '<div class="hint">这个工作流没有 LoRA 字段：' + esc(e.message) + '</div>';
-    loadPresets('lora', wf);
+    $('#stack').textContent = /LoRA 字段|lora_stack|没有.*LoRA/i.test(e.message) ? '此工作流没有可编辑的默认 LoRA' : e.message;
     return;
   }
   if(wf!==state.loraWf) return;
+  setEditable(true);
   state.stack = (d.items||[]).map(x => {
     const strength = loraWeightValue(x.strength, 0);
     const clipSource = x.clipStrength !== undefined && x.clipStrength !== null ? x.clipStrength : x.strength;
@@ -247,6 +262,7 @@ async function savePreset(kind){
   const name = window.prompt(kind === 'lora' ? 'LoRA 预设名：' : '提示词预设名：');
   if(!name) return;
   const body = {type: kind, action: 'save', name, workflow: wf};
+  let temporaryLora = false;
   if(kind === 'prompt'){
     body.positive = $('#positive').value;
     body.negative = $('#negative').value;
@@ -254,10 +270,15 @@ async function savePreset(kind){
     const slot = state.detail && state.detail.prompt_slot;
     if(slot) delete p[slot];
     delete p.negative;
+    for(const key of Object.keys(p)){
+      if(!key.startsWith('studio_loras_')) continue;
+      temporaryLora = true;
+      delete p[key];
+    }
     body.params = p;
   }
   await api('/api/presets', {method:'POST', body: JSON.stringify(body)});
-  toast('已保存预设 ' + name);
+  toast('已保存预设 ' + name + (temporaryLora ? ' · 未包含本次出图的临时 LoRA' : ''));
   await loadPresets(kind, currentWf(kind));
 }
 

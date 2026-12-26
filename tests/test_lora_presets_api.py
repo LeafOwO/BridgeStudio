@@ -211,7 +211,42 @@ class LoraPresetApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         defaults = self.saved_spec()['defaults']
         self.assertEqual(defaults['positive'], 'VALUE_A')
+        self.assertEqual(defaults['negative'], 'old negative')
         self.assertEqual(defaults['test_prefix'], 'VALUE_A')
+
+    def test_temporary_loras_do_not_block_new_or_legacy_prompt_presets(self):
+        from agentbridge.services import presets as ps
+        payload = {'workflow': 'demo', 'params': {'test_prefix': 'sun',
+                   'studio_loras_0': [], 'studio_loras_dual_1': [{'name': 'sample'}]}}
+        ps.save_preset('prompt', 'current', payload, 'demo')
+        ps.import_presets('prompt', {'legacy': payload})
+        for name in ('current', 'legacy'):
+            status, reply = self.preset_api.api_presets_post(FakeWeb(), {}, {
+                'type': 'prompt', 'action': 'apply', 'name': name, 'workflow': 'demo'})
+            self.assertEqual(status, 200, reply)
+            self.assertEqual(reply['data']['preset']['params'], {'test_prefix': 'sun'})
+            defaults = self.saved_spec()['defaults']
+            self.assertEqual(defaults['test_prefix'], 'sun')
+            self.assertFalse(any(k.startswith('studio_loras_') for k in defaults))
+
+    def test_blank_first_negative_inherits_but_other_parts_can_be_cleared(self):
+        from agentbridge.services import presets as ps
+        ps.import_presets('prompt', {'legacy': {'workflow': 'demo', 'negative': ' \n',
+                           'params': {'negative': '', 'test_prefix': ''}}})
+        for apply in ('web', 'cli'):
+            with self.subTest(apply=apply):
+                if apply == 'web':
+                    status, _ = self.preset_api.api_presets_post(FakeWeb(), {}, {
+                        'type': 'prompt', 'action': 'apply', 'name': 'legacy', 'workflow': 'demo'})
+                    self.assertEqual(status, 200)
+                else:
+                    ps.apply_preset('prompt', 'legacy')
+                defaults = self.saved_spec()['defaults']
+                self.assertEqual(defaults['negative'], 'old negative')
+                self.assertEqual(defaults['test_prefix'], '')
+        defaults = {'negative_2': 'rain'}
+        ps.apply_prompt_defaults(defaults, 'positive', {'negative': 'fog', 'params': {'negative_2': ''}})
+        self.assertEqual(defaults, {'negative': 'fog', 'negative_2': ''})
 
 
 if __name__ == '__main__':

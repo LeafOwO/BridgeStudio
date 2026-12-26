@@ -1733,6 +1733,51 @@
     syncThemeUI();
     startRenderLoop();
     renderSceneObjectUIOnly();
+    installCreativeBridge();
+  }
+
+  function installCreativeBridge(){
+    const ticket = new URLSearchParams(location.search).get('creative');
+    if (!role.localAdmin || !/^[a-f0-9]{32}$/.test(ticket || '') || window.parent === window) return;
+    const emit = (type, payload = {}) => window.parent.postMessage({type,ticket,...payload},location.origin);
+    const initial = structuredClone(engine.serializeProject('构图'));
+    let active = '', restoring = false, last = '';
+    const snapshot = () => engine.serializeProject('构图');
+    function push(force) {
+      if(!active || restoring) return;
+      const project = snapshot(), data = JSON.stringify(project);
+      if(data !== last || force) {
+        last = data;
+        emit('scene.save',{page:active,project});
+      }
+    }
+    window.addEventListener('message', async ev => {
+      const m=ev.data;
+      if(ev.source!==window.parent || ev.origin!==location.origin || m?.ticket!==ticket) return;
+      if(m.type==='scene.load' && !restoring) {
+        push(true);restoring=true;
+        try{
+          const project=m.project ? (await api('/api/previz/v1/validate',{
+            method:'POST',body:JSON.stringify({kind:'project',data:m.project})
+          })).normalized : structuredClone(initial);
+          engine.loadProject(project);currentProjectId=null;currentProjectName='';
+          active=m.page;syncAll();render();last=JSON.stringify(snapshot());
+          emit('scene.loaded',{page:active});
+        } catch(_){active='';emit('scene.error',{page:m.page});}
+        finally{restoring=false;}
+      } else if(m.page===active && !restoring){
+        if(m.type==='scene.capture') {
+          push(true);
+          try{
+            const W=Math.min(8192,Math.max(64,m.width|0)),H=Math.min(8192,Math.max(64,m.height|0));
+            const data=engine.compile(W,H);
+            emit('scene.layout',{page:active,layout:data.moss_draft_skeleton,caption:engine.buildAiCameraPrompt()});
+          }catch(_){emit('scene.error',{page:active});}
+        } else if(m.type==='scene.flush')push(true);
+      }
+    });
+    window.setInterval(()=>push(false),1100);
+    emit('scene.ready');
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

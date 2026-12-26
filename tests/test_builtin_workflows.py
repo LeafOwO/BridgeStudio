@@ -45,6 +45,64 @@ EXPECTED = {
 
 
 class BuiltinWorkflowTests(unittest.TestCase):
+    def test_studio_inline_lora_injection_and_disable(self):
+        from agentbridge.services import lora, run_api
+        for wf in ("moss","anima","krea2","mimi_moss_k2_native"):
+            spec = registry.get(wf)
+            graph = registry.load_graph(spec)
+            variant = registry.variant_id(spec,None)
+            groups = lora.studio_fields(graph,variant)
+            self.assertTrue(groups,wf)
+            params = {g["key"]:[dict(name=f"model{idx}.safetensors",strength=.48,clipStrength=.25)]
+                      for idx,g in enumerate(groups)}
+            result = run_api.prepare_submission(wf,params,dry_run=True)['graph']
+            for idx,g in enumerate(groups):
+                node_id = f'bs_lora_{idx}_0'
+                new = result[node_id]
+                self.assertEqual(new['inputs']['lora_name'], f'model{idx}.safetensors')
+                self.assertEqual(new['inputs']['strength_model'],.48)
+                self.assertEqual(new['inputs']['strength_clip'],.25)
+                self.assertTrue(any(n['inputs'].get('model') == [node_id,0] for n in result.values()))
+                self.assertTrue(any(n['inputs'].get('clip') == [node_id,1] for n in result.values()))
+                params[g["key"]][0]['active']=False
+            unused = run_api.prepare_submission(wf,params,dry_run=True)['graph']
+            self.assertEqual(unused,run_api.prepare_submission(wf,{},dry_run=True)['graph'])
+            self.assertEqual(graph,registry.load_graph(spec))
+
+    def test_shared_encoder_does_not_leak_clip_between_models(self):
+        from agentbridge.services import lora
+        for order in (('left','right'),('right','left')):
+            for which in (0,1):
+                graph = {
+                    'a':dict(class_type='UNETLoader',inputs={}),
+                    'b':dict(class_type='UNETLoader',inputs={}),
+                    'clip':dict(class_type='CLIPLoader',inputs={}),
+                    'text':dict(class_type='CLIPTextEncode',inputs=dict(clip=['clip',0])),
+                }
+                for nid in order:
+                    graph[nid] = dict(class_type='KSampler', inputs=dict(
+                        model=['a' if nid=='left' else 'b',0],positive=['text',0]))
+                slots = lora.studio_fields(graph)
+                self.assertEqual([s['lora_model_only'] for s in slots], [True,True])
+                other = list(graph[order[1-which]]['inputs']['model'])
+                result = lora.insert_studio_loras(graph, {
+                    slots[which]['key']:[dict(name='test.safetensors',strength=.5,clipStrength=.9)]})
+                self.assertEqual(result['text']['inputs']['clip'],['clip',0])
+                self.assertEqual(result[order[1-which]]['inputs']['model'],other)
+                loader = result[order[which]]['inputs']['model'][0]
+                self.assertEqual(result[loader]['class_type'],'LoraLoaderModelOnly')
+                self.assertNotIn('clip',result[loader]['inputs'])
+
+    def test_native_lora_only_replaces_selected_node(self):
+        from agentbridge.services import lora
+        graph = {'1':dict(class_type='CheckpointLoaderSimple',inputs={}),
+                 '2':dict(class_type='LoraLoader',inputs=dict(lora_name='first',model=['1',0],clip=['1',1])),
+                 '3':dict(class_type='LoraLoader',inputs=dict(lora_name='second',model=['2',0],clip=['2',1])),
+                 '4':dict(class_type='KSampler',inputs=dict(model=['3',0]))}
+        result = lora.insert_studio_loras(graph,{'studio_loras_0':[]})
+        self.assertEqual(result['3']['inputs'],dict(lora_name='second',model=['1',0],clip=['1',1]))
+        self.assertEqual(result['4']['inputs']['model'],['3',0])
+
     @classmethod
     def setUpClass(cls):
         registry.load_all(refresh=True)

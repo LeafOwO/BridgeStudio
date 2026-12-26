@@ -78,14 +78,7 @@ def api_presets_post(web, q, body):
             if kind == "lora":
                 defaults["lora_stack"] = registry.dump_lora_specs(item.get("items") or [])
             else:
-                spec = registry.get(target)
-                slot = spec.get("prompt_slot")
-                if slot and item.get("positive") is not None:
-                    defaults[slot] = item["positive"]
-                if item.get("negative") is not None:
-                    defaults["negative"] = item["negative"]
-                for k, v in (item.get("params") or {}).items():
-                    defaults[k] = v
+                ps.apply_prompt_defaults(defaults, data.get("prompt_slot"), item)
 
         registry.update_spec_file(target, _mut)
         return web.ok({"kind": kind, "name": name, "workflow": target, "preset": item})

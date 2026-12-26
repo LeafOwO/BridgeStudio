@@ -136,7 +136,16 @@
       if (!trusted() || !element.isConnected || !e.isTrusted || !e.isPrimary || e.pointerType !== 'mouse' ||
           e.button !== 0 || e.buttons !== 1 || blockedControl(element, e.target)) return;
       let rows;
-      try { rows = selection(item, getSelected); }
+      try {
+        rows = selection(item, getSelected);
+        if (window.MediaShelf?.shareEnabled?.() && item.scope !== 'share') {
+          const copies = rows.map(row => window.MediaShelf.shareFor(row.key));
+          if (copies.some(copy => !copy || copy.scope !== 'share')) {
+            notify('请先生成所选图片的分享副本'); return;
+          }
+          rows = [...new Map(copies.map(copy => [copy.relative, describe(copy)])).values()];
+        }
+      }
       catch { notify('拖放选择无效，最多选择 64 个文件。'); return; }
       const drag = current = {element, doc, controller:new AbortController()};
       drag.timer = setTimeout(() => { if (current === drag) reset(); }, bridge ? 6000 : 60000);

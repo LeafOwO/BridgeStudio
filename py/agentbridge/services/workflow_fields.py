@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import deque
+import re
 
 from .. import node_catalog
 
@@ -98,84 +99,72 @@ def _resolve_text_encoder(graph: dict, ref, max_depth: int = 24) -> str | None:
     return candidates[0][4]
 
 
-def _literal_text_source(graph: dict, start_id: str, max_depth: int = 24):
-    """从文本编码器/链接下游找到可写的字面量文本源（PrimitiveString/Join/Concat）。
-
-    返回 (node_id, input_name, text) 或 None；优先标题含「提示词/prompt」且文本更长的源。
-    """
-    seen: set[str] = set()
-    queue: deque[tuple[str, int]] = deque([(str(start_id), 0)])
-    candidates: list[tuple[int, int, int, str, str, str]] = []
-    order = 0
-    while queue:
-        nid, depth = queue.popleft()
-        if depth > max_depth or nid in seen or nid not in graph:
+def prompt_sources(graph: dict, notes: list[str]):
+    """Trace conditioning and string inputs separately. Keep all writable endpoints."""
+    queue = deque()
+    for node in graph.values():
+        ins = node.get("inputs") or {}
+        cls = str(node.get("class_type") or "").lower()
+        if not ("sampler" in cls or "guider" in cls or "positive" in ins and "negative" in ins):
             continue
-        seen.add(nid)
-        node = graph.get(nid) or {}
+        for key in ("positive", "negative", "conditioning"):
+            if key in ins and (key != "conditioning" or "positive" not in ins):
+                queue.append(("negative" if key == "negative" else "positive", ins[key], False, 0))
+    seen = set()
+    found = {"positive": {}, "negative": {}}
+    zeroed = False
+    while queue:
+        side, ref, string_path, depth = queue.popleft()
+        if depth > 40 or not isinstance(ref, list) or len(ref) != 2:
+            continue
+        nid = str(ref[0])
+        mark = (nid, side, string_path)
+        if mark in seen or nid not in graph:
+            continue
+        seen.add(mark)
+        node = graph[nid]
         cls = str(node.get("class_type") or "")
         ins = node.get("inputs") or {}
-        if cls in TEXT_ENCODERS:
-            text = ins.get("text")
-            if isinstance(text, str) and text:
-                candidates.append((0, len(text), -order, nid, "text", text))
-            elif isinstance(text, list) and len(text) >= 2:
-                queue.append((str(text[0]), depth + 1))
-            order += 1
-            continue
-        if cls in ("PrimitiveStringMultiline", "PrimitiveString", "String", "Text", "Text Multiline", "StringConstant"):
-            name = "value" if cls.startswith("PrimitiveString") else ("string" if cls in ("String", "StringConstant") else "text")
-            val = ins.get(name)
-            if isinstance(val, str):
-                title = str(((node.get("_meta") or {}).get("title")) or "")
-                score = 1 if ("提示词" in title or "prompt" in title.lower()) else 0
-                candidates.append((score, len(val), -order, nid, name, val))
-            order += 1
-            continue
-        if cls in ("JoinStringMulti", "JoinStringMulti?", "StringConcatenate", "StringConcatenate?"):
-            if cls.startswith("JoinString"):
-                keys = [f"string_{i}" for i in range(1, max(1, int(ins.get("inputcount") or 0)) + 1)]
-            else:
-                keys = ["string_a", "string_b"]
-            for key in keys:
-                val = ins.get(key)
-                if isinstance(val, list) and len(val) >= 2:
-                    queue.append((str(val[0]), depth + 1))
-                elif isinstance(val, str) and val:
-                    candidates.append((0, len(val), -order, nid, key, val))
-            order += 1
-    if not candidates:
-        return None
-    candidates.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
-    _score, _length, _order, nid, name, text = candidates[0]
-    return nid, name, text
-
-
-def _ref_traverses_zeroing(graph: dict, ref, max_depth: int = 24) -> bool:
-    """条件链上是否经过 ConditioningZeroOut 等置零节点（负向词不生效）。"""
-    if not isinstance(ref, list) or not ref:
-        return False
-    root = str(ref[0])
-    seen: set[str] = set()
-    queue: deque[tuple[str, int]] = deque([(root, 1)])
-    while queue:
-        nid, depth = queue.popleft()
-        if depth > max_depth or nid in seen or nid not in graph:
-            continue
-        seen.add(nid)
-        node = graph.get(nid) or {}
-        cls = str(node.get("class_type") or "")
         if node_catalog.is_zeroing_node(cls):
-            return True
-        if depth >= max_depth:
+            zeroed = True
             continue
-        for value in (node.get("inputs") or {}).values():
-            if isinstance(value, list) and len(value) >= 2:
-                nxt = str(value[0])
-                if nxt in graph and nxt not in seen:
-                    queue.append((nxt, depth + 1))
-    return False
+        encoder = cls in TEXT_ENCODERS or "textencode" in cls.lower() or "cliptext" in cls.lower()
+        for key, value in ins.items():
+            name = key.lower()
+            if encoder or string_path:
+                literal = (re.fullmatch(r"(?:text|prompt|string|str)(?:[_. ]?(?:\d+|[a-z]|prompt|positive|negative))?", name)
+                           or name in ("t5xxl", "clip_l", "clip_g", "text_g", "text_l", "positive", "negative",
+                                       "positive_prompt", "negative_prompt", "prompt_text", "text_input", "multiline_text")
+                           or (string_path and name in ("value", "input", "any", "anything", "wildcard_text", "populated_text")))
+                if not literal or (name in ("positive", "negative", "positive_prompt", "negative_prompt")
+                                   and not name.startswith(side)):
+                    continue
+                if isinstance(value, list):
+                    queue.append((side, value, True, depth + 1))
+                elif isinstance(value, str):
+                    meta = node.get("_meta") or {}
+                    title = str(meta.get("title") or "")[:90].strip() if isinstance(meta, dict) else ""
+                    if title == cls:
+                        title = ""
+                    found[side][nid, key] = title
+            elif isinstance(value, list) and (name.startswith(("condition", "cond_", side))
+                    or name in ("input", "anything", "any", "cond", "c", "data", "value", "in", "guidance")
+                    or re.fullmatch(r"(?:input|in|c|cond)_?\d+", name)):
+                queue.append((side, value, False, depth + 1))
+    if zeroed:
+        notes.append("条件置零分支不提供文本输入")
+    if found["positive"] or found["negative"]:
+        notes.append("已沿上游条件与文本节点定位可编辑提示词")
+    return found
 
+
+def prompt_priority(title: str) -> int:
+    name = title.lower()
+    if any(t in name for t in ("质量", "品质", "前缀", "后缀", "quality", "prefix", "suffix", "风格", "style")):
+        return 2
+    if any(t in name for t in ("提示词", "正文", "prompt", "main", "主体", "画面描述")):
+        return 0
+    return 1
 
 def auto_fields(graph: dict, lora_loader: str | None = None) -> dict:
     """从 graph 推断可调参数（采样器 / 提示词 / 尺寸 / LoRA / 模型）。"""
@@ -188,25 +177,9 @@ def auto_fields(graph: dict, lora_loader: str | None = None) -> dict:
         fields.append(f)
 
     sampler = next(((nid, n) for nid, n in graph.items() if n.get("class_type") in SAMPLERS), None)
-    positive_id = negative_id = None
-    positive_chained = negative_chained = negative_zeroed = False
     if sampler:
         nid, node = sampler
         ins = node.get("inputs") or {}
-        for slot, target in (("positive", "pos"), ("negative", "neg")):
-            ref = ins.get(slot)
-            enc_id = _resolve_text_encoder(graph, ref)
-            if enc_id:
-                direct = isinstance(ref, list) and bool(ref) and str(ref[0]) == enc_id
-                if target == "pos":
-                    positive_id = enc_id
-                    positive_chained = not direct
-                elif _ref_traverses_zeroing(graph, ref):
-                    negative_zeroed = True
-                else:
-                    negative_id = enc_id
-                    negative_chained = not direct
-
         for key, label, typ, extra in (
             ("steps", "步数", "int", {"min": 1, "max": 100}),
             ("cfg", "CFG", "float", {"min": 0.5, "max": 20, "step": 0.1}),
@@ -218,40 +191,23 @@ def auto_fields(graph: dict, lora_loader: str | None = None) -> dict:
             if inp in ins and inp not in _linked_inputs(node):
                 add(key, label, nid, inp, typ, **extra)
 
-    if positive_id:
-        node = graph.get(str(positive_id)) or {}
-        ins = node.get("inputs") or {}
-        p_input = "text"
-        if isinstance(ins.get("text"), list):
-            lit = _literal_text_source(graph, positive_id)
-            if lit:
-                positive_id, p_input, _text = lit
-                notes.append(f"正向提示词经上游文本节点定位到 {positive_id}.{p_input}")
-            else:
-                notes.append("正向提示词指向链接输入且未找到上游文本源，已跳过 positive 字段")
-                positive_id = None
-    if positive_id:
-        add("positive", "正向提示词", positive_id, p_input, "textarea")
-        if positive_chained:
-            notes.append(f"正向提示词经上游条件/中继节点定位到编码器/文本源 {positive_id}")
-    else:
-        notes.append("没找到接在 sampler.positive（含上游条件/中继节点）上的 CLIPTextEncode，需要手工指定 prompt_slot")
-    if negative_id:
-        node = graph.get(str(negative_id)) or {}
-        ins = node.get("inputs") or {}
-        n_input = "text"
-        if isinstance(ins.get("text"), list):
-            lit = _literal_text_source(graph, negative_id)
-            if lit:
-                negative_id, n_input, _text = lit
-            else:
-                negative_id = None
-    if negative_id:
-        add("negative", "反向提示词", negative_id, n_input, "textarea")
-        if negative_chained:
-            notes.append(f"反向提示词经上游条件/中继节点定位到编码器 {negative_id}")
-    elif negative_zeroed:
-        notes.append("反向条件被 ConditioningZeroOut 置零，提示词不生效，未生成 negative 字段")
+    sources = prompt_sources(graph, notes)
+    used = set()
+    for side, label in (("positive", "正向提示词"), ("negative", "反向提示词")):
+        ranked = sorted(sources[side].items(), key=lambda item: prompt_priority(item[1]))
+        index = 0
+        for (source_id, name), title in ranked:
+            if (source_id, name) in used:
+                continue
+            used.add((source_id, name))
+            index += 1
+            key = side if index == 1 else f"{side}_{index}"
+            caption = title or (label if index == 1 else f"{label} {index}")
+            if (source_id, name) in sources["positive"] and (source_id, name) in sources["negative"]:
+                caption += "（正反向共用）"
+            add(key, caption, source_id, name, "textarea", section="提示词")
+    if not sources["positive"]:
+        notes.append("未找到连接到采样器的正向文本源，可在字段映射中指定 prompt_slot")
 
     latent = next(((nid, n) for nid, n in graph.items() if n.get("class_type") in LATENTS), None)
     if latent:
@@ -292,18 +248,20 @@ def auto_fields(graph: dict, lora_loader: str | None = None) -> dict:
         if "batch_size" in ins and "batch_size" not in linked:
             add("batch", "每批张数", nid, "batch_size", "int", min=1, max=16, step=1)
 
-    lora = None
-    if lora_loader:
-        lora = next(((nid, n) for nid, n in graph.items() if n.get("class_type") == lora_loader), None)
-    if lora is None:
-        lora = next(((nid, n) for nid, n in graph.items() if n.get("class_type") in LORA_LOADERS), None)
-    if lora:
-        nid, node = lora
-        if "loras" in (node.get("inputs") or {}):
-            add("lora_stack", "LoRA 栈", nid, "loras", "loras")
-        elif "lora_name" in (node.get("inputs") or {}):
-            add("lora_stack", "LoRA 栈", nid, "lora_name", "loras")
-            notes.append("这个工作流用的是原生 LoraLoader（单 LoRA 输入），栈会自动改走 chain 重建")
+    candidates = [(nid, node) for nid, node in graph.items()
+                  if node.get("class_type") in LORA_LOADERS or
+                  (lora_loader and node.get("class_type") == lora_loader)]
+    candidates.sort(key=lambda row: row[1].get("class_type") != lora_loader)
+    stacks = 0
+    for nid, node in candidates:
+        inputs = node.get("inputs") or {}
+        slot = next((key for key in ("loras", "lora_name") if key in inputs), None)
+        if not slot:
+            continue
+        stacks += 1
+        key = "lora_stack" if stacks == 1 else f"lora_stack_{stacks}"
+        label = "LoRA 栈" if len(candidates) == 1 else f"LoRA 栈 · #{nid}"
+        add(key, label, nid, slot, "loras")
 
     unet = next(((nid, n) for nid, n in graph.items() if n.get("class_type") in UNET_LOADERS), None)
     if unet:
@@ -334,6 +292,6 @@ def auto_fields(graph: dict, lora_loader: str | None = None) -> dict:
                 continue
             add_video(inp, label, vid, inp, typ, default=ins.get(inp), **extra)
 
-    slot = "positive" if positive_id else None
+    slot = "positive" if sources["positive"] else None
     defaults = {}
     return {"prompt_slot": slot, "fields": fields, "defaults": defaults, "notes": notes}

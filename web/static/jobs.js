@@ -452,9 +452,11 @@ function renderMemory(){
     if(meta)meta.textContent='';
     updateMemoryControls();return;
   }
+  const limit=document.getElementById?.('memoryLimit');
+  if(limit) limit.hidden=!data.enabled;
   if(!data.enabled){
     clearMemoryRows();
-    target.textContent='任务记忆已关闭（config.json 的 queue_memory_enabled 为 false）。';
+    target.textContent='任务记忆已关闭';
     if(meta)meta.textContent='';
     if(notice){notice.hidden=true;notice.textContent='';}
     updateMemoryControls();return;

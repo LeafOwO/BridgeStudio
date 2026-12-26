@@ -192,6 +192,8 @@ def _decode_text(blob: bytes) -> str:
 
 
 def _strip_lora_tags(text: str) -> str:
+    if text.lstrip().startswith(("{", "[")):
+        return text.strip()
     cleaned = re.sub(r"[ \t]+", " ", LORA_TAG_RE.sub(" ", text))
     cleaned = re.sub(r"^[\s,;:\-]+", "", cleaned)
     return cleaned.strip(" ,;\n")
@@ -600,12 +602,12 @@ def _swarmui_loras(raw: Any) -> list[dict[str, Any]]:
             continue
         fields = part.split(":")
         weights: list[str] = []
-        while len(fields) > 1 and re.fullmatch(r"\s*[-+]?\d*\.?\d+\s*", fields[-1]):
+        while len(fields) > 1 and len(weights) < 2 and re.fullmatch(r"\s*[-+]?\d*\.?\d+\s*", fields[-1]):
             weights.insert(0, fields.pop())
         name = ":".join(fields).strip()
         if not name:
             continue
-        model_weight = _num(weights[0]) if weights else None
+        model_weight = _num(weights[0]) if weights else 1.0
         clip_weight = _num(weights[1]) if len(weights) > 1 else model_weight
         out.append({"name": name, "model_weight": model_weight, "clip_weight": clip_weight,
                     "origin": "swarmui"})
@@ -618,7 +620,8 @@ def parse_swarmui(obj: dict) -> dict[str, Any] | None:
     if not isinstance(params, dict):
         return None
     positive = params.get("prompt") if isinstance(params.get("prompt"), str) else ""
-    negative = params.get("negativeprompt") if isinstance(params.get("negativeprompt"), str) else ""
+    negative = params.get("negativeprompt") or params.get("negative_prompt") or ""
+    negative = negative if isinstance(negative, str) else ""
     model = params.get("model") if isinstance(params.get("model"), str) else ""
     vae = params.get("vae") if isinstance(params.get("vae"), str) else ""
     mode = params.get("generationmode") if isinstance(params.get("generationmode"), str) else "txt2img"
@@ -632,7 +635,7 @@ def parse_swarmui(obj: dict) -> dict[str, Any] | None:
         "settings": {
             "seed": _int(params.get("seed")),
             "steps": _int(params.get("steps")),
-            "cfg": _num(params.get("cfgscale")),
+            "cfg": _num(params.get("cfgscale", params.get("cfg"))),
             "sampler": params.get("sampler") or None,
             "scheduler": params.get("scheduler") or None,
             "denoise": _num(params.get("initimagecreativity")),
@@ -743,38 +746,20 @@ def _text_part_keys(ins: dict) -> list[str]:
     return [k for _, k in sorted(numbered)] + [k for _, k in sorted(lettered)]
 
 
+_LAYOUT_KEYS = ("layout_json", "json_prompt", "prompt_json", "bbox_prompt", "bbox_json", "layout", "moss_prompt")
+
+
 def _json_prompt_text(raw: str) -> str:
-    """插件把提示词封成 JSON 字符串时（anima_v3_prompt / composer text_N）取可读文本。"""
-    try:
-        obj = json.loads(raw)
-    except ValueError:
-        return ""
-    if not isinstance(obj, dict):
-        return ""
-    for key in ("positive_full", "positive"):
-        value = obj.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    parts: list[str] = []
-    summary = obj.get("summary")
-    if isinstance(summary, dict):
-        meta = summary.get("meta")
-        if isinstance(meta, list):
-            parts += [m.strip() for m in meta if isinstance(m, str) and m.strip()]
-        caption = summary.get("caption")
-        if isinstance(caption, str) and caption.strip():
-            parts.append(caption.strip())
-    items = obj.get("items")
-    if isinstance(items, list):
-        for item in items:
-            caption = item.get("caption") if isinstance(item, dict) else None
-            if isinstance(caption, str) and caption.strip():
-                parts.append(caption.strip())
-    if parts:
-        return ", ".join(dict.fromkeys(parts))
-    for key in ("prompt", "text", "caption"):
-        value = obj.get(key)
-        if isinstance(value, str) and value.strip():
+    # Keep the original token stream, including large numbers, escapes and unknown fields.
+    return raw.strip()
+
+
+def _layout_input(inputs, negative):
+    for key in (*_LAYOUT_KEYS, "negative" if negative else "positive", "text", "prompt", "value", "string"):
+        value = inputs.get(key)
+        if isinstance(value, dict):
+            return json.dumps(value, ensure_ascii=False)
+        if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
             return value.strip()
     return ""
 
@@ -789,6 +774,8 @@ def _collect_text(nodes: dict[str, dict], link: Any, seen: set[str] | None = Non
     segs: list[str] = []
     zeroed = False
     collected: list[str] = []
+    if isinstance(link, str) and link.strip():
+        return [link.strip()], False
     if not _is_link(link) or depth > 30:
         return segs, zeroed
     nid = link[0]
@@ -808,6 +795,10 @@ def _collect_text(nodes: dict[str, dict], link: Any, seen: set[str] | None = Non
         return segs, True
 
     low = ctype.lower()
+    negative = bool(flags and flags.get("negative"))
+    layout = _layout_input(ins, negative)
+    if layout:
+        return [layout], False
     if ("join" in low and "string" in low) or "concatenate" in low:
         parts: list[str] = []
         for key in _text_part_keys(ins):
@@ -830,7 +821,9 @@ def _collect_text(nodes: dict[str, dict], link: Any, seen: set[str] | None = Non
             segs.append(str(delim).join(parts))
             return segs, zeroed
 
-    for key in TEXT_FIELDS:
+    for key in (*TEXT_FIELDS, "negative"):
+        if key == ("positive" if negative else "negative"):
+            continue
         val = ins.get(key)
         if isinstance(val, str) and val.strip():
             chunk = val.strip()
@@ -845,7 +838,7 @@ def _collect_text(nodes: dict[str, dict], link: Any, seen: set[str] | None = Non
     for key, val in ins.items():
         if not isinstance(val, str) or not val.strip() or key in TEXT_FIELDS:
             continue
-        if "negative" in key.lower():
+        if ("negative" in key.lower()) != negative:
             continue
         if not re.search(r"(?i)(prompt|提示词)", key):
             continue
@@ -879,6 +872,8 @@ def _collect_text(nodes: dict[str, dict], link: Any, seen: set[str] | None = Non
         return segs, zeroed
 
     for key, val in ins.items():
+        if key == ("positive" if negative else "negative"):
+            continue
         if key in ("clip", "vae", "model", "samples", "latent_image", "image"):
             continue
         if _is_link(val):
@@ -895,6 +890,57 @@ def _unwrap(value: Any) -> Any:
     return value
 
 
+def _stack_entries(inputs):
+    """Read structured loader slots only. Never infer an enabled Zml item from its name."""
+    def unwrap(v):
+        return v.get("__value__", v) if isinstance(v, dict) else v
+
+    def pick(row, *keys):
+        return next((unwrap(row[k]) for k in keys if k in row and unwrap(row[k]) is not None), None)
+
+    def visit(value, depth=0):
+        value = unwrap(value)
+        if depth > 8:
+            return
+        if isinstance(value, list):
+            for v in value:
+                yield from visit(v, depth + 1)
+        elif isinstance(value, dict):
+            if any(k in value for k in ("item_type", "lora", "name", "lora_name", "file_name", "filename", "path")):
+                yield value
+            else:
+                for v in value.values():
+                    yield from visit(v, depth + 1)
+
+    for key, val in inputs.items():
+        strict = key == "lora_loader_data"
+        slot = re.fullmatch(r"lora_?\d+", key, re.I)
+        if not (strict or slot or key in ("loras", "lora_stack", "lora_list", "lora_data")):
+            continue
+        raw = unwrap(val)
+        if isinstance(raw, str):
+            if len(raw) > 4 * 1024 * 1024:
+                continue
+            try:
+                raw = json.loads(raw)
+            except (ValueError, RecursionError):
+                continue
+        if isinstance(raw, dict):
+            raw = raw.get("entries", raw.get("loras", raw))
+        for row in visit(raw):
+            if strict and (row.get("item_type") != "lora" or row.get("enabled") is not True):
+                continue
+            if row.get("item_type", "lora") != "lora" or any(
+                    str(unwrap(row.get(k, True))).lower() in ("false", "0", "no", "off", "") for k in ("enabled", "on", "active")):
+                continue
+            name = pick(row, "lora_name", "lora", "name", "filename", "file_name", "path")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            mw = pick(row, "weight", "model_weight", "strength", "strength_model", "model_strength", "lora_weight", "stength")
+            cw = pick(row, "clip_weight", "clipStrength", "strength_clip", "clip_strength", "strengthTwo")
+            yield name.strip(), mw if mw is not None else 1.0, cw, "lora_manager" if key == "loras" else key
+
+
 def _loras_of_node(node: dict) -> list[dict[str, Any]]:
     ins = node.get("inputs") or {}
     out: list[dict[str, Any]] = []
@@ -906,7 +952,10 @@ def _loras_of_node(node: dict) -> list[dict[str, Any]]:
         mw_f, cw_f = _num(mw), _num(cw)
         out.append({"name": name, "model_weight": mw_f, "clip_weight": cw_f if cw_f is not None else mw_f, "origin": origin})
 
-    stack = ins.get("loras")
+    for name, mw, cw, origin in _stack_entries(ins):
+        add(name, mw, cw, origin)
+
+    stack = ins.get("loras") if not any(x["origin"] == "lora_manager" for x in out) else None
     if isinstance(stack, str):
         text = stack.strip()
         try:
@@ -945,7 +994,7 @@ def _loras_of_node(node: dict) -> list[dict[str, Any]]:
             for item in val:
                 scan(item)
 
-    scan(ins)
+    scan({k: v for k, v in ins.items() if k not in ("lora_loader_data", "lora_stack", "lora_data", "lora_list", "loras") and not re.fullmatch(r"lora_?\d+", k, re.I)})
 
     text = ins.get("text")
     if isinstance(text, str):
@@ -1134,7 +1183,7 @@ def parse_comfy_prompt(graph: dict, filename_hint: str | None = None) -> dict[st
             sub, _ = _collect_text(nodes, link, flags=pos_flags)
             pos_segs += sub
         if fb.get("has_negative"):
-            neg_segs, zeroed = _collect_text(nodes, fb.get("negative"))
+            neg_segs, zeroed = _collect_text(nodes, fb.get("negative"), flags={"negative": True})
             negative_note = "zero_out" if zeroed else "text"
         else:
             neg_segs, zeroed = [], True  # BasicGuider 这类没有 negative 输入
@@ -1422,8 +1471,11 @@ def analyze_metadata(
     for key, val in meta.items():
         if key in ("prompt", "workflow", "parameters") or not isinstance(val, str) or len(val) < 40:
             continue
-        if not re.search(r"(?i)(prompt|提示词)", key):
+        if "negative" in key.lower() or not re.search(r"(?i)(prompt|提示词|layout|bbox)", key):
             continue
+        if val.lstrip().startswith(("{", "[")) and re.search(r'"(?:bbox|items|layout|bbox_format)"\s*:', val):
+            chunk_positive, chunk_key = val.strip(), key
+            break
         text = ""
         if val.lstrip().startswith("{"):
             obj = _load_json(val)
@@ -1440,7 +1492,7 @@ def analyze_metadata(
 
     if parsed.get("source") != "a1111":
         graph_positive = _strip_lora_tags(parsed.get("positive") or "")
-        if chunk_positive and (not graph_positive or len(chunk_positive) > len(graph_positive) * 1.5):
+        if chunk_positive and not graph_positive.startswith(("{", "[")) and (not graph_positive or len(chunk_positive) > len(graph_positive) * 1.5):
             parsed = dict(parsed)
             parsed["positive"] = chunk_positive
             notes.append(f"提示词取自元数据块 {chunk_key}")

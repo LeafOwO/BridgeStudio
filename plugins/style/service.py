@@ -313,7 +313,8 @@ def apply_style(name: str, workflow: str | None = None, dry_run: bool = False) -
         )
 
     stack = registry.dump_lora_specs(r["lora"])
-    touched = ["lora_stack", *r["params"]]
+    include_stack = "lora_stack" in known or spec.get("lora_backend") == "chain" or bool(stack)
+    touched = (["lora_stack"] if include_stack else []) + list(r["params"])
     old_defaults = dict(spec.get("defaults") or {})
     snap = _snapshot_defaults(old_defaults, touched)
 
@@ -326,7 +327,8 @@ def apply_style(name: str, workflow: str | None = None, dry_run: bool = False) -
 
     def mutate(data: dict) -> None:
         defaults = data.setdefault("defaults", {})
-        defaults["lora_stack"] = stack
+        if include_stack:
+            defaults["lora_stack"] = stack
         for k, v in r["params"].items():
             defaults[k] = v
 
@@ -396,7 +398,9 @@ def save_style(
     spec = registry.get(wf)
     from agentbridge.services import lora as lora_svc
 
-    entries, _src = lora_svc.current_stack(spec)
+    entries = []
+    if any(f.get("type") == "loras" for f in spec.get("fields", [])) or spec.get("lora_backend") == "chain":
+        entries, _src = lora_svc.current_stack(spec)
     item: dict = {
         "workflow": wf,
         "lora": registry.dump_lora_specs(entries),

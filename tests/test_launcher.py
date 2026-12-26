@@ -81,7 +81,7 @@ class LauncherTests(unittest.TestCase):
         kwargs["target"](*kwargs["args"])
 
     def test_routes_and_existing_cli(self):
-        self.assertEqual(set(self.handlers), {("GET", ROUTE), ("POST", ROUTE)})
+        self.assertEqual(set(self.handlers), {("GET", ROUTE), ("POST", ROUTE), ("POST", "/api/status/comfy-log"), ("GET", "/api/status/metrics"), ("POST", "/api/status/renderer")})
         self.assertEqual(self.ctx._commands, [service.register])
         parser = argparse.ArgumentParser()
         self.ctx._commands[0](parser.add_subparsers(), parser)
@@ -256,15 +256,14 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(client.close.call_count, 4)
 
     def test_fixed_windows_command_no_shell_or_request_args(self):
-        proc = self.replace(self.mod, "subprocess", MagicMock())
-        self.replace(self.mod, "os", Mock(environ={"SystemRoot": str(BASE)}))
-        self.real_spawn(SCRIPT)
-        args, kwargs = proc.Popen.call_args
-        cmd = str(BASE / "System32" / "cmd.exe")
-        self.assertEqual(args, (f'"{cmd}" /d /v:off /s /c ""{SCRIPT}""',))
-        self.assertEqual(kwargs["executable"], cmd)
-        self.assertEqual(kwargs["cwd"], str(SCRIPT.parent))
-        self.assertFalse(kwargs.get("shell"))
+        from agentbridge.services import comfy_log
+        with patch.object(comfy_log, "start", return_value=("handle", None)) as start:
+            self.assertEqual(self.real_spawn(SCRIPT), "handle")
+            start.assert_called_once_with(SCRIPT)
+        line = comfy_log.redact('Error at ' + str(BASE / 'User' / 'work' / 'file.py') + ' Authorization: bearer credential')
+        self.assertNotIn("credential", line)
+        self.assertNotIn("User", line)
+        self.assertIn("Error", line)
 
 
 if __name__ == "__main__":

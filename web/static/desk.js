@@ -1,6 +1,7 @@
 // 仅在本页保留草稿和撤回快照，刷新即清除。
 const drafts = new Map(), undoEdits = new Map();
-const fieldFor = key => [...document.querySelectorAll('#params [data-k]')].find(el=>el.dataset.k===key);
+const draftFields=()=>[...document.querySelectorAll('#params [data-k]'),...document.querySelectorAll('#promptParts [data-k]')];
+const fieldFor = key => draftFields().find(el=>el.dataset.k===key);
 function setField(el,value){
   if(el.type==='checkbox') el.checked = value===true || value==='true' || value===1;
   else el.value = value ?? '';
@@ -8,7 +9,7 @@ function setField(el,value){
 function draft(){
   if(typeof syncActiveLoraDraft==='function') syncActiveLoraDraft();
   return {positive:$('#positive').value, negative:$('#negative').value,
-    fields:[...document.querySelectorAll('#params [data-k]')].map(el=>[el.dataset.k, el.type==='checkbox'?el.checked:el.value]),
+    fields:draftFields().map(el=>[el.dataset.k, el.type==='checkbox'?el.checked:el.value]),
     target:state.loraTarget, stack:state.loraDirty ? structuredClone(state.loraStack) : null,
     loraActiveKey:state.loraActiveKey || null,
     loraDrafts:state.loraDrafts ? structuredClone(state.loraDrafts) : null};
@@ -45,11 +46,17 @@ $('#undoDraft').onclick=()=>{
   const old=undoEdits.get(state.wf); if(!old)return;
   renderLoraMini(state.detail);applyDraft(old);undoEdits.delete(state.wf);$('#undoDraft').disabled=true;
 };
-$('#clearDraft').onclick=()=>{ if(!state.detail)return; saveUndo();$('#positive').value='';$('#negative').value=''; };
+$('#clearDraft').onclick=()=>{ if(!state.detail)return; saveUndo();$('#positive').value='';$('#negative').value='';document.querySelectorAll('#promptParts textarea').forEach(el=>{ if(!el.closest('[hidden]'))el.value=''; }); };
 $('#resetFields').onclick=()=>{
   if(!state.detail)return;
-  saveUndo();const {positive,negative}=draft();renderParams(state.detail);renderLoraMini(state.detail);
+  saveUndo();
+  const {positive,negative}=undoEdits.get(state.wf);
+  const parts=new Map([...document.querySelectorAll('#promptParts [data-k]')].map(el=>[el.dataset.k,el.value]));
+  renderParams(state.detail);renderLoraMini(state.detail);
   $('#positive').value=positive;$('#negative').value=negative;
+  document.querySelectorAll('#promptParts [data-k]').forEach(el=>{
+    if(parts.has(el.dataset.k)) el.value=parts.get(el.dataset.k);
+  });
 };
 function randomSeed(){return String(crypto.getRandomValues(new Uint32Array(1))[0]);}
 $('#dimensions').onclick=e=>{

@@ -1,5 +1,9 @@
 # Agent 标准流协议 v1
 
+## 创作中心
+
+`creative_studio` 提供三个本机能力。经授权用 `creative.catalog` 分页列出系列与页面，用 `creative.page` 按 id 读稿。用 `creative.suggest` 传入 id、section、original 和 text 提交待审建议，需要顶层 `confirm: true`。锁定段和已过期原文不可改。网关不会直接采纳、调用模型、读取长期偏好或提交此页出图。请求示例见[插件说明](../plugins/creative_studio/README.md)。
+
 在应用根目录执行。Windows 包优先使用自带运行时；源码环境可直接用 `python -I -B -X utf8 plugins/agent_gateway/plugin.py --help`，去掉 `--help` 后从标准输入读请求。
 
 ```powershell

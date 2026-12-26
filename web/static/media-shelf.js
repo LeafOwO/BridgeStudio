@@ -8,7 +8,7 @@
   const key = item => JSON.stringify([item.scope, item.relative, item.trash_id ?? null]);
   const ref = ({scope, relative, version, trash_id}) => ({scope, relative, version,
     ...(trash_id != null ? {trash_id} : {})});
-  const versioned = item => !item.external && !!item.scope && !!item.relative &&
+  const versioned = item => item.kind !== 'json' && !item.external && !!item.scope && !!item.relative &&
     item.version != null && item.version !== '';
   const read = (name, args, signal) => api(base + name + (args ? '?' + new URLSearchParams(args) : ''),
     {cache:'no-store', signal});
@@ -117,6 +117,7 @@
     return '';
   }
   function media(item, large) {
+    if (item.kind === 'json') return node('span','ms-json',large ? item.relative : '{ JSON }');
     const video = item.kind === 'video';
     const out = node(video ? 'video' : 'img', large ? 'ms-original' : 'ms-thumb');
     if (video) {
@@ -242,6 +243,8 @@
   }
   function runShortcut(id) {
     if (!session) return false;
+    if (id === 'fullscreen') { fullscreen(!immersive); return true; }
+    if (pair && !['zoomIn','zoomOut','zoomReset','close'].includes(id)) return false;
     if (id === 'prev') { if (session.index > 0) void show(session.index - 1); return true; }
     if (id === 'next') { if (session.index < session.items.length - 1) void show(session.index + 1); return true; }
     if (id === 'zoomIn' || id === 'zoomOut' || id === 'zoomReset') {
@@ -282,6 +285,9 @@
     if (!checked) selected.delete(key(item));
     else if (selected.size >= maxBatch) status('每次最多操作 100 项，请先处理当前选择。', true);
     else selected.set(key(item), item);
+    if (!checked) compare.delete(key(item));
+    else if (selected.has(key(item))) compare.set(key(item), item);
+    updateCompare();
     syncSelection();
   }
   function paintTags(card) {
@@ -308,7 +314,11 @@
       }
       if (card.media.hidden) frame.dataset.unavailable = '无法预览';
       // Insert first so the drag guard can verify the media's real direct frame parent.
-      figure.append(frame); drag(card.media, item);
+      if (item.source) {
+        const badge = node('span','ms-evidence', (item.source === 'comfyui' ? '工作流' : '元数据') + ' · ' + (item.family || '未知'));
+        badge.title = item.source; frame.append(badge);
+      }
+      figure.append(frame); if (item.kind !== 'json') drag(card.media, item);
     }
     const caption = node('figcaption','ms-caption');
     const name = node('strong','ms-title',label(item)); name.title = item.relative;
@@ -379,11 +389,41 @@
     finally { busy = false; syncSelection(); }
     if ((saved || refreshDue) && active()) await load(true, saved ? preferred : undefined);
   }
+  let folder = '';
+  function directoryBar(children) {
+    const bar = el('shelfFolders');
+    bar.replaceChildren();
+    if (trash || el('shelfSource').value === '*') return;
+    const go = path => { folder = path; load(true); };
+    const parts = folder.split('/').filter(Boolean);
+    bar.append(button('根目录','根目录',() => go('')));
+    parts.forEach((part,i) => bar.append(button('› ' + part,part,() => go(parts.slice(0,i+1).join('/')))));
+    if (parts.length) bar.append(button('↑','上一级',() => go(parts.slice(0,-1).join('/'))));
+    for (const child of children || []) {
+      const b = button(child.name + ' · ' + child.count, child.name, () => go([...parts,child.name].join('/')));
+      b.className = 'ms-child'; bar.append(b);
+    }
+  }
+  el('shelfRename').onclick = async () => {
+    const scope = el('shelfSource').value, src = sources.find(s => s.scope === scope);
+    if (!src) return status('请先选择一个目录。', true);
+    const label = win.prompt('目录别名',src.name)?.trim();
+    if (!label) return;
+    try { await post(base+'source',{action:'rename',scope,label}); await load(true,scope); }
+    catch(e) { status(message(e),true); }
+  };
+  el('shelfMeta').onclick = e => {
+    const b = e.currentTarget;
+    b.setAttribute('aria-pressed',String(b.getAttribute('aria-pressed') !== 'true')); load(true);
+  };
+  el('shelfFamily').onchange = () => load(true);
   function filters() {
     const chosen = el('shelfSource').value;
     const scope = chosen === '*' ? '' : chosen;
     if (trash) return {scope};
-    return {scope, q:el('galQuery').value.trim(), kind:el('galKind').value,
+    return {scope, ...(scope ? {folder} : {}),
+      ...(el('shelfMeta').getAttribute('aria-pressed') === 'true' ? {meta:'1'} : {}),
+      ...(el('shelfFamily').value ? {family:el('shelfFamily').value} : {}), q:el('galQuery').value.trim(), kind:el('galKind').value,
       fav:el('onlyFavorites').getAttribute('aria-pressed') === 'true' ? '1' : '0', tag:el('shelfTag').value.trim()};
   }
   function endPage() {
@@ -403,6 +443,7 @@
     const jump = first && reset && win.BridgeAnnotations?.target?.();
     const target = jump?.type === 'gallery' && jump.parts?.length === 2 ? jump.parts : null;
     first = false;
+    if (preferred || target) folder = '';
     const original = preferred ?? el('shelfSource').value;
     const oldFocus = session;
     el('more').disabled = true;
@@ -439,6 +480,7 @@
       if (args.scope && incoming.some(item => item.scope !== args.scope)) throw Error('目录不匹配，请刷新后重试。');
       if (reset) {
         clearGrid(); selected.clear(); errors.clear(); status('');
+        directoryBar(data.folders);
         filterKey = signature;
         snapshot = !trash && !target && typeof data.snapshot === 'string' ? data.snapshot : '';
       }
@@ -567,7 +609,7 @@
     el('shelfDetailReference').hidden = item.external || !item.default || item.kind !== 'image' ||
       !/\.(png|jpe?g|webp)$/i.test(item.relative) || typeof useReference !== 'function';
     el('shelfDetailTransfer').hidden = typeof transferEdit !== 'function';
-    el('shelfDetailSource').textContent = item.auto?.source || item.source || '未识别来源';
+    el('shelfDetailSource').textContent = (item.family ? item.family + " · " : "") + (item.auto?.source || item.source || '未识别来源');
     for (const name of ['positive','negative']) {
       const text = effective(item, name), automatic = item.auto ? item.auto[name] : item[name];
       el('shelf-' + name).textContent = text || '（空）';
@@ -642,15 +684,160 @@
     el('shelfExtraActions').replaceChildren(); el('shelfDetailNotes').replaceChildren();
     el('shelfDetailPanel').hidden = true; current = null;
   }
-  function scale(next) {
-    const stage = el('shelfLightboxStage'), img = stage.firstElementChild;
-    if (!img || img.tagName !== 'IMG') return;
-    zoom = Math.max(.25, Math.min(6,next));
-    img.style.width = img.style.height = zoom * 100 + '%';
-    stage.scrollLeft = (stage.scrollWidth - stage.clientWidth) / 2;
-    stage.scrollTop = (stage.scrollHeight - stage.clientHeight) / 2;
-    el('shelfZoomReset').textContent = zoom === 1 ? '适应' : Math.round(zoom * 100) + '%';
+  const stageView = el('shelfLightboxStage');
+  const compare = new Map();
+  let immersive = false, pointer = null, dx = 0, dy = 0, pair = null;
+  function fullscreen(value) {
+    immersive = value;
+    box.classList.toggle('ms-full', value);
+    el('shelfFullscreen').textContent = value ? '退出全屏' : '全屏';
+    stageView.focus();
   }
+  function pixelZoom(img, pane) {
+    return img?.naturalWidth && pane.clientWidth && pane.clientHeight ?
+      Math.max(img.naturalWidth / pane.clientWidth, img.naturalHeight / pane.clientHeight) : 1;
+  }
+  function scale(next, event) {
+    const img = pair ? pair.images[0] : stageView.firstElementChild;
+    if (!img || img.tagName !== 'IMG') return;
+    const pane = pair ? pair.panes[0] : stageView;
+    const ratio = pixelZoom(img, pane);
+    const factor = Math.max(Math.min(.1,ratio), Math.min(Math.max(16,ratio), next));
+    if (next === 1 && !event) dx = dy = 0;
+    else {
+      const rect = (pair && event?.target?.closest?.('.ms-pane') || pane).getBoundingClientRect?.();
+      const x = rect && event ? event.clientX - rect.left - rect.width / 2 : 0;
+      const y = rect && event ? event.clientY - rect.top - rect.height / 2 : 0;
+      dx = x - (x - dx) * factor / zoom;
+      dy = y - (y - dy) * factor / zoom;
+    }
+    zoom = factor;
+    for (const photo of pair ? pair.images : [img]) {
+      const f = pair && pair.actual ? pixelZoom(photo, photo.parentElement) : zoom;
+      photo.style.width = photo.style.height = f * 100 + '%';
+      photo.style.position = 'absolute';
+      photo.style.left = photo.style.top = '50%';
+      photo.style.transform = 'translate(-50%, -50%) translate(' + dx + 'px,' + dy + 'px)';
+    }
+    el('shelfZoomReset').textContent = zoom === 1 && !pair?.actual ? '适应' : Math.round(zoom / ratio * 100) + '%';
+  }
+  function actual() {
+    if (pair) pair.actual = true;
+    dx = dy = 0;
+    scale(pixelZoom(pair ? pair.images[0] : stageView.firstElementChild, pair ? pair.panes[0] : stageView));
+  }
+  function fit() { if (pair) pair.actual = false; scale(1); }
+  function changeZoom(next, event) { if (pair) pair.actual = false; scale(next,event); }
+  stageView.ondblclick = e => {
+    if (e.target.tagName === 'VIDEO') return;
+    if (zoom === 1 && !pair?.actual) actual(); else fit();
+  };
+  stageView.onpointerdown = e => {
+    if (e.button !== 0 || el('shelfZoom').hidden || e.target.closest('button,input') || e.altKey) return;
+    if (pair && !pair.side && Math.abs(e.clientX - pair.line.getBoundingClientRect().left) < 22) {
+      pointer = {id:e.pointerId, wipe:true};
+    } else {
+      if (!pair && zoom <= 1 && e.pointerType === 'mouse') return;
+      pointer = {id:e.pointerId, x:e.clientX-dx, y:e.clientY-dy};
+    }
+    e.preventDefault(); stageView.setPointerCapture(e.pointerId);
+  };
+  stageView.onpointermove = e => {
+    if (!pointer || pointer.id !== e.pointerId) return;
+    if (pointer.wipe && pair) {
+      const r = stageView.getBoundingClientRect();
+      pair.slider.value = 100 * (e.clientX - r.left) / r.width;
+      pair.slider.oninput();
+    } else if (!pointer.wipe) {
+      dx = e.clientX-pointer.x; dy = e.clientY-pointer.y;
+      scale(zoom,{clientX:e.clientX,clientY:e.clientY});
+    }
+  };
+  stageView.onlostpointercapture = () => { pointer = null; };
+
+  async function copyPhoto(photo) {
+    if (!navigator.clipboard?.write || !win.ClipboardItem) throw Error('需要本机安全页面和剪贴板权限');
+    await photo.decode();
+    if (photo.naturalWidth * photo.naturalHeight > 32000000) throw Error('原图超过 3200 万像素');
+    const canvas = doc.createElement('canvas');
+    canvas.width = photo.naturalWidth; canvas.height = photo.naturalHeight;
+    canvas.getContext('2d').drawImage(photo, 0, 0);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) throw Error('转为 PNG 失败');
+    await navigator.clipboard.write([new win.ClipboardItem({'image/png': blob})]);
+  }
+
+  el('shelfCopyImage').onclick = async () => {
+    const photo = stageView.firstElementChild;
+    try {
+      if (!photo?.src || photo.tagName !== 'IMG') throw Error('图片不可用');
+      await copyPhoto(photo);
+      detailStatus('已复制图片');
+    } catch (error) { detailStatus('复制失败 · ' + error.message, true); }
+  };
+
+  function startCompare() {
+    const items = [...compare.values()];
+    if (items.length !== 2 || items.some(i => i.kind !== 'image')) {
+      status('请勾选两张图片，目前已选 ' + items.length + ' 项。', true); return;
+    }
+    clearStage();
+    const panes = items.map(() => node('div', 'ms-pane'));
+    const images = items.map(item => media(item,true));
+    const line = node('span','ms-wipe'), slider = node('input','ms-slider');
+    slider.type = 'range'; slider.value = 50; slider.setAttribute('aria-label','分割位置');
+    pair = {items, panes, images, line, slider, side:false};
+    session = {items,index:0,external:true};
+    box.classList.add('ms-compare');
+    const draw = () => {
+      panes.forEach((pane,i) => {
+        const label = (i ? 'B · ' : 'A · ') + items[i].relative;
+        const title = node('span','ms-compare-name',label); title.title = label;
+        images[i].draggable = false;
+        pane.replaceChildren(images[i],title);
+      });
+      stageView.classList.toggle('side', pair.side);
+      line.hidden = slider.hidden = pair.side;
+      slider.oninput(); fit();
+    };
+    slider.oninput = () => {
+      line.style.left = slider.value + '%';
+      panes[1].style.clipPath = pair.side ? '' : 'inset(0 0 0 ' + slider.value + '%)';
+    };
+    const layout = button('并排','切换对比布局',() => {
+      pair.side = !pair.side; layout.textContent = pair.side ? '擦除' : '并排'; draw();
+    });
+    const swap = button('⇄','交换 A 和 B',() => { items.reverse(); images.reverse(); draw(); });
+    el('shelfDetailName').textContent = '双图对比';
+    const controls = node('div','ms-line ms-pair-tools'); controls.append(layout,swap,slider);
+    el('shelfZoom').hidden = false;
+    stageView.append(...panes,line,controls);
+    box.showModal(); draw(); stageView.focus();
+  }
+  el('shelfCompare').onclick = startCompare;
+  function updateCompare() {
+    el('shelfCompare').textContent = '双图对比' + (compare.size ? ' · ' + compare.size : '');
+    el('shelfCompareClear').hidden = !compare.size;
+  }
+  el('shelfCompareClear').onclick = () => { compare.clear(); selected.clear(); syncSelection(); updateCompare(); };
+  doc.addEventListener('keydown', e => {
+    if (!active() || !rows.length || box.open || busy || trash || e.defaultPrevented ||
+        e.isComposing || e.altKey || e.ctrlKey || e.metaKey || doc.querySelector?.('dialog[open]') ||
+        e.target.isContentEditable || /^(INPUT|SELECT|TEXTAREA|VIDEO)$/.test(e.target.tagName)) return;
+    const frames = [...grid.querySelectorAll('.ms-frame')];
+    if (!frames.length) return;
+    const index = frames.indexOf(doc.activeElement);
+    const cols = frames.filter(f => f.offsetTop === frames[0].offsetTop).length;
+    const move = {ArrowLeft:-1, ArrowRight:1, ArrowUp:-cols, ArrowDown:cols, Home:-frames.length, End:frames.length}[e.code];
+    if (move != null) {
+      e.preventDefault();
+      frames[Math.max(0,Math.min(frames.length-1,index < 0 && e.code !== 'End' ? 0 : index+move))].focus();
+    } else if (index >= 0 && !e.repeat && shortcutAction(e) === 'delete') {
+      e.preventDefault();
+      const item = rows[index];
+      open(item,rows).then(ok => { if (ok && current === item) void recycleCurrent(); });
+    }
+  });
   async function show(index) {
     if (!session || index < 0 || index >= session.items.length) return false;
     if (confirmState) closeConfirm(false);
@@ -664,15 +851,17 @@
     el('shelfDetailName').textContent = label(item);
     el('shelfDetailPath').textContent = [item.relative,info(item)].filter(Boolean).join(' · ');
     const stage = el('shelfLightboxStage'), original = media(item, true);
-    stage.append(original); drag(original, item);
+    stage.append(original); if (item.kind !== 'json') drag(original, item);
+    el('shelfCopyImage').hidden = item.kind !== 'image';
+    original.onload = () => { if (stage.firstElementChild === original && zoom === 1) fit(); };
     if (original.hidden) stage.dataset.unavailable = '无法预览';
-    el('shelfZoom').hidden = item.kind === 'video';
+    el('shelfZoom').hidden = item.kind !== 'image';
     scale(1);
     if (!box.open) box.showModal();
     el('shelfDetailScroll').scrollTop = 0;
     if (item.kind === 'video' && !doc.hidden) original.play()?.catch(() => {});
     detailStatus('');
-    if (!session.external && versioned(item)) {
+    if (!session.external && (versioned(item) || item.kind === 'json')) {
       detailStatus('正在提取作品信息…');
       try {
         const data = await read('detail', ref(item), request.signal);
@@ -701,6 +890,12 @@
   }
   function close() {
     detailRequest?.abort(); session = null;
+    if (immersive) fullscreen(false);
+    if (pair) {
+      pair.images.forEach(release); pair = null;
+      box.classList.remove('ms-compare'); stageView.classList.remove('side');
+    }
+    pointer = null;
     clearStage(); stopPreview();
     if (box.open) box.close();
   }
@@ -711,7 +906,7 @@
     if (legacy) { grid.querySelectorAll('video').forEach(release); return; }
     clearGrid(); selected.clear(); errors.clear(); syncSelection();
   }
-  el('shelfSource').onchange = () => load(true);
+  el('shelfSource').onchange = () => { folder = ''; return load(true); };
   el('shelfSourceAdd').onclick = () => {
     const form = el('shelfFolderForm'); form.hidden = !form.hidden;
     if (!form.hidden) el('shelfPath').focus();
@@ -724,14 +919,16 @@
   el('shelfDensity').oninput = e => grid.style.setProperty('--ms-width', e.target.value + 'px');
   el('shelfSelectAll').onclick = () => {
     const all = rows.filter(versioned);
+    compare.clear();
     if (selected.size === maxBatch || all.every(i => selected.has(key(i)))) selected.clear();
     else {
-      for (const item of all) { if (selected.size === maxBatch) break; selected.set(key(item),item); }
+      for (const item of all) { if (selected.size === maxBatch) break; selected.set(key(item),item); compare.set(key(item),item); }
+      updateCompare();
       if (all.length > maxBatch) status('一次最多选择 100 项，已选前 100 项。');
     }
     syncSelection();
   };
-  el('shelfClearSelection').onclick = () => { selected.clear(); syncSelection(); };
+  el('shelfClearSelection').onclick = el('shelfCompareClear').onclick;
   el('shelfBatchFavorite').onclick = () => runBatch('favorite', selection(), {enabled:true});
   el('shelfBatchUnfavorite').onclick = () => runBatch('favorite', selection(), {enabled:false});
   el('shelfBatchTags').onclick = tagSelected;
@@ -761,15 +958,18 @@
   };
   el('shelfPrev').onclick = () => session && show(session.index - 1);
   el('shelfNext').onclick = () => session && show(session.index + 1);
-  el('shelfZoomIn').onclick = () => scale(zoom + .25);
-  el('shelfZoomOut').onclick = () => scale(zoom - .25);
-  el('shelfZoomReset').onclick = () => scale(1);
-  el('shelfLightboxStage').onwheel = e => {
-    if (!(e.ctrlKey || e.metaKey) || el('shelfZoom').hidden) return;
-    e.preventDefault(); scale(zoom + (e.deltaY < 0 ? .25 : -.25));
+  el('shelfZoomIn').onclick = () => changeZoom(zoom + .25);
+  el('shelfZoomOut').onclick = () => changeZoom(zoom - .25);
+  el('shelfZoomReset').onclick = fit;
+  el('shelfFullscreen').onclick = () => fullscreen(!immersive);
+  el('shelfActual').onclick = actual;
+  stageView.onwheel = e => {
+    if (el('shelfZoom').hidden || e.target?.tagName === 'INPUT' || !e.deltaY) return;
+    e.preventDefault();
+    changeZoom(zoom * Math.exp(-Math.sign(e.deltaY) * Math.min(.25, Math.abs(e.deltaY)*(e.deltaMode ? .08 : .002))), e);
   };
   el('shelfClose').onclick = close;
-  const escape = () => { if (!win.ShelfReroll?.back()) close(); };
+  const escape = () => { if (immersive) fullscreen(false); else if (!win.ShelfReroll?.back()) close(); };
   box.oncancel = e => {
     e.preventDefault();
     if (confirmState) { closeConfirm(false); return; }
@@ -838,5 +1038,74 @@
   const observer = new win.MutationObserver(() => { if (!active()) leave(); });
   observer.observe(tab, {attributes:true, attributeFilter:['class']});
   observer.observe(tab.closest('main'), {attributes:true, attributeFilter:['hidden']});
-  win.MediaShelf = {load, open, close};
+  const cleanCopies = new Map(), chosenCopies = new Map();
+  const shareKey = i => JSON.stringify([i.scope,i.relative,i.version]);
+  const shareEnabled = () => !!el('cleanShare').checked;
+  const shareFor = item => cleanCopies.get(shareKey(item));
+  let listed = [], shareBusy = false;
+  async function listCopies(append = false) {
+    const panel = el('sharePanel'), host = el('shareGrid');
+    try {
+      const result = await read('copies',{offset:append ? listed.length : 0});
+      panel.hidden = false;
+      el('shareList').setAttribute('aria-expanded','true');
+      if (!append) {
+        listed = []; chosenCopies.clear();
+        for (const img of host.querySelectorAll('img')) release(img);
+        host.replaceChildren();
+      }
+      el('sharePath').onclick = () => copy(result.directory);
+      el('shareTotal').textContent = '无数据副本 · ' + result.count;
+      for (const item of result.items) {
+        item.external = true; item.source = 'share';
+        const frame = button('',item.name,() => open(item,listed));
+        frame.className = 'ms-frame';
+        const image = media(item,false);
+        const row = node('div','ms-share-card'), check = node('input','ms-check');
+        check.type = 'checkbox'; check.setAttribute('aria-label','选择分享副本 ' + item.name);
+        check.onchange = () => check.checked ? chosenCopies.set(item.name,item) : chosenCopies.delete(item.name);
+        frame.append(image); row.append(frame,check); host.append(row);
+        const dispose = win.bindShelfDrag?.(image,item,() => [...chosenCopies.values()]);
+        if (dispose) disposers.set(image,dispose);
+        listed.push(item);
+      }
+      el('moreShares').hidden = listed.length >= result.count;
+    } catch(e) { el('shareProgress').textContent = message(e); }
+  }
+  async function createCopies() {
+    if (shareBusy || !shareEnabled()) return;
+    const items = selection(), out = el('shareProgress');
+    if (!items.length) { out.textContent = '尚未选择图片'; return listCopies(); }
+    shareBusy = true;
+    el('makeShares').disabled = el('cleanShare').disabled = true;
+    let success = 0;
+    const failed = [];
+    try {
+      for (const [index,item] of items.entries()) {
+        out.textContent = '正在生成 ' + (index+1) + ' / ' + items.length;
+        try {
+          if (item.kind !== 'image') throw Error('仅支持静态图片');
+          const row = await post(base+'copies',ref(item));
+          if (row.scope !== 'share' || row.kind !== 'image') throw Error('未获得分享副本');
+          cleanCopies.set(shareKey(item),row); success++;
+        } catch(error) { failed.push(label(item) + ' · ' + message(error)); }
+      }
+      out.textContent = '已处理 ' + success + ' 张' + (failed.length ? '，失败 ' + failed.length + ' 张 · ' + failed[0] : '');
+      out.title = failed.join('\n');
+      await listCopies();
+    } finally { shareBusy = false; el('makeShares').disabled = el('cleanShare').disabled = false; }
+  }
+  el('cleanShare').onchange = () => {
+    el('makeShares').hidden = !shareEnabled();
+    el('shareProgress').textContent = '';
+    if (shareEnabled()) return createCopies();
+  };
+  el('makeShares').onclick = createCopies;
+  el('moreShares').onclick = () => listCopies(true);
+  el('shareList').onclick = () => {
+    if (el('sharePanel').hidden) return listCopies();
+    el('sharePanel').hidden = true;
+    el('shareList').setAttribute('aria-expanded','false');
+  };
+  win.MediaShelf = {load, open, close, shareEnabled, shareFor};
 })(window, document);

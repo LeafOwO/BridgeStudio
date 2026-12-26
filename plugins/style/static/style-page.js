@@ -68,10 +68,7 @@
 
     $('count').textContent = state.items.length + ' 条配方';
     $('empty').hidden = rows.length > 0;
-    $('empty').innerHTML = state.items.length
-      ? '没有匹配的配方'
-      : '还没有工作流配方。用命令行把当前栈存成一条参数快照：<br>' +
-        '<code>CC style save 你的配方名 --wf moss2 --keys positive,steps,cfg</code>';
+    $('empty').textContent = state.items.length ? '未找到匹配的参数配方' : '暂无参数配方';
 
     var chips = [''].concat(state.workflows).map(function (w) {
       var on = state.filter === w;
@@ -176,6 +173,46 @@
 
   $('search').addEventListener('input', function (e) { state.q = e.target.value.trim(); render(); });
   $('btnRefresh').onclick = load;
+  const modal=$('recipeDialog'), wf=$('recipeWorkflow'), save=$('recipeSave'), notice=$('recipeState');
+  let rev=0;
+  wf.onchange=async()=>{
+    const generation=++rev;
+    save.disabled=true;notice.textContent='正在读取参数…';$('recipeFields').replaceChildren();
+    try{
+      const data=await api('/api/workflows?id='+encodeURIComponent(wf.value));
+      if(generation!==rev)return;
+      const fields=(data.fields||[]).filter(f=>!f.virtual && !f.hidden && !f.stale && !['image','loras','seed'].includes(f.type) &&
+        f.default!=null && f.default!=='' && typeof f.default!=='object');
+      for(const f of fields){
+        const tag=document.createElement('label'),input=document.createElement('input');
+        input.type='checkbox';input.value=f.key;input.checked=!['text','textarea'].includes(f.type);
+        tag.append(input,document.createTextNode(f.label||f.key));$('recipeFields').append(tag);
+      }
+      notice.textContent=fields.length?'':'没有可保存的默认参数';save.disabled=!fields.length;
+    }catch(e){if(generation===rev)notice.textContent=e.message;}
+  };
+  $('newRecipe').onclick=async()=>{
+    modal.showModal();$('recipeName').value='';notice.textContent='正在加载…';save.disabled=true;
+    try {
+      const data=await api('/api/workflows');
+      wf.replaceChildren(...data.workflows.map(w=>new Option(w.name||w.id,w.id)));
+      if(data.default)wf.value=data.default;
+      if(!wf.value)wf.selectedIndex=0;
+      if(wf.value) await wf.onchange();else notice.textContent='暂无工作流';
+    }catch(e){notice.textContent=e.message;}
+  };
+  $('recipeCancel').onclick=()=>modal.close();
+  save.onclick=async()=>{
+    const name=$('recipeName').value.trim(),keys=Array.from($('recipeFields').querySelectorAll('input:checked'),el=>el.value);
+    if(!name || !keys.length){notice.textContent='请填写名称并选择参数';return;}
+    if(state.items.some(s=>s.name===name)&&!confirm('覆盖同名配方？'))return;
+    save.disabled=true;
+    try{
+      await api('/api/style/save',{method:'POST',body:JSON.stringify({name,workflow:wf.value,keys})});
+      modal.close();state.filter=state.q=$('search').value='';await load();toast('配方已保存');
+    }catch(e){notice.textContent=e.message;}
+    finally{save.disabled=false;}
+  };
   $('btnUndo').onclick = undo;
   load();
 })();

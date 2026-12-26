@@ -94,11 +94,20 @@ def list_presets(kind: str, workflow: str | None = None) -> list[dict]:
     return out
 
 
+def _persistent_item(kind: str, item: dict) -> dict:
+    """Temporary model branches exist only in a live generation draft."""
+    if kind != "prompt" or not isinstance(item.get("params"), dict):
+        return item
+    from .lora import STUDIO_PREFIX
+    return dict(item, params={k: v for k, v in item["params"].items()
+                              if not k.startswith(STUDIO_PREFIX)})
+
+
 def get_preset(kind: str, name: str) -> dict:
     data = _load(kind)
     if name not in data:
         raise CliError(E_NOT_FOUND, f"没有名为 {name} 的预设", data={"available": sorted(data)})
-    return data[name]
+    return _persistent_item(kind, data[name])
 
 
 @_locked
@@ -107,7 +116,9 @@ def save_preset(kind: str, name: str, payload: dict, workflow: str | None = None
     if not name:
         raise CliError(E_BAD_PARAM, "预设名不能为空")
     data = _load(kind)
-    entry = dict(payload)
+    entry = _persistent_item(kind, dict(payload))
+    if kind == "prompt" and isinstance(entry.get("negative"), str) and not entry["negative"].strip():
+        entry.pop("negative")
     entry["created"] = int(time.time())
     if workflow:
         entry["workflow"] = workflow
@@ -244,6 +255,19 @@ def run_save(args) -> int:
     return 0
 
 
+def apply_prompt_defaults(defaults: dict, slot: str | None, item: dict) -> None:
+    """The optional first negative inherits its workflow value, including for old presets."""
+    if slot and item.get("positive") is not None:
+        defaults[slot] = item["positive"]
+    negative = item.get("negative")
+    if isinstance(negative, str) and negative.strip():
+        defaults["negative"] = negative
+    for key, value in (item.get("params") or {}).items():
+        if key == "negative" and (not isinstance(value, str) or not value.strip()):
+            continue
+        defaults[key] = value
+
+
 def apply_preset(kind: str, name: str, workflow: str | None = None) -> dict:
     """应用预设（走 workflow_store 事务写）。"""
     from .. import registry
@@ -259,14 +283,7 @@ def apply_preset(kind: str, name: str, workflow: str | None = None) -> dict:
         if kind == "lora":
             defaults["lora_stack"] = registry.dump_lora_specs(item.get("items") or [])
         else:
-            spec = registry.get(wf)
-            slot = spec.get("prompt_slot")
-            if slot and item.get("positive") is not None:
-                defaults[slot] = item["positive"]
-            if item.get("negative") is not None:
-                defaults["negative"] = item["negative"]
-            for k, v in (item.get("params") or {}).items():
-                defaults[k] = v
+            apply_prompt_defaults(defaults, data.get("prompt_slot"), item)
 
     registry.update_spec_file(wf, mutate)
     return {"kind": kind, "name": name, "workflow": wf, "preset": item}

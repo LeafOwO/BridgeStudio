@@ -10,6 +10,7 @@ from .tag_library_core.errors import (
     respond_error,
 )
 from .tag_library_core.service import TagLibraryService
+from .tag_library_core import hf_tags
 
 
 def _q1(qs: dict, key: str, default: str = "") -> str:
@@ -62,6 +63,13 @@ def setup(ctx):
 
     def get_status(q, b):
         return svc.status()
+
+    def get_search(q, b):
+        term = _q1(q, "query").strip()
+        if len(term) > 120:
+            raise TagLibraryError("bad_param", "搜索词最多 120 个字符")
+        return svc.capability_search({"query": term, "category": _q1(q, "category"),
+                                      "limit": 60, "offset": _q1(q, "offset", "0")})
 
     def get_structure(q, b):
         return svc.structure()
@@ -124,6 +132,9 @@ def setup(ctx):
     ctx.register_panel({"id": "tag_library", "title": "画师与图鉴", "icon": "✦", "order": 21})
 
     ctx.register_route("GET", "/api/tag_library/v1/status", route(get_status))
+    ctx.register_route("GET", "/api/tag_library/v1/search", route(get_search))
+    ctx.register_route("POST", "/api/tag_library/v1/anima-tags",
+                       route(lambda q, b: hf_tags.start(svc, b), admin=True, local=True))
     ctx.register_route("GET", "/api/tag_library/v1/structure", route(get_structure))
     ctx.register_route("GET", "/api/tag_library/v1/subcategories", route(get_subcategories))
     ctx.register_route("GET", "/api/tag_library/v1/tags", route(get_tags))

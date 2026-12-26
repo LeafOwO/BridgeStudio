@@ -10,6 +10,7 @@ import time
 from typing import Any
 
 from agentbridge import node_catalog
+from agentbridge.services.workflow_fields import prompt_priority, prompt_sources
 
 SAMPLERS = {"KSampler", "KSamplerAdvanced", "SamplerCustom", "SamplerCustomAdvanced"}
 TEXT_ENCODERS = {"CLIPTextEncode", "CLIPTextEncodeSDXL", "BNK_CLIPTextEncodeAdvanced"}
@@ -524,7 +525,7 @@ def analyze(api_graph: dict, ui_graph: dict | None = None,
     warnings: list[str] = []
     prompts: dict[str, Any] = {"positive": {"sources": []}, "negative": {"sources": []},
                                "others": [], "bypassed_sources": []}
-    all_sources: list[dict] = []
+    diagnostics: dict[tuple[str, str], dict] = {}
     samplers = [nid for nid, n in api.items() if str(n.get("class_type")) in SAMPLERS]
     if not samplers:
         warnings.append("没有找到采样器节点")
@@ -538,10 +539,29 @@ def analyze(api_graph: dict, ui_graph: dict | None = None,
             srcs = _text_sources(api, link, role)
             for s in srcs:
                 s["sampler"] = sid
-                if not any(x["node"] == s["node"] and x["input"] == s["input"] for x in all_sources):
-                    all_sources.append(s)
+                key = (s["node"], s["input"])
+                if key not in diagnostics or (diagnostics[key].get("zeroed") and not s.get("zeroed")):
+                    diagnostics[key] = s
             if role == "positive" and composed is None:
                 composed = _composed(api, srcs, link)
+
+    # Use the same writable endpoints and ordering as drag-and-drop import.
+    # Keep toolflow's path diagnostics and read-only/zeroed sources in the report.
+    endpoints = prompt_sources(api, [])
+    all_sources = []
+    included = set()
+    for role in ("positive", "negative"):
+        for key, title in endpoints[role].items():
+            if key in included:
+                continue
+            included.add(key)
+            nid, name = key
+            old = diagnostics.pop(key, {})
+            if old.get("role") != role or old.get("zeroed"):
+                old = {}
+            all_sources.append(dict(old, node=nid, input=name, role=role, title=title,
+                                    text=_inputs(api[nid])[name], editable=True))
+    all_sources.extend(diagnostics.values())
 
     def norm(s: dict) -> dict:
         return {k: s.get(k) for k in ("node", "input", "text", "title", "role", "editable",
@@ -622,23 +642,22 @@ def analyze(api_graph: dict, ui_graph: dict | None = None,
             "title": s.get("title") or "", "reason": "zeroed",
             "message": "条件被 ConditioningZeroOut 置零，提示词不生效",
         })
-    if editable_pos:
-        def score(s):
-            title = str(s.get("title") or "").lower()
-            return (1 if ("提示词" in title or "prompt" in title) else 0, len(s.get("text") or ""))
-        main = max(editable_pos, key=score)
-    else:
-        main = None
+    for sources in (editable_pos, editable_neg):
+        sources.sort(key=lambda s: prompt_priority(s.get("title") or ""))
+    main = editable_pos[0] if editable_pos else None
 
     def add_field(key: str, label: str, s: dict):
+        if (s["node"], s["input"]) in endpoints["negative"] and s["role"] == "positive":
+            label += "（正反向共用）"
         return push_field(key, label, s["node"], s["input"], "textarea",
+                          {"section": "提示词"} if s["role"] != "other" else {"section": "其他文本"},
                           default=s.get("text") or "")
 
     if main:
-        add_field("positive", "正向提示词", main)
-    for s in editable_neg:
-        add_field("negative", "反向提示词", s)
-        break
+        add_field("positive", main.get("title") or "正向提示词", main)
+    for index, s in enumerate(editable_neg, 1):
+        add_field("negative" if index == 1 else f"negative_{index}",
+                  s.get("title") or ("反向提示词" if index == 1 else f"反向提示词 {index}"), s)
     for s in editable_pos:
         if s is main:
             continue
