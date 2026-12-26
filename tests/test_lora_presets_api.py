@@ -109,6 +109,40 @@ class LoraPresetApiTests(unittest.TestCase):
     def stack(self):
         return self.saved_spec()['defaults']['lora_stack']
 
+    def test_local_discovery_survives_stale_manager_and_rescans(self):
+        from agentbridge.services import lora
+        root = self.home / 'loras'
+        for folder in ('a', 'b'):
+            (root / folder).mkdir(parents=True)
+            (root / folder / 'same.safetensors').touch()
+        row = dict(name='same', rel='a/same.safetensors', favorite=True)
+        with patch.object(config, 'lora_dir', return_value=root), \
+                patch.object(lora, 'manager_available', return_value=True) as probe, \
+                patch.object(lora, 'manager_loras', return_value={'items': [row]}) as manager:
+            self.assertEqual(len(lora.scan_loras()), 2)
+            (root / 'fresh.pt').touch()
+            self.assertEqual(len(lora.scan_loras()), 3)
+            self.assertEqual(lora.scan_loras(source='manager'), [row])
+            manager.return_value = {'items': []}
+            self.assertEqual(len(lora.scan_loras()), 3)
+            manager.side_effect = TimeoutError()
+            self.assertEqual(len(lora.scan_loras()), 3)
+            probe.reset_mock()
+            with patch.object(config, 'load', return_value={'lora_manager': False}):
+                self.assertEqual(len(lora.scan_loras()), 3)
+                probe.assert_not_called()
+
+    def test_inventory_filters_before_paging(self):
+        from agentbridge.services import lora
+        rows = [dict(name=str(i), rel=f'folder/{i}.pt', favorite=i==301) for i in range(302)]
+        with patch.object(lora, 'scan_loras', return_value=rows), \
+                patch.object(lora, 'manager_available', return_value=False):
+            def page(**q):
+                return self.lora_api.api_lora_list(FakeWeb(), q)[1]['data']
+            self.assertEqual(page(offset='300', limit='2')['items'], rows[300:])
+            self.assertEqual(page(favorites='1')['items'], rows[-1:])
+            self.assertEqual(page(grep='folder/301')['items'], rows[-1:])
+
     def test_api_lora_exposes_clip_strength_and_stack_preserves_it(self):
         status, payload = self.lora_api.api_lora(FakeWeb(), {'wf': ['demo']})
         self.assertEqual(status, 200)

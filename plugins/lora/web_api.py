@@ -179,21 +179,29 @@ def api_lora_list(web, q):
 
     grep = web.first(q, "grep").lower()
     source = web.first(q, "source") or "auto"
+    try:
+        offset = max(0, int(web.first(q, "offset") or 0))
+        limit = min(300, max(1, int(web.first(q, "limit") or 300)))
+    except ValueError:
+        return web.err("bad_param", "分页参数必须是整数")
     items = scan_loras(with_meta=True, source=source)
+    if web.first(q, "favorites") == "1":
+        items = [i for i in items if i.get("favorite")]
     if grep:
         items = [
             i
             for i in items
             if grep in i["name"].lower()
+            or grep.replace("\\", "/") in i.get("rel", "").replace("\\", "/").lower()
             or grep in str(i.get("model_name") or "").lower()
             or any(grep in str(t).lower() for t in (i.get("tags") or []))
         ]
     return web.ok(
         {
             "count": len(items),
-            "manager": manager_available(),
+            "manager": config.load().get("lora_manager") is not False and manager_available(),
             "source": items[0].get("source", "fs") if items else "fs",
-            "items": items[:300],
+            "items": items[offset:offset + limit],
         }
     )
 

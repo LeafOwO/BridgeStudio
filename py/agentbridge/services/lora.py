@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import copy
+import os
 import json
 from pathlib import Path
 
@@ -156,18 +157,25 @@ def manager_enabled() -> bool:
 
 
 def scan_loras(with_meta: bool = False, source: str = "auto") -> list[dict]:
-    if source in ("auto", "manager"):
+    if source == "manager":
+        if not manager_available():
+            raise CliError("lora_manager_unavailable", "没检测到 ComfyUI-Lora-Manager")
+        return manager_loras()["items"]
+
+    managed = None
+    if source == "auto" and config.load().get("lora_manager") is not False:
         try:
             if manager_available():
-                return manager_loras()["items"]
-            if source == "manager":
-                raise CliError("lora_manager_unavailable", "没检测到 ComfyUI-Lora-Manager")
-        except CliError:
-            raise
+                managed = manager_loras()["items"]
         except Exception:
+            # A missing or stale Manager must not hide local files.
             pass
-
-    root = _lora_root()
+    try:
+        root = _lora_root()
+    except CliError:
+        if managed is not None:
+            return managed
+        raise
     items = []
     for p in sorted(root.rglob("*")):
         if not p.is_file() or p.suffix.lower() not in LORA_EXT:
@@ -184,7 +192,25 @@ def scan_loras(with_meta: bool = False, source: str = "auto") -> list[dict]:
         if with_meta:
             item.update(_read_meta(p))
         items.append(item)
-    return items
+    if not managed:
+        return items
+
+    # Match paths, not stems: separate folders can contain the same filename.
+    def key(row):
+        return os.path.normcase(str(row["rel"]).replace("\\", "/"))
+
+    local = {key(row): row for row in items}
+    for row in managed:
+        path = key(row)
+        match = local.get(path)
+        if match is None and not path.endswith(tuple(LORA_EXT)):
+            match = local.get(path + ".safetensors")
+        if match is None:
+            local.setdefault(path, row)  # Manager may index additional roots.
+        else:
+            match.update({k: v for k, v in row.items()
+                          if k not in ("rel", "file", "name", "dir", "size") and v is not None})
+    return list(local.values())
 
 
 def _lora_field(spec: dict) -> dict:
