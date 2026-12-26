@@ -975,8 +975,11 @@ def _loras_of_node(node: dict) -> list[dict[str, Any]]:
             add(_unwrap(item.get("name") or item.get("lora_name") or ""),
                 _unwrap(item.get("strength")), _unwrap(item.get("clipStrength")), "lora_manager")
 
-    if isinstance(ins.get("lora_name"), str):
-        add(ins["lora_name"], ins.get("strength_model"), ins.get("strength_clip"))
+    lora_name = ins.get("lora_name")
+    if not isinstance(lora_name, str):
+        lora_name = ins.get("lora_名称")
+    if isinstance(lora_name, str):
+        add(lora_name, ins.get("strength_model", ins.get("模型_强度")), ins.get("strength_clip"))
 
     # rgthree Power Lora Loader 之类的嵌套 dict
     def scan(val: Any) -> None:
@@ -1017,7 +1020,7 @@ def _sampler_bindings(nodes: dict[str, dict], nid: str) -> dict[str, Any]:
     """统一取 model / positive / negative / 参数：兼容 KSampler 与 SamplerCustom(Advanced)+Guider。"""
     node = nodes[nid]
     ins = node.get("inputs") or {}
-    model_link = ins.get("model") if _is_link(ins.get("model")) else None
+    model_link = ins.get("model") if _is_link(ins.get("model")) else (ins.get("模型") if _is_link(ins.get("模型")) else None)
     pos_link = ins.get("positive") if _is_link(ins.get("positive")) else None
     neg_link = ins.get("negative") if _is_link(ins.get("negative")) else None
 
@@ -1196,7 +1199,10 @@ def parse_comfy_prompt(graph: dict, filename_hint: str | None = None) -> dict[st
     cursor = final_id
     while cursor and cursor in nodes and len(chain) < 300:
         chain.append(cursor)
-        link = bindings[cursor]["model"] if cursor in bindings else (nodes[cursor].get("inputs") or {}).get("model")
+        cur_ins = nodes[cursor].get("inputs") or {}
+        link = bindings[cursor]["model"] if cursor in bindings else cur_ins.get("model")
+        if not _is_link(link):
+            link = cur_ins.get("模型")
         cursor = link[0] if _is_link(link) else None
     loras: list[dict[str, Any]] = []
     for nid in reversed(chain):

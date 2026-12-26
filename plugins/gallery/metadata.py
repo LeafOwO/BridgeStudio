@@ -272,7 +272,10 @@ def _conditioning(nodes, ref, role):
         keys = [role, 'text', 'prompt', 'caption', 'value', 'string', 'text_g', 'text_l',
                 'clip_l', 'clip_g', 't5xxl', 'conditioning', 'conditioning_1', 'conditioning_2']
         sep = ' '
-        if 'join' in kind and 'string' in kind:
+        active = inputs.get('active')
+        if active is False or (isinstance(active, str) and active.strip().lower() in ('false', '0', 'no')):
+            return None
+        if ('join' in kind and 'string' in kind) or 'promptcomposer' in kind:
             indexed = [(int(m[1]), k) for k in inputs if (m := re.fullmatch(r'(?:string|text)_?([0-9]{1,4})', k))]
             keys = [k for _, k in sorted(indexed)]
             delim = inputs.get('delimiter')
@@ -360,16 +363,19 @@ def _model(nodes, ref):
         kind, inputs = nodes[nid]
         if 'loader' in kind:
             model = _basename(inputs.get('ckpt_name') or inputs.get('unet_name')) or model
-            name = _basename(inputs.get('lora_name'))
+            name = _basename(inputs.get('lora_name') or inputs.get('lora_名称'))
             if name and 'lora' in kind and len(loras) < 32:
                 item = {'name': name}
                 for key, src in (('model_weight', 'strength_model'), ('clip_weight', 'strength_clip')):
-                    weight = _number(inputs.get(src))
+                    raw_w = inputs.get(src)
+                    if raw_w is None and (src == 'strength_model' or 'lora_名称' in inputs):
+                        raw_w = inputs.get('模型_强度')
+                    weight = _number(raw_w)
                     if weight is not None:
                         item[key] = weight
                 loras.append(item)
         loras.extend(reversed(list(_stack(inputs))[:max(0, 32 - len(loras))]))
-        nid = _link(inputs.get('model'))
+        nid = _link(inputs.get('model')) or _link(inputs.get('模型'))
     return model, loras[::-1]
 
 

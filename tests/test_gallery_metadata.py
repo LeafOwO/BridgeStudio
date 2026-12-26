@@ -66,6 +66,13 @@ def graph():
             '7': node('Note', text='must-not-appear')}
 
 
+def intake_parse(data):
+    spec = importlib.util.spec_from_file_location('intake_meta_extra', ROOT / 'plugins/intake/intake_core/metadata.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.parse_bytes(data)
+
+
 def workflow():
     return {'nodes': [
         {'id': 1, 'type': 'CLIPTextEncode', 'widgets_values': ['星光']},
@@ -229,6 +236,41 @@ class GalleryMetadataTests(unittest.TestCase):
         self.assertEqual(intake['size'], [768, 1368])
         self.assertEqual(intake['sampler']['seed'], 9039455730938400635)
         self.assertEqual(shelf['settings']['seed'], '9039455730938400635')
+
+    def test_zml_chinese_keys_and_prompt_composer_consistency(self):
+        lora_data = json.dumps({'entries': [
+            dict(item_type='lora', enabled=True, lora_name='A.safetensors', weight=.8, clip_weight=.6),
+            dict(item_type='lora', enabled=False, lora_name='Disabled.safetensors', weight=1),
+            dict(item_type='folder', enabled=True, name='subfolder'),
+        ]}, ensure_ascii=False)
+        source = {
+            '10': dict(class_type='CheckpointLoaderSimple', inputs=dict(ckpt_name='moss_test.safetensors')),
+            '1': dict(class_type='ZmlPowerLoraLoader', inputs={'lora_loader_data': lora_data, 'model': ['10', 0]}),
+            '2': dict(class_type='ZmlLoraLoaderModelOnly', inputs={'模型': ['1', 0], 'lora_名称': 'SingleZml.safetensors', '模型_强度': .55}),
+            '3': dict(class_type='promptComposerTextMultiple', inputs={'text_1': 'layout {"bbox":[0,0,0.5,0.5]}', 'text_2': 'second line prompt'}),
+            '4': dict(class_type='CLIPTextEncode', inputs={'text': ['3', 0], 'clip': ['10', 1]}),
+            '5': dict(class_type='CLIPTextEncode', inputs={'text': 'neg prompt', 'clip': ['10', 1]}),
+            '20': dict(class_type='KSampler', inputs={'model': ['2', 0], 'positive': ['4', 0], 'negative': ['5', 0],
+                                                   'seed': 12345, 'steps': 12, 'cfg': 1.0, 'sampler_name': 'er_sde',
+                                                   'scheduler': 'simple'}),
+        }
+        node, shelf, intake = self.parse_three('prompt', source)
+        for result in (node, shelf, intake):
+            self.assertEqual(result['positive'], 'layout {"bbox":[0,0,0.5,0.5]} second line prompt')
+            self.assertEqual(result['negative'], 'neg prompt')
+        expected = {'A.safetensors': (.8, .6), 'SingleZml.safetensors': (.55, .55)}
+        for stack in (node['loras'], shelf['loras'], intake['groups'][0]['loras']):
+            self.assertEqual({x['name']: (x['model_weight'], x['clip_weight']) for x in stack}, expected)
+            self.assertEqual(len(stack), 2)
+        self.assertIn('moss_test.safetensors', node['models'])
+        self.assertEqual(intake['model']['unet'], 'moss_test.safetensors')
+        self.assertEqual(shelf['model'], 'moss_test.safetensors')
+
+        # active=False 的 promptComposer 分支在 intake/图库侧都不产出文本
+        source['3']['inputs']['active'] = False
+        image = png(tag('prompt', source, b'iTXt'))
+        self.assertNotIn('second line prompt', intake_parse(image)['positive'])
+        self.assertNotIn('second line prompt', self.inspect(image)['positive'])
 
     def test_api_graph_fields_and_image_text_variants(self):
         for kind in (b'tEXt', b'zTXt', b'iTXt'):

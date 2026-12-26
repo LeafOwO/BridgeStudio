@@ -112,6 +112,15 @@ def _link(value, nodes: dict):
     return None
 
 
+def _model_link(inputs: dict, nodes: dict):
+    """模型输入端：标准节点用 model，ZML 中文节点用「模型」。"""
+    for key in ("model", "模型"):
+        linked = _link(inputs.get(key), nodes)
+        if linked:
+            return linked
+    return None
+
+
 def _id_key(node_id: str):
     try:
         return (0, int(node_id), "")
@@ -498,6 +507,14 @@ def _node_loras(node: dict) -> list:
     inputs = node.get("inputs") or {}
     lowered = class_type.lower()
 
+    if lowered == "zmlloraloadermodelonly":
+        name = inputs.get("lora_name") or inputs.get("lora_名称")
+        if isinstance(name, str) and name.strip() and name.strip().lower() not in ("none", "null", "undefined"):
+            model_weight = _as_float(inputs.get("strength_model", inputs.get("模型_强度")), 1.0)
+            return [{"name": name.strip(), "model_weight": model_weight,
+                     "clip_weight": model_weight, "active": True}]
+        return []
+
     if "lora_loader_data" in inputs or any(k in inputs for k in ("lora_stack", "lora_list", "lora_data")) or (
             "loras" in inputs and ("loramanager" not in lowered or isinstance(inputs["loras"], dict))):
         rows = []
@@ -661,7 +678,7 @@ def _walk_model_chain(nodes: dict, start, acc: dict, res: dict, visited: set, de
                 acc["unet"] = name.strip()
             return
 
-    _walk_model_chain(nodes, _link(inputs.get("model"), nodes), acc, res, visited, depth + 1)
+    _walk_model_chain(nodes, _model_link(inputs, nodes), acc, res, visited, depth + 1)
 
 
 MAX_TEXT_STEPS = 4096
@@ -761,6 +778,33 @@ def _collect_text(nodes: dict, start, res: dict, visited=frozenset(), depth: int
         if linked:
             return _done(_collect_text(nodes, linked, res, guarded, depth + 1, _state))
         return _done("")
+
+    # 多行文本节点（promptComposerTextMultiple 的 text_1..N）：保留 layout JSON 原文
+    text_keys = []
+    for key in inputs:
+        match = re.fullmatch(r"text[_\-]?(\d+)", key, re.I)
+        if match:
+            text_keys.append((int(match.group(1)), key))
+    if text_keys:
+        active = inputs.get("active", True)
+        if not (active is False or
+                (isinstance(active, str) and active.strip().lower() in ("false", "0", "no", ""))):
+            parts = []
+            total = 0
+            for _, key in sorted(text_keys):
+                value = inputs.get(key)
+                if isinstance(value, str):
+                    piece = value.strip()
+                else:
+                    linked = _link(value, nodes)
+                    piece = _collect_text(nodes, linked, res, guarded, depth + 1, _state).strip() if linked else ""
+                if piece:
+                    parts.append(piece)
+                    total += len(piece) + 1
+                    if total > MAX_TEXT_OUTPUT:
+                        break
+            if parts:
+                return _done(" ".join(parts))
 
     for key in ("layout_json", "prompt_json", "json_prompt", "bbox_prompt", "bbox_json", "layout", "moss_prompt", "text", "value", "string", "prompt"):
         value = inputs.get(key)
@@ -1007,7 +1051,7 @@ def _parse_comfy(prompt_text: str, workflow_text: str, res: dict) -> bool:
         node = nodes.get(sampler_id) or {}
         inputs = node.get("inputs") or {}
         acc = {"unet": "", "chunks": [], "ids": []}
-        _walk_model_chain(nodes, _link(inputs.get("model"), nodes), acc, res, set(), 0)
+        _walk_model_chain(nodes, _model_link(inputs, nodes), acc, res, set(), 0)
         loras = [lora for chunk in reversed(acc["chunks"]) for lora in chunk]
         signature = tuple(sorted(acc["ids"]))
         if not acc["unet"] and not loras:

@@ -474,5 +474,31 @@ class NovelAITests(unittest.TestCase):
         self.assertEqual(result['sampler']['seed'], 123456)
 
 
+class ZmlCompatTests(unittest.TestCase):
+    def test_zml_chain_and_prompt_composer_via_inspect_media(self):
+        lora_data = json.dumps({'entries': [
+            dict(item_type='lora', enabled=True, lora_name='A.safetensors', weight=.8, clip_weight=.6),
+            dict(item_type='lora', enabled=False, lora_name='Disabled.safetensors', weight=1),
+        ]}, ensure_ascii=False)
+        g = {
+            '10': {'class_type': 'CheckpointLoaderSimple', 'inputs': {'ckpt_name': 'moss_test.safetensors'}},
+            '1': {'class_type': 'ZmlPowerLoraLoader', 'inputs': {'lora_loader_data': lora_data, 'model': ['10', 0]}},
+            '2': {'class_type': 'ZmlLoraLoaderModelOnly', 'inputs': {'模型': ['1', 0], 'lora_名称': 'SingleZml.safetensors', '模型_强度': .55}},
+            '3': {'class_type': 'promptComposerTextMultiple', 'inputs': {'text_1': '第一段 layout', 'text_2': '第二段 描述'}},
+            '4': {'class_type': 'CLIPTextEncode', 'inputs': {'text': ['3', 0], 'clip': ['10', 1]}},
+            '5': {'class_type': 'CLIPTextEncode', 'inputs': {'text': '负向', 'clip': ['10', 1]}},
+            '20': {'class_type': 'KSampler', 'inputs': {'model': ['2', 0], 'positive': ['4', 0], 'negative': ['5', 0],
+                                                     'seed': 12345, 'steps': 12, 'cfg': 1.0, 'sampler_name': 'er_sde',
+                                                     'scheduler': 'simple'}},
+        }
+        result = inspect_media(drawing(g))
+        self.assertEqual(result['source'], 'comfyui')
+        self.assertEqual(result['positive'], '第一段 layout 第二段 描述')
+        self.assertEqual(result['negative'], '负向')
+        self.assertIn('moss_test', result['model'])
+        loras = {l['name']: (l['model_weight'], l['clip_weight']) for grp in result['groups'] for l in grp.get('loras', [])}
+        self.assertEqual(loras, {'A.safetensors': (.8, .6), 'SingleZml.safetensors': (.55, .55)})
+
+
 if __name__ == '__main__':
     unittest.main()
