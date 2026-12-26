@@ -1163,11 +1163,11 @@ if ($LASTEXITCODE) { throw &#x27;插件校验失败&#x27; }
 <li>独立保存并分发 <code>SHA256SUMS</code>，核对第三方许可。保留旧包作为回退点，不把工作日志、临时目录或实际的配置混入 ZIP。以上测试不代表真实的外部账号或站点可用。</li>
 </ul></section><section id="licenses"><a class="back" href="#home">回到首页 ↑</a><h2>第三方组件与再分发</h2><div class="toc"><a href="#licenses-1">可选标签数据</a><a href="#licenses-2">Windows 包使用条件</a></div><p>创作中心的流程设计参考 <a href="https://github.com/storyAura/Penna">Penna</a>，在现有 Python 与 Web 插件架构中实现。未分发其模型、字库、角色数据或应用程序。</p>
 <p>创作中心的 <code>static/icons.js</code> 是 <code>lucide-static</code> 0.468.0 中选用的图标路径数据，保留 <a href="plugins/creative_studio/LUCIDE-LICENSE.txt">Lucide 与 Feather 许可</a>。</p>
-<p><a href="LICENSE">MIT</a> 适用于项目自身代码。保留原版权声明、许可正文与免责声明。依赖不因与本项目打包而改为 MIT。源码分发提供依赖声明、锁定摘要和构建脚本，不包含解释器或 SDK 二进制。</p>
+<p><a href="LICENSE">CC BY-NC 4.0</a>（Creative Commons Attribution-NonCommercial 4.0 International）适用于项目自身的原创代码（版权 © 2026 LeafOwO）。<strong>禁止任何商业性使用</strong>（不得以获取商业利益或金钱报酬为主要目的使用、提供收费服务或用于商业产品）。<strong>拉取、复制、修改或再分发本项目代码或其衍生作品时，必须按许可证第 3(a) 节标注来源与署名</strong>：给出作者署名 <strong>LeafOwO</strong>、原始项目链接 <code>https://github.com/LeafOwO/BridgeStudio</code>、许可证名称与链接（CC BY-NC 4.0，<code>https://creativecommons.org/licenses/by-nc/4.0/</code>）、版权与许可声明，并明确说明是否进行了修改。依赖与第三方组件不因与本项目打包而改为 CC BY-NC 4.0，继续适用各自原许可证（见下表与各目录 LICENSE 文件）；第三方组件自身的 MIT、Apache-2.0、BSD 等条款仅约束对应第三方组件。此前已按 MIT 公开的历史提交与旧发行包仍以发布时的 MIT 条款为准。源码分发提供依赖声明、锁定摘要和构建脚本，不包含解释器或 SDK 二进制。</p>
 <h3 id="licenses-1">可选标签数据</h3>
 <p>「画师与图鉴」提供 <a href="https://huggingface.co/datasets/freedumb2000/anima-tagger-artifacts">Anima 社区标签来源</a> 的按需下载入口。源码和便携版均不附带该数据库、模型或衣橱预设。数据来源、固定修订、校验值和独立衣橱预设的说明见<a href="#tag-library">标签库文档</a>。</p>
 <h3 id="licenses-2">Windows 包使用条件</h3>
-<p><strong>使用或再分发前，请阅读并同意包内 <code>runtime/LICENSE.txt</code> 中关于 Microsoft Distributable Code 的条件；若不同意，不要使用或转发该便携运行库。</strong> 微软运行库仅随本应用面向受支持的微软平台提供。不得移除或改变版权、商标或专利声明，不得暗示微软背书，不得将其纳入恶意、欺骗性或非法程序。再分发者须要求下游分发者与最终使用者接受保护程度不低于原文的条件。此段仅适用于相关微软代码，不限制本项目的 MIT 权利。</p>
+<p><strong>使用或再分发前，请阅读并同意包内 <code>runtime/LICENSE.txt</code> 中关于 Microsoft Distributable Code 的条件；若不同意，不要使用或转发该便携运行库。</strong> 微软运行库仅随本应用面向受支持的微软平台提供。不得移除或改变版权、商标或专利声明，不得暗示微软背书，不得将其纳入恶意、欺骗性或非法程序。再分发者须要求下游分发者与最终使用者接受保护程度不低于原文的条件。此段仅适用于相关微软代码，不改变本项目自身的 CC BY-NC 4.0 许可。</p>
 <table>
 <tr><th>组件</th><th>便携版中必须一起保留的材料</th></tr>
 <tr><td>CPython 3.14.7 x64 及其原生依赖</td><td><code>runtime/LICENSE.txt</code>：PSF License v2、历史许可、微软运行库说明和随附库声明；标准库文件内的专有声明也保留。运行时是按文件选择的子集，导入路径由 <code>python314._pth</code> 限定。</td></tr>

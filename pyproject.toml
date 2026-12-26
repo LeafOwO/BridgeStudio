@@ -8,7 +8,7 @@ version = "0.21.8"
 description = "给本地 AI 用的 ComfyUI 控制层：CLI + 零依赖 Web 面板 + 插件"
 readme = "README.md"
 requires-python = ">=3.10"
-license = "MIT"
+license = "CC-BY-NC-4.0"
 license-files = ["LICENSE"]
 dependencies = ["requests==2.34.2", "Pillow==12.3.0"]
 

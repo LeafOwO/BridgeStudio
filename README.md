@@ -7,7 +7,7 @@
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![Version 0.21.8 B+ UI3.3-RC](https://img.shields.io/badge/version-0.21.8%20UI3.3--RC-2ea44f?style=flat-square)](CHANGELOG.md)
-[![MIT License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![License: CC BY-NC 4.0](https://img.shields.io/badge/license-CC%20BY--NC%204.0-orange?style=flat-square&logo=creativecommons&logoColor=white)](LICENSE)
 [![tests: 819 Python · 217 JS](https://img.shields.io/badge/tests-819%20Python%20%C2%B7%20217%20JS-6f42c1?style=flat-square)](tests/run_release.py)
 [![30 plugins](https://img.shields.io/badge/plugins-30-8b5cf6?style=flat-square)](docs/features.md)
 [![Windows portable | Web UI](https://img.shields.io/badge/Windows-portable%20%7C%20Web%20UI-0078D6?style=flat-square&logo=windows&logoColor=white)](docs/quickstart.md)
@@ -21,7 +21,9 @@
 
 > **一句话定位**：**Studio 负责创作编排与组织提交，ComfyUI 负责生成。** 没有 ComfyUI 也能先离线写词、摆构图、排分镜；需要出图时再连接本机 `127.0.0.1:8188` 的 ComfyUI。
 
-> **下载包含创作中心的当前版本**：请从 [Releases](https://github.com/LeafOwO/BridgeStudio/releases) 选择本次的 **`v0.21.8-ui3.3-rc`（发布候选版）**（[直达下载页](https://github.com/LeafOwO/BridgeStudio/releases/tag/v0.21.8-ui3.3-rc)），其中的 `BridgeStudio-v0.21.8-Bplus-UI3.3-RC-win64.zip` 已包含 `plugins/creative_studio` 与新版 UI。Releases 中更早的安装包（如 `v0.21.7`）没有这个入口。
+> **下载包含创作中心的当前版本**：请从 [Releases](https://github.com/LeafOwO/BridgeStudio/releases) 选择本次的 **`v0.21.8-ui3.3-rc`（发布候选版）**（[直达下载页](https://github.com/LeafOwO/BridgeStudio/releases/tag/v0.21.8-ui3.3-rc)），其中的 `BridgeStudio-v0.21.8-Bplus-UI3.3-RC-win64.zip` 已包含 `plugins/creative_studio` 与新版 UI。Releases 中更早的安装包（如 `v0.21.7`）没有这个入口（注：`v0.21.8-ui3.3-rc` 的双包附件打包于许可变更前，包内仍附原 MIT 文本；仓库 `main` 自本次许可变更提交起的代码适用下方 CC BY-NC 4.0）。
+
+> **⚠️ 许可证与来源标注要求（CC BY-NC 4.0）**：本项目自身原创代码自许可证变更提交起采用 **[CC BY-NC 4.0](LICENSE)**（© 2026 LeafOwO）。**严禁商业使用**（不得用于商业产品、收费服务或以营利为主要目的的场景）。**拉取、复制、修改或再分发本仓库代码及其衍生作品，必须显著标注来源与署名**：写明作者 **LeafOwO**、来源仓库 `https://github.com/LeafOwO/BridgeStudio`、许可证 **CC BY-NC 4.0**（附许可证链接）以及是否修改，并保留版权与许可声明。第三方组件继续按其各自许可证授权（见 [THIRD_PARTY.md](THIRD_PARTY.md)）。此前已按 MIT 公开的历史提交与旧 Release 附件仍以当时发布的 MIT 条款为准。
 
 <a id="why"></a>
 ## 💡 为什么是 Bridge Studio
@@ -336,7 +338,7 @@ Bridge Studio 自带 `agent_gateway` 插件，给本地 AI 助手提供稳定的
 | [SECURITY.md](SECURITY.md) | 隐私与安全模型、登录、卸载器与数据边界 |
 | [THIRD_PARTY.md](THIRD_PARTY.md) | 第三方组件、许可证与再分发条件 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
-| [LICENSE](LICENSE) | MIT 许可证正文 |
+| [LICENSE](LICENSE) | CC BY-NC 4.0 许可证正文（禁止商用、须署名并标注来源） |
 | [00-使用与维护手册.html](00-使用与维护手册.html) | 离线中文阅读版手册（可搜索、打印） |
 | [01-给AI的操作与维护指南.txt](01-给AI的操作与维护指南.txt) | 给本地 AI 的纯文本操作指南 |
 
@@ -381,7 +383,17 @@ python -I -B -X utf8 tools/build_manual.py --out "$env:TEMP\bridge-manual-review
 ## 🤝 贡献、许可与致谢
 
 - **贡献**：欢迎提交 Bug 报告、文档修正与聚焦的 Pull Request。改动前说明目标与影响面，为行为变更补充正常、拒绝、恢复/回滚测试；不要提交真实配置、`.state`、用户图片、token 或内部日志；安全敏感问题请按 [SECURITY.md](SECURITY.md) 的私密渠道报告。
-- **许可证**：项目自身代码采用 [MIT License](LICENSE)。便携运行时、Python 依赖、WebView2 SDK、ComfyUI 节点与 AstrBot 适配器等按各自许可分发，完整清单见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+- **许可证与署名（CC BY-NC 4.0）**：项目自身原创代码采用 **[CC BY-NC 4.0](LICENSE)**（© 2026 LeafOwO），**禁止商业使用**；拉取或再分发代码时必须署名 **LeafOwO** 并标注来源项目地址（`https://github.com/LeafOwO/BridgeStudio`）、许可证链接与修改情况，推荐在衍生项目 README 顶部放置以下声明：
+
+  ```text
+  本项目基于 Bridge Studio 修改/引用（或部分代码来源于 Bridge Studio）：
+  原始项目：https://github.com/LeafOwO/BridgeStudio
+  原作者：LeafOwO
+  许可证：CC BY-NC 4.0（禁止商业使用）https://creativecommons.org/licenses/by-nc/4.0/
+  修改说明：已修改（或：未修改）
+  ```
+
+  便携运行时、Python 依赖、WebView2 SDK、Lucide 图标与 AstrBot 适配器等第三方组件仍按各自许可证分发（包括其原有的 MIT / Apache-2.0 / BSD / ISC 等许可），完整清单见 [THIRD_PARTY.md](THIRD_PARTY.md) 与各目录许可文件。历史已按 MIT 公开的提交与旧 Release 附件仍以原 MIT 许可为准。
 - **致谢**：感谢 ComfyUI、AstrBot 与所有开源依赖的维护者；创作流程设计参考了 [Penna](https://github.com/storyAura/Penna)；界面使用 [Lucide 图标](plugins/creative_studio/LUCIDE-LICENSE.txt)。构图预演内含 Frustum 3D 能力，可选外部姿势参考库仅做本地登记不随包分发（其素材版权以原作者条款为准）。
 
 ---
