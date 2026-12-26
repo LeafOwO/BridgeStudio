@@ -202,9 +202,15 @@ def _pairs_hook(pairs):
 
 def _adapter_key(key: str) -> bool:
     lower = key.lower()
-    if not lower.startswith(_ADAPTER_PREFIXES):
-        return False
-    return lower.endswith(_ADAPTER_SUFFIXES)
+    if lower.startswith(_ADAPTER_PREFIXES) and lower.endswith(_ADAPTER_SUFFIXES):
+        return True
+    # diffusers / ai-toolkit 等命名不带 lora_ 前缀（如 diffusion_model...lora_A.weight），按片段识别
+    markers = ("lora_a.", "lora_b.", "lora_down", "lora_up", "lokr_w1", "lokr_w2",
+               "hada_w1_", "hada_w2_", "dora_scale", ".ia3")
+    if any(marker in lower for marker in markers):
+        return True
+    # ai-toolkit fp8 LoRA 的 .a/.b/.a_scale/.b_scale，以及 .diff 补丁张量
+    return lower.endswith((".a", ".b", ".a_scale", ".b_scale", ".diff"))
 
 
 def _shape_bytes(shape, dtype: str) -> int:
