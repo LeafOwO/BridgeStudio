@@ -528,7 +528,23 @@ function renderLoraEditor(){
 }
 
 let loraAddSearchSeq = 0;
-async function searchLoraToAdd(){
+function loraPages(box, count, offset, limit, load){
+  if(count<=limit && !offset) return;
+  const nav=document.createElement('div');
+  nav.className='row';
+  for(const [title,next] of [['上一页',offset-limit],['下一页',offset+limit]]){
+    const button=document.createElement('button');
+    button.type='button'; button.textContent=title;
+    button.disabled=next<0 || next>=count;
+    button.onclick=()=>load(next);
+    nav.append(button);
+  }
+  nav.append('共 '+count+' 项 · 第 '+(offset/limit+1)+' 页');
+  box.prepend(nav);
+  box.scrollTop=0;
+}
+async function searchLoraToAdd(offset=0){
+  if(!Number.isInteger(offset)) offset=0;
   const g = $('#loraAddSearch').value.trim();
   const box = $('#loraAddResults');
   const seq = ++loraAddSearchSeq;
@@ -536,7 +552,7 @@ async function searchLoraToAdd(){
   try{
     let d={items:[]}, note='';
     const fullName = validLoraName(g) && /\.(safetensors|ckpt|pt)$/i.test(g) && !$('#loraFavOnly')?.checked;
-    try {if(!fullName) d=await api('/api/lora-list?grep=' + encodeURIComponent(g));}
+    try {if(!fullName) d=await api('/api/lora-list?grep=' + encodeURIComponent(g)+'&offset='+offset+'&limit=40&favorites='+($('#loraFavOnly')?.checked?'1':'0'));}
     catch(e){note=e.message;}
     if(seq !== loraAddSearchSeq) return;
     const inStack = new Set((state.loraStack||[]).map(x => x.name.toLowerCase()));
@@ -556,6 +572,7 @@ async function searchLoraToAdd(){
         ${words?`<button data-words="${esc(words)}" title="${esc(words)}">复制触发词</button>`:''}` + `
         <button data-name="${esc(which(i))}" ${has?'disabled':''}>${has?'已添加':'添加'}</button></div>`;
     }).join('') || '<div class="hint">'+esc(note || '没有匹配的 LoRA')+'</div>';
+    loraPages(box,d.count||0,offset,40,searchLoraToAdd);
     box.querySelectorAll('button[data-words]').forEach(b=>b.onclick=async()=>{
       try { await navigator.clipboard.writeText(b.dataset.words); toast('已复制触发词'); }
       catch { toast('剪贴板不可用'); }

@@ -150,12 +150,13 @@ function saveStack(){
 }
 
 let loraSearchSeq = 0;
-async function searchLora(){
+async function searchLora(offset=0){
+  if(!Number.isInteger(offset)) offset=0;
   const seq = ++loraSearchSeq;
   const g = $('#loraSearch').value.trim();
   let d;
   try{
-    d = await api('/api/lora-list?grep=' + encodeURIComponent(g));
+    d = await api('/api/lora-list?grep=' + encodeURIComponent(g)+'&offset='+offset+'&limit=80');
   }catch(e){
     if(seq === loraSearchSeq) $('#loraResults').innerHTML = '<div class="hint">' + esc(e.message) + '</div>';
     return;
@@ -170,6 +171,7 @@ async function searchLora(){
       <button data-name="${esc(i.name)}" ${has?'disabled':''}>${has?'已在栈':'添加'}</button>
     </div>`;
   }).join('') || '<div class="hint">没找到</div>';
+  loraPages($('#loraResults'),d.count||0,offset,80,searchLora);
   $('#loraResults').querySelectorAll('button[data-name]').forEach(b => {
     b.onclick = async () => {
       if(!Array.isArray(state.stack)) state.stack = [];
