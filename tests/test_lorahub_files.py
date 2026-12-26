@@ -49,6 +49,24 @@ class LoraHubFilesTests(unittest.TestCase):
         self.assertEqual(result["size"], len(self.data))
         self.assertEqual(result["adapter_tensors"], 1)
 
+    def test_inspect_accepts_diffusers_and_ai_toolkit_adapter_names(self):
+        cases = (
+            "diffusion_model.blocks.0.0.attn.wq.lora_A.weight",
+            "diffusion_model.blocks.0.0.attn.wq.lora_B.weight",
+            "ffn_down.lora_down.weight",
+            "ffn_down.lora_up.weight",
+            "0.ffn_down.lora_a.default.weight",
+            "proj.ffn_down.lokr_w1",
+            "0.ffn_down.a",
+            "0.ffn_down.a_scale",
+            "37.k_norm.diff",
+        )
+        for i, key in enumerate(cases):
+            path = self.root / f"adapter-{i}.safetensors"
+            path.write_bytes(safetensors(key=key))
+            result = inspect_file(path, lambda: None)
+            self.assertEqual(result["adapter_tensors"], 1, key)
+
     def test_inspect_rejects_invalid_tensor_and_extension(self):
         bad = self.root / "bad.safetensors"
         bad.write_bytes(safetensors(shape=(1, 2)))
