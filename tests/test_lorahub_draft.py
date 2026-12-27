@@ -1,5 +1,6 @@
 """Synthetic dry runs only. No plugin discovery or upstream."""
 import os
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -12,7 +13,7 @@ unittest.addModuleCleanup(TEMP.cleanup)
 os.environ.update(AGENT_BRIDGE_HOME=TEMP.name, AGENT_BRIDGE_ROOT=TEMP.name, HOME=TEMP.name, TAG_LIBRARY_HOME=TEMP.name)
 from agentbridge import registry, config
 from agentbridge.output import CliError
-from agentbridge.services import run_api
+from agentbridge.services import run_api, lora, studio_edits as edits
 
 
 class Draft(unittest.TestCase):
@@ -100,6 +101,97 @@ class Draft(unittest.TestCase):
     def test_link_is_not_stack(self):
         self.node['inputs']['loras'] = ['1', 0]
         self.assertTrue(self.describe()['lora_draft_error'])
+
+    def test_trigger_submission_is_idempotent(self):
+        self.spec['prompt_slot'] = 'art'
+        self.spec['fields'].append(dict(key='art', type='textarea', node='3', input='text'))
+        params = {'art': 'Blue water, (ink:1.2),', '__studio_words': ['blue_water', 'Ink', 'sky', 'SKY']}
+        for _ in range(3):
+            prepared = run_api.prepare_submission('demo', params, dry_run=True)
+            self.assertEqual(prepared['graph']['3']['inputs']['text'], 'Blue water, (ink:1.2), Ink, sky')
+            self.assertNotIn('__studio_words', prepared['params'])
+        self.assertEqual(params['art'], 'Blue water, (ink:1.2),')
+        self.assertNotIn('text', self.graph['3']['inputs'])
+        for text in ('{"items":[]}', ' [1,2] '):
+            self.assertEqual(edits.merge_words(self.spec, dict(params, art=text)), {'art': text})
+        for bad in ('x', ['x,y'], [None], ['x']*1025, ['x'*257]):
+            with self.assertRaises(CliError):
+                edits.merge_words(self.spec, dict(params, __studio_words=bad))
+
+    def test_sidecars_and_manager_priority(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'cat.safetensors'
+            path.write_bytes(b'fixture')
+            path.with_suffix('.metadata.json').write_text('{"tags":["cat"]}')
+            path.with_suffix('.civitai.info').write_text(json.dumps({'trainedWords': ['red_hair, Red Hair， blue\nsky']}))
+            self.assertEqual(lora._read_meta(path)['trigger_words'], ['red_hair', 'blue', 'sky'])
+            with patch.object(lora, '_lora_root', return_value=path.parent), \
+                    patch.object(lora, 'manager_available', return_value=True), \
+                    patch.object(config, 'load', return_value={}), \
+                    patch.object(lora, 'manager_loras') as manager:
+                row = dict(rel=path.name, trigger_words=[])
+                manager.return_value = {'items':[row]}
+                self.assertEqual(lora.scan_loras(True)[0]['trigger_words'], ['red_hair','blue','sky'])
+                row['trigger_words'] = ['manager']
+                self.assertEqual(lora.scan_loras(True)[0]['trigger_words'], ['manager'])
+        self.assertEqual(lora.trigger_words({'civitai':{'trainedWords':['X', 'x', 'y']}}), ['X','y'])
+
+    def test_lookup_never_guesses_between_duplicate_stems(self):
+        inventory = [dict(rel=k+'/cat.safetensors', trigger_words=[k]) for k in ('a','b')]
+        source = dict(provider='civitai', matched_by='sha256', words=['bird'])
+        hub = dict(result=dict(total=1, items=[dict(locations=['sub/bird.safetensors'], sources=[source])]))
+        with patch.object(lora, 'scan_loras', return_value=inventory), \
+                patch.object(edits.plugins, 'call_capability', return_value=hub):
+            items = edits.lookup_triggers(dict(names=['cat', 'B\\cat.safetensors', 'sub/bird', 'other']))['items']
+            self.assertTrue(items[0]['ambiguous'])
+            self.assertEqual([i['words'] for i in items], [[], ['b'], ['bird'], []])
+
+    def test_components_use_real_loader_slots_and_validate_options(self):
+        self.graph.update({'4':dict(class_type='DualCLIPLoader', inputs=dict(clip_name1='a',clip_name2='b')),
+                           '5':dict(class_type='VAELoader', inputs=dict(vae_name=['1',0])),
+                           '6':dict(class_type='UNETLoader',inputs=dict(unet_name='model'))})
+        self.spec['fields'].append(dict(key='unet', type='select', node='6', input='unet_name'))
+        info = dict(DualCLIPLoader=dict(input=dict(required={'clip_name2':[['b','new']]})))
+        with patch.object(edits.ComfyClient, 'object_info_for', return_value=info):
+            fields = edits.components(dict(workflow='demo'))['items']
+            self.assertEqual([f['input'] for f in fields], ['clip_name1','clip_name2','unet_name'])
+            self.assertEqual(fields[-1]['key'], 'unet')
+            key = fields[1]['key']
+            result = run_api.prepare_submission('demo', {key:'new'}, dry_run=True)
+            self.assertEqual(result['graph']['4']['inputs'], {'clip_name1':'a','clip_name2':'new'})
+            self.assertEqual(self.graph['4']['inputs']['clip_name2'], 'b')
+            for params in ({key:'unknown'}, {key+'1':'new'}):
+                with self.assertRaises(CliError):
+                    run_api.prepare_submission('demo', params, dry_run=True)
+            with self.assertRaises(CliError):
+                run_api.prepare_submission('demo', {key:'new'}, dry_run=True, remote='192.0.2.5')
+
+    def test_draft_versions_fingerprint_and_clear(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def call(**kw):
+                return edits.draft(Path(tmp), dict(workflow='demo', **kw))
+            first = call()
+            trigger = dict(enabled=True, words=['ink','river'], disabled=['ink'])
+            group = dict(stack=[dict(self.items[0], trigger=trigger), self.items[1]], dirty=True)
+            data = dict(positive='rain', negative='', fields=[['seed','18446744073709551615']],
+                        loraActiveKey='weights', loraDrafts={'weights':group}, autoTriggers=True, components={})
+            save = dict(action='save', rev=0, fingerprint=first['fingerprint'], data=data)
+            for bad in (dict(data, secret='x'), dict(data, fields=[['secret','x']]),
+                        dict(data, positive='测'*190000), dict(data, components={'fake':'x'})):
+                with self.assertRaises(CliError):
+                    call(**dict(save, data=bad))
+            self.assertEqual(call(**save)['rev'], 1)
+            self.assertEqual(call()['data'], data)
+            with self.assertRaises(CliError):
+                call(**save)
+            self.graph['3']['inputs']['new'] = 'changed'
+            newer = call()
+            self.assertTrue(newer['stale'])
+            with self.assertRaises(CliError):
+                call(**dict(save, rev=1))
+            call(action='clear', rev=1, fingerprint=newer['fingerprint'])
+            self.assertIsNone(call()['data'])
+            self.assertEqual(call()['rev'], 2)
 
 
 if __name__ == '__main__':

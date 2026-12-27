@@ -30,6 +30,8 @@ Python 包的许可路径相对 `runtime/packages` 下各包的 `.dist-info` 目
 
 源码的 `requirements.txt` 固定了上表六个 Python 运行依赖的版本。可选二维码组件不在这份锁定清单中；跨平台的二进制文件不保证相同。
 
-## 创作中心功能设计参考
+## 创作中心与出图参数功能设计参考
+
+LoRA 触发词联动、工作流草稿和模型组件选择参考了 [L.Y_Comfyui_Launcher 的工作台交互](https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/presentation/screens/comfyui_workbench)，由 Bridge Studio 独立实现。
 
 区域空间关系与本地打标参考了 luoye240 的 [L.Y_Comfyui_Launcher](https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/penna/core/harness) 中的 Penna 功能，感谢 [Penna](https://github.com/storyAura/Penna) 和 L.Y 项目贡献者。Bridge Studio 使用原生 JavaScript 和 Python 独立实现，未引入上游应用代码、词库、提示词预设或模型权重。

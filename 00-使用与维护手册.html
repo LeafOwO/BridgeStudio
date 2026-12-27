@@ -71,7 +71,7 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 &amp; $py -I -B -X utf8 py/main.py --version
 &amp; $py -I -B -X utf8 py/main.py web --host 127.0.0.1 --open</code></pre>
 <p>源码声明 Python 3.10+；基础依赖（<code>requests</code> 与 <code>Pillow</code>）见 <code>requirements.txt</code> / <code>pyproject.toml</code>；完整回归需要 Node.js 和 Windows x64 桌面构建环境。</p>
-<p>首次使用建议保持离线，先用一张自备测试图完成扫描、取消和确认入库，再配置外部服务。查看<a href="#use">用户手册</a>了解图库、工作流和任务操作。</p></section><section id="use"><a class="back" href="#home">回到首页 ↑</a><h2>用户手册：从一张图到一次可核对的生成</h2><div class="toc"><a href="#use-1">我应该下载哪个包？</a><a href="#use-2">第一次使用：先验证一张测试图</a><a href="#use-3">选对入口：查看器、图库、入库有何不同？</a><a href="#use-4">整理图库与找回误操作</a><a href="#use-5">接入自己的 ComfyUI</a><a href="#use-6">在出图参数里编辑多段提示词</a><a href="#use-7">提示词、画风与 LoRA 怎么配合</a><a href="#use-8">重抽、批量任务和重复提交</a><a href="#use-9">哪些功能会联网或写入外部系统？</a><a href="#use-10">下次打开之前</a></div><p>Bridge Studio 是在自己电脑上运行的素材管理和创作工作台。它把图片查看、提示词与画风归档、图库检索、工作流参数、队列和任务结果连在一起。<strong>Studio 负责组织和提交，ComfyUI 负责运行生成图。</strong> 安装 Studio 不等于装好了 ComfyUI、模型、节点或第三方账号。</p>
+<p>首次使用建议保持离线，先用一张自备测试图完成扫描、取消和确认入库，再配置外部服务。查看<a href="#use">用户手册</a>了解图库、工作流和任务操作。</p></section><section id="use"><a class="back" href="#home">回到首页 ↑</a><h2>用户手册：从一张图到一次可核对的生成</h2><div class="toc"><a href="#use-1">我应该下载哪个包？</a><a href="#use-2">第一次使用：先验证一张测试图</a><a href="#use-3">选对入口：查看器、图库、入库有何不同？</a><a href="#use-4">整理图库与找回误操作</a><a href="#use-5">接入自己的 ComfyUI</a><a href="#use-6">在出图参数里编辑多段提示词</a><a href="#use-7">提示词、画风与 LoRA 怎么配合</a><a href="#use-8">让 LoRA 触发词随模型启停</a><a href="#use-9">工作流草稿和模型组件</a><a href="#use-10">重抽、批量任务和重复提交</a><a href="#use-11">哪些功能会联网或写入外部系统？</a><a href="#use-12">下次打开之前</a></div><p>Bridge Studio 是在自己电脑上运行的素材管理和创作工作台。它把图片查看、提示词与画风归档、图库检索、工作流参数、队列和任务结果连在一起。<strong>Studio 负责组织和提交，ComfyUI 负责运行生成图。</strong> 安装 Studio 不等于装好了 ComfyUI、模型、节点或第三方账号。</p>
 <h3 id="use-1">我应该下载哪个包？</h3>
 <ul>
 <li>Windows x64 用户选文件名以 <code>-win64.zip</code> 结尾的便携包。完整解压，在 <code>BridgeStudio</code> 文件夹中双击 <code>Bridge Studio.exe</code>。浏览器入口是 <code>启动面板.cmd</code>；二者先选一个，不要重复启动。</li>
@@ -109,7 +109,7 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <ol>
 <li>选择「创作 → 出图参数」。把一个 ComfyUI 工作流 JSON 拖到页面。API 图可以离线读取，画布图要先连接装有所需节点的 ComfyUI。</li>
 <li>在「提示词正文」写主体和场景。内置 MIMI 的主提示词在 <code>#76.value</code>，质量前缀在 <code>#293.value</code>。其他工作流按各自节点编号显示。多个采样器共用一个文本输入时只编辑一次。已置零的条件分支没有可写提示词。</li>
-<li>首段反向词留空会沿用工作流默认值。附加段留空则会传入空文本。提示词卡片可清空和撤回，切换工作流时保留当前页面的草稿，刷新前请先保存所需预设。</li>
+<li>首段反向词留空会沿用工作流默认值。附加段留空则会传入空文本。提示词卡片可清空和撤回。切换工作流时保留本页草稿，需跨刷新保留时勾选「记住本工作流草稿」。</li>
 <li>应用提示词预设会更新该工作流的默认参数。自动插入的临时 LoRA 只用于本次出图，提示词预设不保存它们。多个模型共享同一个文本编码器时，临时 LoRA 仅影响所选模型。</li>
 </ol>
 <p><strong>升级原有工作流</strong>　相同文件可能直接复用旧登记。保留原文件，复制一份并改用新的文件名，再将副本拖入「出图参数」。核对主输入、其他段落和模型后再切换默认工作流。遇到无法自动识别的自定义节点，先在「工作流工具台」核对实际连线。不要将旧预设直接套到映射已经变化的字段上。</p>
@@ -117,17 +117,29 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <h3 id="use-7">提示词、画风与 LoRA 怎么配合</h3>
 <p>提示词库保存可复用的文本；抽取器按所选库或槽位组织这些文本；工作流配方（参数快照）把提示词与参数、LoRA 组合，可从画风档案一键生成；预设保存便于下次使用的配置。先保留一份已知可用的基准配方，组合后检查最终正负词，避免重复触发词。</p>
 <p>在 LoRA 中心选自己的模型目录并建本地索引。文件名相近不等于同一版本；按来源、文件摘要和兼容底模核对。添加到草稿、实际安装文件、同步管理器和写入工作流默认值是不同操作。<strong>创作台临时勾选影响接下来的出图；LoRA 页修改可能立即写入默认栈。</strong> 多个来源一起用时先逐项检查启用状态、模型权重和文本编码器权重，再保存。参见<a href="#style">画风</a>与<a href="#lora">LoRA 中心</a>。</p>
-<h3 id="use-8">重抽、批量任务和重复提交</h3>
+<h3 id="use-8">让 LoRA 触发词随模型启停</h3>
+<ol>
+<li>在「创作 → 出图参数 → LoRA」勾选「联动触发词」。此开关默认关闭，开启后适用于当前工作流各组及新添加的模型。也可以只点某条 LoRA 下方的「联动」。停用或移除模型后，它独有的词随即退出提交。</li>
+<li>点击词条可单独启停，虚线表示停用。「编辑」可补写或替换本条的词，用中英文逗号或换行分隔。「全选」启用全部词，「清空」移除本条草稿的触发词。不会修改模型文件。</li>
+<li>正文下方会预览提交时追加的词。多个已启用模型共享的词只出现一次，比较时忽略大小写和下划线与空格的差异。带括号权重的词单独保留。要完全排除某个共享词，请在每个来源中停用它。</li>
+<li>触发词只在预检和生成时合入主正向提示词。手写正文、反向词、额外段落和布局 JSON 保留原样。例如正文为 <code>landscape, blue water</code>，两条 LoRA 分别提供 <code>blue_water, sunset</code> 和 <code>Sunset, neon</code>，实际提交为 <code>landscape, blue water, sunset, neon</code>。</li>
+</ol>
+<p>点「同步触发词」或「同步本组」可重新读取元数据。支持 LoraManager、同名 <code>.metadata.json</code>、<code>.civitai.info</code>、<code>.json</code> 文件，以及 LoRA 中心已按 SHA-256 匹配的 Civitai 来源。没有元数据时可手动编辑。存在同名模型时请使用完整相对路径。单条最多保留 128 个词，每个词不超过 256 字符。</p>
+<h3 id="use-9">工作流草稿和模型组件</h3>
+<p>本机管理员可在正文下方勾选「记住本工作流草稿」，等提示「草稿已保存」后刷新。每个工作流独立保存正反向、各段文字、参数、变体、LoRA 栈、逐词开关和模型组件。参考图只保存相对引用，绝对路径和图片内容不写入。默认仅在本页保留。存档位于数据目录的 <code>.state/studio/drafts.sqlite3</code>，含私人提示词，请勿公开。单个草稿上限 512 KiB。</p>
+<p>「清除存档」关闭记忆并保留当前编辑。「恢复工作流默认」重置当前编辑，开启记忆时会保存重置后的状态。工作流图或字段发生变化时，旧草稿暂停恢复。点「恢复兼容字段」可取回提示词与仍适用的普通字段，核对后再勾选记忆。多窗口保存冲突时，先复制保留本窗口的改动，再刷新核对。</p>
+<p>连接目标 ComfyUI 后，在「生成参数 → 模型组件」按节点编号选择主模型、CLIP 或 VAE，确认后点「应用」。已映射字段与参数栏同步，未映射的组件只覆盖当前变体的本次提交。只显示支持的加载器和可选的文件输入，不会替换节点连线或改写工作流文件。</p>
+<h3 id="use-10">重抽、批量任务和重复提交</h3>
 <p>在图库选择作品，检查来源和生成信息，建立重抽草稿。先看是仅沿用提示词，还是也映射模型、种子、尺寸和采样参数。目标工作流没有对应字段时，改为手动核对，不要直接按默认值提交。相同种子不能保证跨模型、版本和设备逐像素一致。</p>
 <p>批量组合的抽词随机数与生成噪声种子是两件事。第一次只试一项；提交后先看“任务中心”里的重抽回执、等待队列和历史。出现“结果未知”时查询原任务，不要刷新后再次整批发送。只取消能明确对应的等待任务；“清空等待队列”会影响其他等待项。</p>
-<h3 id="use-9">哪些功能会联网或写入外部系统？</h3>
+<h3 id="use-11">哪些功能会联网或写入外部系统？</h3>
 <ul>
 <li>本地文档、已有文件查看和本地索引不要求站点账号。连接生成服务、上传参考图、外部查询、下载、翻译、账号操作和群聊接收分别配置；先确认将发送的内容和接收方。</li>
 <li>Civitai 中心：先核对作品来源和模型版本。匿名结果可能没有提示词；镜像不是官方账号入口。选库归档、提交生成和账号互动要分别确认。不要将密钥放进工作流或分享截图。见<a href="#civitai">Civitai 中心</a>。</li>
 <li>群聊采集器 · 独立版（试验版）：读取本机 QCE 与 OneBot，按群增量或定时收集带生成元数据的图片（ComfyUI / A1111 / NovelAI V4–V5），并归档工作流/提示词候选；需要启用画风档案库（intake）做元数据识别；在面板中可批量入库、收藏镜像、一键跑图、按 QQ 黑名单/特别关心筛选，并可扫描/下载群文件。见<a href="#qqcollect">独立版说明</a>。</li>
 <li>群聊采集器 · AstrBot 插件版（群聊采集箱）：默认关闭。需要同机适配器和明确的群清单，只接收新事件。待审候选保存在内存里，重启前先处理需要保留的内容；支持按发送者 QQ 黑名单/特别关心过滤，收到缩略图不代表拿到了有参数的原图。见<a href="#inbox">采集箱</a>。</li>
 </ul>
-<h3 id="use-10">下次打开之前</h3>
+<h3 id="use-12">下次打开之前</h3>
 <p>记录正在使用的实例、工作流名称、输出位置和未完成的任务编号。关闭网页不代表独立后台已停，退出 Studio 也不等于取消 ComfyUI 已收到的任务。要换机器、升级或腾出空间，先看<a href="#care">日常维护</a>；出现异常先查<a href="#fix">按症状排障</a>。</p></section><section id="features"><a class="back" href="#home">回到首页 ↑</a><h2>30 个顶层插件速查</h2><div class="toc"><a href="#features-1">核心底座模块（13）</a><a href="#features-2">扩展工作台（17）</a></div><p>随包提供 <strong>13 个核心底座模块</strong> 与 <strong>17 个扩展工作台</strong>。部分插件没有独立按钮，实际加载结果和可用权限以当前实例为准。<code>plugins/hello</code> 是注册示例。</p>
 <h3 id="features-1">核心底座模块（13）</h3>
 <table>
@@ -1175,7 +1187,7 @@ if ($LASTEXITCODE) { throw &#x27;插件校验失败&#x27; }
 <li>两个包无重复成员、路径逃逸、链接条目、用户数据或内部记录。校验 CRC、清单、逐件摘要和两包共有源码。断网打开根目录中文手册，检查目录跳转、AI 示例和许可证入口。</li>
 <li>从解出的源码再构建源码归档，逐字节比较。Windows 重新编译可能改变 .NET 模块标识和绑定它的清单；逐件比较差异，不宣称 Windows ZIP 一定逐字节可复现。</li>
 <li>独立保存并分发 <code>SHA256SUMS</code>，核对第三方许可。保留旧包作为回退点，不把工作日志、临时目录或实际的配置混入 ZIP。以上测试不代表真实的外部账号或站点可用。</li>
-</ul></section><section id="licenses"><a class="back" href="#home">回到首页 ↑</a><h2>第三方组件与再分发</h2><div class="toc"><a href="#licenses-1">可选标签数据</a><a href="#licenses-2">Windows 包使用条件</a><a href="#licenses-3">创作中心功能设计参考</a></div><p>创作中心的流程设计参考 <a href="https://github.com/storyAura/Penna">Penna</a>，在现有 Python 与 Web 插件架构中实现。未分发其模型、字库、角色数据或应用程序。</p>
+</ul></section><section id="licenses"><a class="back" href="#home">回到首页 ↑</a><h2>第三方组件与再分发</h2><div class="toc"><a href="#licenses-1">可选标签数据</a><a href="#licenses-2">Windows 包使用条件</a><a href="#licenses-3">创作中心与出图参数功能设计参考</a></div><p>创作中心的流程设计参考 <a href="https://github.com/storyAura/Penna">Penna</a>，在现有 Python 与 Web 插件架构中实现。未分发其模型、字库、角色数据或应用程序。</p>
 <p>创作中心的 <code>static/icons.js</code> 是 <code>lucide-static</code> 0.468.0 中选用的图标路径数据，保留 <a href="plugins/creative_studio/LUCIDE-LICENSE.txt">Lucide 与 Feather 许可</a>。</p>
 <p><a href="LICENSE">CC BY-NC 4.0</a>（Creative Commons Attribution-NonCommercial 4.0 International）适用于项目自身的原创代码（版权 © 2026 LeafOwO）。<strong>禁止任何商业性使用</strong>（不得以获取商业利益或金钱报酬为主要目的使用、提供收费服务或用于商业产品）。<strong>拉取、复制、修改或再分发本项目代码或其衍生作品时，必须按许可证第 3(a) 节标注来源与署名</strong>：给出作者署名 <strong>LeafOwO</strong>、原始项目链接 <code>https://github.com/LeafOwO/BridgeStudio</code>、许可证名称与链接（CC BY-NC 4.0，<code>https://creativecommons.org/licenses/by-nc/4.0/</code>）、版权与许可声明，并明确说明是否进行了修改。依赖与第三方组件不因与本项目打包而改为 CC BY-NC 4.0，继续适用各自原许可证（见下表与各目录 LICENSE 文件）；第三方组件自身的 MIT、Apache-2.0、BSD 等条款仅约束对应第三方组件。此前已按 MIT 公开的历史提交与旧发行包仍以发布时的 MIT 条款为准。源码分发提供依赖声明、锁定摘要和构建脚本，不包含解释器或 SDK 二进制。</p>
 <h3 id="licenses-1">可选标签数据</h3>
@@ -1195,9 +1207,11 @@ if ($LASTEXITCODE) { throw &#x27;插件校验失败&#x27; }
 <p>Python 包的许可路径相对 <code>runtime/packages</code> 下各包的 <code>.dist-info</code> 目录，同目录含 <code>METADATA</code>。certifi 的 Python 源文件和 CA 集随包以可读形式提供，另见<a href="https://pypi.org/project/certifi/2026.10.19/">对应版本及源码分发</a>与 <a href="https://www.mozilla.org/MPL/2.0/">MPL 2.0 正文</a>。修改受 MPL 约束的文件再分发时应按该许可提供对应源码及通知。对 Apache 许可文件的修改须醒目标明。升级任何依赖都应重查分发条件及新增的原生库。</p>
 <p><a href="tools/runtime-win64.json">运行时锁</a>和<a href="companions/desktop/build.py">桌面构建器</a>固定具体文件摘要，不替代来源认证。Node.js、构建工具、可选二维码库、ComfyUI、模型、AstrBot、第三方服务及作品不随包分发，分别适用各自的许可或使用条款。</p>
 <p>源码的 <code>requirements.txt</code> 固定了上表六个 Python 运行依赖的版本。可选二维码组件不在这份锁定清单中；跨平台的二进制文件不保证相同。</p>
-<h3 id="licenses-3">创作中心功能设计参考</h3>
+<h3 id="licenses-3">创作中心与出图参数功能设计参考</h3>
+<p>LoRA 触发词联动、工作流草稿和模型组件选择参考了 <a href="https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/presentation/screens/comfyui_workbench">L.Y_Comfyui_Launcher 的工作台交互</a>，由 Bridge Studio 独立实现。</p>
 <p>区域空间关系与本地打标参考了 luoye240 的 <a href="https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/penna/core/harness">L.Y_Comfyui_Launcher</a> 中的 Penna 功能，感谢 <a href="https://github.com/storyAura/Penna">Penna</a> 和 L.Y 项目贡献者。Bridge Studio 使用原生 JavaScript 和 Python 独立实现，未引入上游应用代码、词库、提示词预设或模型权重。</p></section><section id="changes"><a class="back" href="#home">回到首页 ↑</a><h2>版本变更</h2><div class="toc"><a href="#changes-1">未发布（main 后续修补）</a><a href="#changes-2">0.21.8 B+ UI3.3 发布候选版（2026-12-25）</a><a href="#changes-3">0.21.8 B+ 本地开发版</a><a href="#changes-4">0.21.8（实验版）</a><a href="#changes-5">0.21.7（实验版）</a><a href="#changes-6">0.21.6（实验版）</a><a href="#changes-7">0.21.5（实验版）</a><a href="#changes-8">0.21.3</a><a href="#changes-9">0.21.2</a><a href="#changes-10">0.21.1</a><a href="#changes-11">0.21.0</a><a href="#changes-12">0.20.0</a><a href="#changes-13">0.19.0</a><a href="#changes-14">0.18.0</a><a href="#changes-15">0.17.0</a><a href="#changes-16">0.16.1</a><a href="#changes-17">0.16.0</a><a href="#changes-18">0.15.0</a><a href="#changes-19">0.14.0</a></div><h3 id="changes-1">未发布（main 后续修补）</h3>
 <ul>
+<li>出图参数新增按 LoRA 联动的触发词、逐词选择与追加预览。可按工作流记住本机草稿，并在模型组件窗口临时调整主模型、CLIP 和 VAE。</li>
 <li>创作中心「区域」可按页开启空间描述，实时预览并随 MOSS 布局导出。反推页改用保留透明度的打标输入，复用 WD14 会话，支持 NCHW、分数转换、设备选择与透明图背景词过滤。</li>
 <li>保留本机 12-25 元数据兼容口径：intake / 图库 / Image Meta Inspector 三端统一支持 ZML 中文模型输入端「模型」与单卡键 <code>lora_名称</code>/<code>模型_强度</code>，并补齐图库与 intake 对 <code>promptComposerTextMultiple</code> 的 <code>text_N</code>（含 <code>active=false</code> 过滤）拼接。UI3.3-RC 发布标签与双包仍对应原候选提交。</li>
 </ul>

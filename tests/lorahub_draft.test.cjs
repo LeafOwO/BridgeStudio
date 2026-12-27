@@ -62,3 +62,66 @@ test('missing, duplicate or unsupported mapping refuses handshake',()=>{
     const h=harness();h.state.detail.fields=fields(h.field);assert.ok(h.request().error);assert.equal(h.state.loraDirty,false);
   }
 });
+function triggerHarness(){
+  const h=harness(),{ctx,state,el}=h;
+  ctx.document.addEventListener=()=>{};
+  ctx.document.querySelectorAll=()=>[];
+  el('#tab-gen').addEventListener=()=>{};
+  ctx.clearTimeout=()=>{};
+  ctx.drafts=new Map();
+  ctx.window=ctx;
+  ctx.addEventListener=()=>{};
+  vm.runInContext(readFileSync(join(__dirname,'..','web','static','studio-edits.js'),'utf8'),ctx);
+  ctx.StudioEdits.enter({},'demo');
+  return {...h,edits:ctx.StudioEdits};
+}
+test('shared trigger ownership, per-word state, prompt preview and wire format',()=>{
+  const {state,edits,ctx,el}=triggerHarness();
+  const first=state.loraStack[0],second={...item,active:true};
+  state.loraStack.push(second);state.loraDirty=true;
+  edits.seed(first,['blue_hair，Sky',' SHARED ', 'shared'],true);
+  edits.seed(second,'shared, forest',true);
+  first.trigger.disabled=['blue_hair'];
+  edits.render();
+  assert.equal(el('#triggerPreview').textContent,'提交时追加 · SHARED, forest');
+  for(let i=0;i<3;i++){
+    const params=structuredClone(ctx.collectParams());
+    assert.deepEqual(params.__studio_words,['Sky','SHARED','forest']);
+    assert.equal(params.positive,'sky');
+    assert.ok(!params.weights.some(x=>'trigger' in x));
+  }
+  first.active=false;
+  assert.deepEqual([...ctx.collectParams().__studio_words],['shared','forest']);
+  state.loraStack.pop();
+  assert.equal(ctx.collectParams().__studio_words,undefined);
+  assert.equal(el('#positive').value,'sky');
+  assert.throws(()=>ctx.checkedLoraStack([{...item,trigger:first.trigger}],true));
+});
+test('per-stack trigger snapshots survive group switches and skip hidden variants',()=>{
+  const {state,ctx,edits,field}=triggerHarness();
+  const other={...field,key:'other',node:'4'};
+  state.detail.fields.push(other);ctx.renderLoraMini(state.detail);
+  edits.seed(state.loraStack[0],'first',true);
+  ctx.activateLoraField('other',state.detail);
+  edits.seed(state.loraStack[0],'second',true);
+  assert.deepEqual([...ctx.collectParams().__studio_words],['first','second']);
+  const saved=ctx.draft();
+  other.variants=['elsewhere'];ctx.refreshLoraForVariant(state.detail);
+  assert.deepEqual([...ctx.collectParams().__studio_words],['first']);
+  delete other.variants;
+  ctx.applyDraft(saved);
+  assert.deepEqual([...ctx.collectParams().__studio_words],['first','second']);
+  assert.equal(state.loraActiveKey,'other');
+});
+test('late trigger result cannot repopulate a removed row',async()=>{
+  const {ctx,state,edits}=triggerHarness();
+  let finish;
+  ctx.studio=()=>new Promise(resolve=>finish=resolve);
+  state.autoTriggers=true;edits.render();
+  assert.throws(()=>ctx.collectParams(),/同步中/);
+  const old=state.loraStack.pop();
+  finish({items:[{words:['old']} ]});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(old.trigger,undefined);
+  assert.equal(ctx.collectParams().__studio_words,undefined);
+});
