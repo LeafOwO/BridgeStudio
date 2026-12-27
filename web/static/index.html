@@ -145,9 +145,17 @@ try{
         <div class="row"><h2><svg class="ico" aria-hidden="true"><use href="#st-pen-line"/></svg><label for="positive">提示词正文</label></h2><button class="link" id="undoDraft"><svg class="ico" aria-hidden="true"><use href="#bi-undo"/></svg>撤回填入</button><button id="clearDraft">清空</button></div>
         <div class="hint" id="promptTarget"></div>
         <textarea aria-label="提示词正文" id="positive" placeholder="描述你想要的画面…"></textarea>
+        <div id="triggerPreview" class="hint" aria-live="polite" hidden></div>
         <div id="promptParts"></div>
         <label class="f" id="negativeLabel" for="negative">反向 · 可选</label>
         <textarea aria-label="反向" id="negative" placeholder="留空则用工作流默认"></textarea>
+        <div id="draftTools" class="row" hidden>
+          <label><input id="rememberDraft" type="checkbox"> 记住本工作流草稿</label>
+          <span id="draftStatus" class="hint" role="status"></span>
+          <button id="recoverDraft" hidden>恢复兼容字段</button>
+          <button id="forgetDraft" hidden>清除存档</button>
+          <button id="defaultDraft">恢复工作流默认</button>
+        </div>
       </div>
 
       <div class="card">
@@ -182,6 +190,10 @@ try{
           </div>
           <div id="loraAddResults" aria-live="polite"></div>
         </div>
+        <div id="triggerTools" class="row" hidden>
+          <label><input type="checkbox" id="autoTriggers"> 联动触发词</label>
+          <button type="button" id="syncTriggers" class="link">同步本组</button>
+        </div>
         <div id="loraMini"></div>
         <div class="row" id="loraBatch" hidden>
           <button type="button" data-op="enable" title="全部启用"><svg class="ico" aria-hidden="true"><use href="#st-eye"/></svg> 全部启用</button>
@@ -193,6 +205,10 @@ try{
       <div class="card" id="renderOptions">
         <div class="row"><h2><svg class="ico" aria-hidden="true"><use href="#st-sliders-horizontal"/></svg> 生成参数</h2><button class="link" id="resetFields" title="还原默认"><svg class="ico" aria-hidden="true"><use href="#st-rotate-ccw"/></svg> 还原默认</button></div>
         <div class="row" id="dimensions"><button data-ratio="1:1"><i></i>1:1</button><button data-ratio="3:4"><i></i>3:4</button><button data-ratio="4:3"><i></i>4:3</button><button data-ratio="9:16"><i></i>9:16</button><button data-ratio="16:9"><i></i>16:9</button><button id="swapSize" aria-label="宽高互换" title="宽高互换"><svg class="ico" aria-hidden="true"><use href="#st-refresh-cw"/></svg></button></div>
+        <div id="componentTools" class="row" hidden>
+          <button type="button" id="editComponents"><svg class="ico" aria-hidden="true"><use href="#st-settings-2"/></svg> 模型组件</button>
+          <span id="componentStatus" class="hint"></span>
+        </div>
         <div id="params" class="grid2"></div>
       </div>
       </div>
@@ -738,7 +754,13 @@ try{
 <script src="/static/setup.js" defer></script>
 <script src="/static/settings.js" defer></script>
 <script src="/static/plugin-manage.js" defer></script>
+<dialog id="componentDialog" class="plugin-detail-dialog">
+  <h2>模型组件</h2><div class="hint">仅修改本次草稿。每个下拉框对应工作流的实际节点。</div>
+  <div id="componentRows"></div>
+  <div class="row"><button id="cancelComponents">取消</button><button id="applyComponents" class="primary">应用</button></div>
+</dialog>
 <script src="/static/desk.js" defer></script>
+<script src="/static/studio-edits.js" defer></script>
 <script src="/static/app.js" defer></script>
 <script src="/static/composer.js" defer></script>
 <script src="/static/shell.js" defer></script>

@@ -273,6 +273,7 @@ async function savePreset(kind){
     if(slot) delete p[slot];
     delete p.negative;
     for(const key of Object.keys(p)){
+      if(key==='__studio_words'||key.startsWith('studio_component_')){delete p[key];continue;}
       if(!key.startsWith('studio_loras_')) continue;
       temporaryLora = true;
       delete p[key];
@@ -307,12 +308,16 @@ async function applyPreset(kind){
     if(typeof applyVariantVisibility==='function' && state.detail) applyVariantVisibility(state.detail);
     try{
       const d = await api('/api/workflows?id=' + encodeURIComponent(wf));
-      if(state.wf === wf && d && d.id === wf) state.detail = d;
+      if(state.wf === wf && d && d.id === wf) {
+        state.detail = d;
+        if(state.loraDetail)state.loraDetail=d;
+      }
       if(state.wf === wf && typeof applyVariantVisibility==='function') applyVariantVisibility(state.detail);
     }catch(e){
       warning = e.message;
     }
   }
+  window.StudioEdits?.render();
   toast(warning ? `已应用 ${name}（刷新工作流详情失败：${warning}）` : `已应用 ${name}`);
 }
 

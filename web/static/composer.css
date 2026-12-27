@@ -60,7 +60,7 @@
 #tab-gen #addModel {background:var(--accent-soft);border-color:transparent;color:var(--accent);font-weight:600}
 #tab-gen #addModel[aria-expanded=true] {color:var(--on-accent);background:var(--accent)}
 #tab-gen .empty-stack {width:100%;background:var(--field);border:1px dashed var(--line);color:var(--dim);margin-top:8px;min-height:42px}
-#tab-gen #modelBrowser:not([hidden]) + #loraMini .empty-stack {display:none}
+#tab-gen #modelBrowser:not([hidden]) ~ #loraMini .empty-stack {display:none}
 #tab-gen .empty-stack:hover {color:var(--accent);border-color:currentColor}
 #loraMini .loraitem {display:block;min-width:0;padding:12px 0;font-size:13px}
 #loraMini .lm-top {display:flex;align-items:center;gap:5px;min-width:0}
@@ -126,3 +126,18 @@
  #tab-gen .card,#tab-gen .options .card {padding:12px}
 }
 :root[data-motion=off] #tab-gen .composer-focus {animation:none}
+#tab-gen :is(#triggerTools,#draftTools,#componentTools) {flex-wrap:wrap;justify-content:flex-start;margin:9px 0 4px}
+#tab-gen :is(#triggerTools,#draftTools) label {display:inline-flex;align-items:center;gap:5px;font-size:13px}
+#tab-gen :is(#triggerTools,#draftTools) input {margin:0;width:auto;accent-color:var(--accent)}
+#tab-gen :is(#triggerTools,#draftTools,.lm-triggers) button {min-height:25px;padding:3px 7px;font-size:12px}
+#tab-gen #draftTools button {margin-left:auto}
+#tab-gen #triggerTools button {margin-left:auto}
+#triggerPreview {padding:7px 10px;line-height:1.6;border-left:3px solid var(--accent);background:var(--accent-soft);color:var(--fg);max-height:9em;overflow:auto;overflow-wrap:anywhere}
+.lm-triggers,.trigger-chips {display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:7px}
+.trigger-chips {flex-basis:100%;margin-top:2px;max-height:144px;overflow:auto}
+#tab-gen .trigger-chips button {border-radius:20px;white-space:normal;overflow-wrap:anywhere;max-width:100%;padding-inline:10px}
+#tab-gen .trigger-chips button[aria-pressed=false] {color:var(--dim);border-style:dashed;background:none}
+#tab-gen .trigger-chips button[aria-pressed=true] {background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+#componentRows label {display:block;margin:14px 0;color:var(--dim);font-size:13px}
+#componentRows select {display:block;width:100%;margin:5px 0}
+#componentDialog .row {justify-content:flex-end}

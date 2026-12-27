@@ -46,7 +46,7 @@
       if(m.action==='creative.inspect'){
         ticket=crypto.randomUUID();snapshot=current;generation=bus.generation();
         return reply({ticket,workflow:state.wf,slot,params,online:typeof launcher!=='undefined'&&launcher.online,negative:!document.getElementById('negative').hidden,
-          stack:state.loraStack||null,stackName:state.loraActiveKey});
+          stack:state.loraStack?checkedLoraStack(state.loraStack):null,stackName:state.loraActiveKey});
       }
       if(!ticket || m.ticket!==ticket || snapshot!==current || generation!==bus.generation()) throw Error('创作台草稿有变化，请重新确认');
       ticket='';
@@ -55,6 +55,10 @@
         if(!f||!Array.isArray(state.loraStack)||state.loraTarget!==loraTarget(f,currentVariant(state.detail)))
           throw Error('当前变体没有可编辑的 LoRA 栈');
         const entries=checkedLoraStack(m.items);
+        for(const item of entries){
+          const old=state.loraStack.find(x=>x.name===item.name);
+          if(old?.trigger)item.trigger=structuredClone(old.trigger);
+        }
         saveUndo();state.loraStack=entries;state.loraDirty=true;
         renderLoraEditor();keepDraft();return reply({ok:true});
       }
@@ -63,7 +67,7 @@
       document.getElementById('positive').value=m.text;
       const neg=document.getElementById('negative');
       if(!neg.hidden && m.negative) neg.value=m.negative;
-      keepDraft(); reply({ok:true}); bus.openTab('gen'); toast('已回填本次草稿，可撤销');
+      keepDraft();window.StudioEdits?.render(); reply({ok:true}); bus.openTab('gen'); toast('已回填本次草稿，可撤销');
     }catch(e){reply(null,e.message);}
   });
 })();

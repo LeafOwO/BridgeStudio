@@ -46,7 +46,10 @@ async function selectWf(id){
   try{
     const d = await api('/api/workflows?id='+encodeURIComponent(id));
     if(request !== selection) return;
+    const record = await globalThis.StudioEdits?.read(id);
+    if(request !== selection) return;
     keepDraft();
+    globalThis.StudioEdits?.leave();
     state.wf = id;
     state.detail = d;
     const title=$('#flowTitle');
@@ -62,7 +65,9 @@ async function selectWf(id){
     $('#wfDesc').textContent = d.description || '';
     renderParams(d);
     renderLoraMini(d);
+    globalThis.StudioEdits?.prepare(record,id);
     restoreDraft(id);
+    globalThis.StudioEdits?.enter(record,id);
     $('#activeName').textContent = d.name || id;
     $('#validation').hidden = true;
     if($('#tab-lora').classList.contains('active')) loadStack(id);
@@ -138,6 +143,7 @@ function makeParamField(f, d){
         const b64 = await fileToBase64(file);
         const r = await api('/api/upload', {method:'POST', body:JSON.stringify({filename:file.name, data:b64})});
         input.value = r.ref;
+        input.dispatchEvent(new Event('input',{bubbles:true}));
         btn.textContent = '已上传';
       }catch(e){ btn.textContent = '失败'; toast('上传失败：'+e.message); }
       finally{ btn.disabled = false; setTimeout(()=>{ btn.textContent = old; }, 1500); }
@@ -282,6 +288,7 @@ function collectParams(){
       p[f.key] = checkedLoraStack(stack);
     }
   }
+  globalThis.StudioEdits?.collect(p);
   return p;
 }
 
@@ -331,7 +338,8 @@ function checkedLoraStack(items, fromHub=false){
   const result=[];
   for(const item of items){
     if(!item || typeof item!=='object' || Array.isArray(item) ||
-       Object.keys(item).some(key=>!['name','strength','clipStrength','active'].includes(key)) ||
+       Object.keys(item).some(key=>!['name','strength','clipStrength','active'].includes(key) &&
+         (fromHub || key!=='trigger')) ||
        !validLoraName(item.name) || !Number.isFinite(item.strength) || !Number.isFinite(item.clipStrength) ||
        typeof item.active!=='boolean') throw Error('LoRA 条目无效，请核对相对名、双权重和启用状态');
     const {name,strength,clipStrength,active}=item;
@@ -396,7 +404,8 @@ function activateLoraField(key, d){
     syncActiveLoraDraft();
     state.loraActiveKey=f.key;
     const dr=state.loraDrafts && state.loraDrafts[f.key];
-    state.loraStack=structuredClone((dr && dr.stack) || parseLoraDefault(f));
+    // Keep row identity while switching groups so pending metadata stays with its own LoRA.
+    state.loraStack=dr?.stack || parseLoraDefault(f);
     state.loraDirty=!!(dr && dr.dirty);
   }
   state.loraTarget=loraTarget(f, currentVariant(d));
@@ -525,6 +534,7 @@ function renderLoraEditor(){
     state.loraDirty=op!=='restore';renderLoraEditor();
   };
   syncActiveLoraDraft();
+  globalThis.StudioEdits?.render();
 }
 
 let loraAddSearchSeq = 0;
@@ -568,7 +578,8 @@ async function searchLoraToAdd(offset=0){
       const base = i.base_model ? ` · ${esc(i.base_model)}` : '';
       const words = [].concat(i.trigger_words||[]).join(', ');
       return `<div class="loraitem">${loraCover(i)}<span class="nm" title="${esc(i.note||'')}">${i.favorite?'★ ':''}${esc(i.name)}<div class="hint">${esc(i.dir||'')}${base}</div>
-        <div class="hint">${esc((i.tags||[]).slice(0,6).join(' · '))}</div></span>
+        <div class="hint">${esc((i.tags||[]).slice(0,6).join(' · '))}</div>
+        ${words?'<div class="hint" title="'+esc(words)+'">触发词 · '+esc(words.slice(0,80))+'</div>':''}</span>
         ${words?`<button data-words="${esc(words)}" title="${esc(words)}">复制触发词</button>`:''}` + `
         <button data-name="${esc(which(i))}" ${has?'disabled':''}>${has?'已添加':'添加'}</button></div>`;
     }).join('') || '<div class="hint">'+esc(note || '没有匹配的 LoRA')+'</div>';
@@ -582,7 +593,11 @@ async function searchLoraToAdd(offset=0){
         if(!state.loraActiveKey || state.loading || seq!==loraAddSearchSeq) return;
         if((state.loraStack||[]).length>=128) return toast('每组最多 128 条 LoRA');
         state.loraStack = state.loraStack || [];
-        state.loraStack.push({name:b.dataset.name, strength:0.7, clipStrength:0.7, active:true});
+        const row={name:b.dataset.name, strength:0.7, clipStrength:0.7, active:true};
+        const metadata=items.find(x=>which(x)===row.name);
+        if(metadata?.trigger_words?.length && items.filter(x=>which(x)===row.name).length===1)
+          globalThis.StudioEdits?.seed(row,metadata.trigger_words);
+        state.loraStack.push(row);
         state.loraDirty = true; renderLoraEditor();
         $('#modelBrowser').hidden=true; $('#addModel').setAttribute('aria-expanded','false');
         $('#loraAddSearch').value='';

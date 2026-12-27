@@ -48,6 +48,7 @@ class Jobs:
             value = text(p.get('layout') or p.get('prompt') or positive(s, page), 100000)
             require(value.strip(), '提示词为空')
             if p.get('layout'):
+                params.pop('__studio_words', None)
                 require(isinstance(json.loads(value), dict) and not params.get('quality_prefix'),
                         '请先清空外部质量前缀，避免破坏布局 JSON')
             params[slot] = value

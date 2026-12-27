@@ -1,4 +1,4 @@
-// 仅在本页保留草稿和撤回快照，刷新即清除。
+// 切页缓存和撤回快照。可选的本机存档由 studio-edits.js 管理。
 const drafts = new Map(), undoEdits = new Map();
 const draftFields=()=>[...document.querySelectorAll('#params [data-k]'),...document.querySelectorAll('#promptParts [data-k]')];
 const fieldFor = key => draftFields().find(el=>el.dataset.k===key);
@@ -12,13 +12,19 @@ function draft(){
     fields:draftFields().map(el=>[el.dataset.k, el.type==='checkbox'?el.checked:el.value]),
     target:state.loraTarget, stack:state.loraDirty ? structuredClone(state.loraStack) : null,
     loraActiveKey:state.loraActiveKey || null,
+    autoTriggers:!!state.autoTriggers,components:{...state.componentChanges},
     loraDrafts:state.loraDrafts ? structuredClone(state.loraDrafts) : null};
 }
 function keepDraft(){ if(state.wf && state.detail) drafts.set(state.wf,draft()); }
 function applyDraft(data){
+  state.autoTriggers=!!data.autoTriggers;
+  state.componentChanges={...data.components};
   $('#positive').value=data.positive;
   $('#negative').value=data.negative;
-  for(const [key,val] of data.fields){ const el=fieldFor(key); if(el) setField(el,val); }
+  for(const [key,val] of data.fields){
+    const el=fieldFor(key);
+    if(el&&(!el.options||[...el.options].some(o=>o.value===String(val))))setField(el,val);
+  }
   if(typeof applyVariantVisibility==='function' && state.detail) applyVariantVisibility(state.detail);
   if(data.loraDrafts && state.loraDrafts && state.loraDetail===state.detail){
     for(const [key,dr] of Object.entries(data.loraDrafts)){
@@ -35,6 +41,7 @@ function applyDraft(data){
   }else if(data.stack && data.target===state.loraTarget && state.loraStack){
     state.loraStack=structuredClone(data.stack);state.loraDirty=true;renderLoraEditor();
   }
+  window.StudioEdits?.render();
 }
 function restoreDraft(id){
   if(drafts.has(id)) applyDraft(drafts.get(id));
@@ -51,6 +58,7 @@ $('#resetFields').onclick=()=>{
   if(!state.detail)return;
   saveUndo();
   const {positive,negative}=undoEdits.get(state.wf);
+  state.componentChanges={};
   const parts=new Map([...document.querySelectorAll('#promptParts [data-k]')].map(el=>[el.dataset.k,el.value]));
   renderParams(state.detail);renderLoraMini(state.detail);
   $('#positive').value=positive;$('#negative').value=negative;
@@ -196,7 +204,8 @@ function receiveLora(source,data){
   let stack;
   try{
     const incoming=checkedLoraStack(data.items,true);
-    stack=data.mode==='append' ? checkedLoraStack(state.loraStack.concat(incoming)) : incoming;
+    stack=data.mode==='append' ? state.loraStack.concat(incoming) : incoming;
+    checkedLoraStack(stack);
   }catch(e){return reject(e.message);}
   saveUndo();
   state.loraStack=stack; state.loraDirty=true;

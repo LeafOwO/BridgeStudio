@@ -212,6 +212,7 @@ async function send(generating){
     const value=layout||prompt||M.positive(s,p);
     if(!value.trim())throw Error(p.title+' 没有可用的提示词');
     const args={...params,[info.slot]:value};
+    if(layout)delete args.__studio_words;
     if(p.negative&&info.negative)args.negative=p.negative;
     return {id:M.id(),page:p.id,rev,workflow:wf,params:args,layout,prompt,title:p.title,confirm:true};
   });
