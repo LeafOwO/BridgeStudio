@@ -17,6 +17,7 @@ from __future__ import annotations
 import copy
 import os
 import json
+import re
 from pathlib import Path
 
 from .. import config, registry
@@ -68,19 +69,51 @@ def _lora_root() -> Path:
     return root
 
 
+def trigger_words(meta):
+    """Accept Manager and Civitai spellings without interpreting prompt syntax."""
+    if not isinstance(meta, dict):
+        return []
+    civitai = meta.get('civitai')
+    raw = (meta.get('trained_words') or meta.get('trainedWords') or meta.get('trigger_words')
+           or (civitai.get('trainedWords') if isinstance(civitai, dict) else None))
+    result, seen = [], set()
+    for line in raw if isinstance(raw, list) else [raw]:
+        if not isinstance(line, str):
+            continue
+        for word in re.split(r'[,，\r\n]', line):
+            word = word.strip()
+            key = re.sub(r'[\s_]+', ' ', word).strip().lower()
+            if key and key not in seen and len(word) <= 256 and word.isprintable():
+                seen.add(key)
+                result.append(word)
+                if len(result) == 128:
+                    return result
+    return result
+
+
 def _read_meta(p: Path) -> dict:
     """读 ComfyUI 风格的 `.metadata.json` 边车文件。"""
-    mp = p.with_suffix(".metadata.json")
-    if not mp.exists():
-        return {}
-    try:
-        d = json.loads(mp.read_text(encoding="utf-8-sig"))
-    except Exception:
-        return {}
+    d, words = {}, []
+    for suffix in ('.metadata.json', '.civitai.info', '.json'):
+        mp = p.with_suffix(suffix)
+        try:
+            if not mp.is_file() or mp.resolve().parent != p.parent.resolve() or mp.stat().st_size > 4*1024*1024:
+                continue
+            meta = json.loads(mp.read_text(encoding='utf-8-sig'))
+        except (ValueError, OSError, RecursionError, RuntimeError):
+            continue
+        if not isinstance(meta, dict):
+            continue
+        if suffix == '.metadata.json':
+            d = meta
+        words = trigger_words(meta)
+        if words:
+            break
     return {
         "model_name": d.get("model_name"),
         "base_model": d.get("base_model"),
         "tags": d.get("tags") or [],
+        "trigger_words": words,
     }
 
 
@@ -136,7 +169,7 @@ def manager_loras(page: int = 1, size: int = 500, search: str | None = None) -> 
                 "base_model": it.get("base_model"),
                 "tags": it.get("tags") or [],
                 "preview": it.get("preview_url"),
-                "trigger_words": it.get("trained_words") or it.get("trigger_words") or [],
+                "trigger_words": trigger_words(it),
                 "note": str(it.get("notes") or "")[:2048],
                 "favorite": bool(it.get("favorite")),
                 "usage": it.get("usage_count"),
@@ -209,7 +242,8 @@ def scan_loras(with_meta: bool = False, source: str = "auto") -> list[dict]:
             local.setdefault(path, row)  # Manager may index additional roots.
         else:
             match.update({k: v for k, v in row.items()
-                          if k not in ("rel", "file", "name", "dir", "size") and v is not None})
+                          if k not in ("rel", "file", "name", "dir", "size") and v is not None
+                          and (k != 'trigger_words' or v)})
     return list(local.values())
 
 

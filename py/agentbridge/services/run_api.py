@@ -189,15 +189,23 @@ def prepare_submission(workflow: str, params: dict, *, dry_run: bool = False,
     spec = registry.get(workflow)
     if not isinstance(params, dict):
         raise CliError(E_BAD_PARAM, "params 必须是 JSON 对象")
-    from . import lora
+    from . import lora, studio_edits
+    if '__studio_words' in params and '__studio_words' not in registry.field_map(spec):
+        params = studio_edits.merge_words(spec, params)
+    components = {k for k in params if str(k).startswith(studio_edits.COMPONENT)} - set(registry.field_map(spec))
     dynamic = any(str(key).startswith(lora.STUDIO_PREFIX) for key in params)
-    if dynamic:
+    if dynamic or components:
         graph = registry.load_graph(spec, params)
         variant = registry.variant_id(spec, params)
+        if components:
+            if _remote_restricted(remote):
+                raise CliError(E_BAD_PARAM, '临时模型组件仅适用于本机创作台')
+            spec = studio_edits.extend_components(spec, graph, variant, components)
+    if dynamic:
         extras = lora.studio_fields(graph, variant)
         spec = dict(spec, fields=[*spec['fields'], *extras])
     registry.validate_param_shape(spec, params)
-    if not dynamic:
+    if not dynamic and not components:
         graph = registry.load_graph(spec, params)
     # defaults 里也可能写了 image 路径：一起过一遍落图，否则它会被原样写进节点
     merged = {**(spec.get("defaults") or {}), **params}
