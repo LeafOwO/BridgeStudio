@@ -8,7 +8,8 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'py'), str(ROOT)]
 from agentbridge.output import CliError
@@ -185,6 +186,72 @@ class Creative(unittest.TestCase):
         Image.new('RGB',(32,32)).save(buff,'PNG',pnginfo=info)
         data = 'data:image/png;base64,'+base64.b64encode(buff.getvalue()).decode()
         self.assertEqual(vision.inspect(self.store.base,{'image':data})['metadata']['parameters'],'rain')
+
+    def test_layout_switch_persists_and_prefix_stays_blocked(self):
+        self.pg['autoSpatial'] = True
+        self.store.save(self.state)
+        latest = self.store.state()
+        self.assertTrue(latest['doc']['series'][0]['pages'][0]['autoSpatial'])
+        with self.assertRaisesRegex(CliError, '质量前缀'):
+            self.service.submit(dict(self.plan, rev=latest['rev'], layout='{"items":[]}',
+                                     params={'quality_prefix':'prefix'}))
+
+    def test_tagger_scores(self):
+        probabilities = [.1, .5, .9]
+        self.assertEqual(vision._scores(probabilities, 'auto'), probabilities)
+        scores = vision._scores([-1000, -2, 0, 2, 1000], 'auto')
+        self.assertAlmostEqual(scores[1], .11920292)
+        self.assertAlmostEqual(scores[3], .88079708)
+        self.assertEqual(scores[::2], [0, .5, 1])
+        self.assertEqual(vision._scores([0], True), [.5])
+        self.assertEqual(vision._scores([0], False), [0])
+        with self.assertRaises(CliError):
+            vision._scores([float('nan')], 'auto')
+
+    def test_tagger_input(self):
+        from PIL import Image
+        node = SimpleNamespace(type='tensor(float)', shape=[1, 3, 32, 32])
+        self.assertEqual(vision._input_layout(node), (32, True))
+        node.shape = ['batch', 32, 32, 3]
+        self.assertEqual(vision._input_layout(node), (32, False))
+        for node.shape in ([1, 32, 3], [1, 3, 32, 33], [2, 32, 32, 3], [1, 3, None, None]):
+            with self.assertRaises(CliError):
+                vision._input_layout(node)
+        profile = self.store.base/'profile.json'
+        image = Image.new('RGBA', (32, 32))
+        image.putpixel((0, 0), (255, 0, 0, 255))
+        tile, transparent = vision._prepare(image, 32, vision._profile(profile))
+        self.assertTrue(transparent)
+        self.assertEqual(tile.getpixel((0, 0)), (255, 0, 0))
+        self.assertEqual(tile.getpixel((31, 31)), (255, 255, 255))
+        profile.write_text('{"upscale":false,"background":[1,2,3]}')
+        tile, _ = vision._prepare(image, 64, vision._profile(profile))
+        self.assertEqual(tile.getpixel((0, 0)), (1, 2, 3))
+        self.assertEqual(tile.getpixel((16, 16)), (255, 0, 0))
+        profile.write_text('{"channels":"BGRA"}')
+        with self.assertRaises(CliError):
+            vision._profile(profile)
+
+    @patch.object(vision, '_session', None)
+    def test_tagger_cache_and_provider_fallback(self):
+        path = self.store.base/'model.onnx'
+        path.write_bytes(b'fixture')
+        ort = Mock()
+        ort.get_available_providers.return_value = ['CUDAExecutionProvider', 'CPUExecutionProvider']
+        ort.InferenceSession.side_effect = [object(), object(), RuntimeError('no GPU'), object()]
+        runners = [vision._runner(ort, path, 'cpu') for _ in range(5)]
+        self.assertEqual(ort.InferenceSession.call_count, 1)
+        stamp = path.stat().st_mtime_ns + 2_000_000_000
+        os.utime(path, ns=(stamp, stamp))
+        self.assertIsNot(vision._runner(ort, path, 'cpu'), runners[0])
+        self.assertEqual(ort.InferenceSession.call_count, 2)
+        fallback = vision._runner(ort, path, 'auto')
+        self.assertEqual(ort.InferenceSession.call_count, 4)
+        self.assertEqual(ort.InferenceSession.call_args.kwargs['providers'], ['CPUExecutionProvider'])
+        self.assertIs(vision._runner(ort, path, 'auto'), fallback)
+        with patch.object(vision, '_expiry', threading.current_thread()):
+            vision._expire()
+        self.assertIsNone(vision._session)
 
 
 if __name__=='__main__':

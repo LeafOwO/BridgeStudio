@@ -167,7 +167,7 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <tr><td>Web 界面</td><td><code>web</code> 1.1.0</td><td>提供浏览器界面；与 Windows 桌面外壳是不同层。</td></tr>
 <tr><td>Hello 示例插件</td><td><code>hello</code> 1.0.0</td><td>用于学习注册接口，不要把样例当成生产数据源。</td></tr>
 </table>
-<p>外装的 <a href="#inspector">ComfyUI 节点</a>和 <a href="#bot">AstrBot 适配器</a>不计入以上 30 个顶层插件，需单独安装。</p></section><section id="creative-studio"><a class="back" href="#home">回到首页 ↑</a><h2>创作中心 B+ · 本地开发版</h2><div class="toc"><a href="#creative-studio-1">一个作品的五种视图</a><a href="#creative-studio-2">写词与资料</a><a href="#creative-studio-3">AI 与隐私</a><a href="#creative-studio-4">区域与分镜</a><a href="#creative-studio-5">本地 AI 网关</a></div><p>基于 Bridge Studio 0.21.8。从本机管理员面板的「创作」进入「创作中心」。首次设置可选择离线进入。无需安装 Penna。</p>
+<p>外装的 <a href="#inspector">ComfyUI 节点</a>和 <a href="#bot">AstrBot 适配器</a>不计入以上 30 个顶层插件，需单独安装。</p></section><section id="creative-studio"><a class="back" href="#home">回到首页 ↑</a><h2>创作中心 B+ · 本地开发版</h2><div class="toc"><a href="#creative-studio-1">一个作品的五种视图</a><a href="#creative-studio-2">写词与资料</a><a href="#creative-studio-3">本地 WD14 打标</a><a href="#creative-studio-4">AI 与隐私</a><a href="#creative-studio-5">区域与分镜</a><a href="#creative-studio-6">本地 AI 网关</a></div><p>基于 Bridge Studio 0.21.8。从本机管理员面板的「创作」进入「创作中心」。首次设置可选择离线进入。无需安装 Penna。</p>
 <h3 id="creative-studio-1">一个作品的五种视图</h3>
 <p>写词、构图、区域、分镜、反推共用当前系列与页签。拖动左右栏边线调整宽度，双击恢复。桌面侧栏搜索工具，窄屏使用底部分组。资料库的素材列表可同时查询画风、提示词、抽取器和 LoRA 预设。</p>
 <p>「构图」直接嵌入现有预演。每页独立保存镜头和场景，切页后恢复。点「提取镜头」把描述追加为新段落，点「转区域」把投影框带回同一页，保留手工画框和锁定区域。关闭 previz 插件时该模式隐藏，重新启用后刷新。构图预演旧链接仍可用。</p>
@@ -178,9 +178,22 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <li>选中文字后点锁定会拆出单独的段落。段名、译文及笔记不进入最终提示词。以【主体】等行首标签组织文本后使用自动分段。历史列表的左箭头指向父版本，切回旧版本后可继续另开分支。</li>
 <li>资料库可保存角色、参考图、外貌、多套服装、LoRA 备注与纯文本技能。导入支持本插件工程 JSON、Penna 自建角色数组及 archive.json 的 prompt、layout 和 manga 条目。同名条目另存。灯光、人偶细节与非矩形分格可能简化，保留布局与漫画原文。不会读取源电脑路径、密钥或图片目录。</li>
 <li>工程导出包含文稿、聊天、笔记和角色参考图，限私人备份。历史版本、模型配置、长期偏好和出图记录保留在本机。单个当前工程上限 8 MiB，历史显示最近 500 个版本。多个窗口并发保存遇到冲突时，先导出保留副本，再刷新合并。</li>
-<li>反推页支持本地选图、拖入、粘贴和从图库选择。超过约 4 MB 的图片缩放后仅供看图。原图内嵌参数与模型预测分开。可选 WD14 打标需要在运行环境中准备 numpy 与 onnxruntime，将可信的 NHWC float32 模型 model.onnx 和配套 selected_tags.csv 放到 .state/creative_studio/models/模型名/。模型目录名可用英文字母、数字、下划线及连字符。标准包不含推理依赖和权重。</li>
+<li>反推页支持本地选图、拖入、粘贴和从图库选择。预览与视觉对话使用白底 JPEG。约 4 MB 以内且不超过 2400 万像素的 PNG、JPEG、WebP 会读取原图内嵌参数，并直接使用原图打标。其他图片在本地按需缩小并转为保留透明度的 PNG 打标，跳过元数据提取。</li>
 </ul>
-<h3 id="creative-studio-3">AI 与隐私</h3>
+<h3 id="creative-studio-3">本地 WD14 打标</h3>
+<p>在运行环境中准备 numpy 与 onnxruntime，把可信的方形 NHWC 或 NCHW float32 单图模型 <code>model.onnx</code> 和配套 <code>selected_tags.csv</code> 放到 <code>.state/creative_studio/models/模型名/</code>。目录名限 1 至 64 个英文字母、数字、下划线或连字符。标准包不含推理依赖和权重。</p>
+<p>在「反推」中选择模型和设备，点「运行打标」。默认使用 CPU，自动模式优先尝试 CUDA、DirectML。加速需要本机安装对应运行时与驱动。设备不可用或初始化失败会回退 CPU，结果上方显示实际会话的首选执行提供程序。连续打标复用最近一个模型，换模型、文件大小或修改时间变化时重载，空闲 10 分钟后释放缓存。透明图可勾选「排除常见背景标签」，再将选中标签加入正文。</p>
+<p>模型需要特殊预处理时，可在同目录添加 <code>profile.json</code>，只写需要覆盖的选项。以下为默认值。</p>
+<div class="lang">json</div><pre><code>{
+  &quot;background&quot;: [255, 255, 255],
+  &quot;upscale&quot;: true,
+  &quot;resample&quot;: &quot;bicubic&quot;,
+  &quot;channels&quot;: &quot;BGR&quot;,
+  &quot;normalize&quot;: false,
+  &quot;sigmoid&quot;: &quot;auto&quot;
+}</code></pre>
+<p><code>background</code> 是合成和补边的 RGB 颜色。小图不需放大时设置 <code>upscale</code> 为 false。插值还可选 bilinear、lanczos。通道可换成 RGB，<code>normalize</code> 为 true 时将输入除以 255。自动模式在任一输出超出 0 到 1 时对整组执行 sigmoid。已知模型始终输出 logits 可设为 true，已输出概率可设为 false。</p>
+<h3 id="creative-studio-4">AI 与隐私</h3>
 <ul>
 <li>设置中填写兼容 Chat Completions 的根地址和模型名，例如本机 http://127.0.0.1:1234/v1，客户端自动追加 /chat/completions。远程仅接受 HTTPS。Windows 密钥用当前用户 DPAPI 加密，其他系统仅支持无需密钥的本地代理。写作技能按文本处理。</li>
 <li>每个系列有自己的会话。发送前确认目标和资料范围，启用后备才会尝试其他模型，按添加顺序最多 7 个后备。有部分回复后不再切换。停止会阻止后续内容写入，连接读超时前服务端可能仍在处理。</li>
@@ -188,14 +201,15 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <li>改稿、润色与翻译显示原文和建议，确认后才进正文。已锁定或已改动的原文不能直接采纳。AI 对话不自动执行脚本或提交生成。模型输出仍需检查。</li>
 <li>工坊数据库在数据根目录的 .state/creative_studio/ 下，默认仅限本机管理员面板。关闭宿主后备份整个目录。禁用插件不会删除数据，退回原版前备份该目录和原有数据。不要公开个人工程与数据库。</li>
 </ul>
-<h3 id="creative-studio-4">区域与分镜</h3>
+<h3 id="creative-studio-5">区域与分镜</h3>
 <ul>
 <li>区域模式可添加矩形、椭圆和多边形。拖动选中框或右下角调整范围，面板可设角色、前后顺序、文字、顶点与人偶。除构图直接转入外，也可导入带 moss_draft_skeleton 的 JSON 或布局文件。居中 yxyx 仅转换一次。导出保留外接框和形状描述。</li>
+<li>在「区域」勾选「包含自动空间关系」，可实时预览英文方位、面积、人物景别、贴边裁切和遮挡。开关按页保存，默认关闭。列表下方图层在前，编号对应图层。隐藏、画外区域和重叠不超过较小框 5% 的关系会被忽略。椭圆、多边形及斜切区域按外接框估计，密集布局最多描述靠前的 64 组。导出、复制、回填与提交共用同一份布局，手写镜头优先，原文和对白保持不变。</li>
 <li>分镜提供模板、拆合、斜切、出血、人物姿势、对白、镜头与 AI 拆分。可导出 PNG、逐格转页或转到区域。导出是工作草图，复杂漫画制作需继续编辑。</li>
 <li>在创作台选好工作流、变体、参考素材和 LoRA 后，工坊可回填本次草稿或预览选页提交。负向为空时沿用原设置。布局 JSON 只交给明确支持该格式的工作流，使用前清空质量前缀，核对画布和工作流分辨率。离线编辑无需 ComfyUI，提交与刷新结果需要后端。</li>
 <li>出图记录独立于 queue_cache，保存版本、当时参数和任务编号。点更新结果核对历史并记录可定位的图库文件。超时显示回执未知，先核对任务中心，勿重复提交。仅明确失败的任务支持从记录重试。</li>
 </ul>
-<h3 id="creative-studio-5">本地 AI 网关</h3>
+<h3 id="creative-studio-6">本地 AI 网关</h3>
 <p>通过 bin/agent.cmd 的 list 查询 creative_studio 提供方。先调用 creative.catalog 取得页面 id，再对被授权的页面调用 creative.page。其 items 各段中 enabled 为可编辑状态。creative.suggest 只提交一条待审建议，需要顶层 confirm 为 true。将下列示例中的页面与段落编号替换为查询结果，original 必须与原文完全一致。</p>
 <div class="lang">json</div><pre><code>{&quot;id&quot;:&quot;list1&quot;,&quot;op&quot;:&quot;call&quot;,&quot;provider&quot;:&quot;creative_studio&quot;,&quot;name&quot;:&quot;creative.catalog&quot;,&quot;payload&quot;:{&quot;limit&quot;:10}}
 {&quot;id&quot;:&quot;read1&quot;,&quot;op&quot;:&quot;call&quot;,&quot;provider&quot;:&quot;creative_studio&quot;,&quot;name&quot;:&quot;creative.page&quot;,&quot;payload&quot;:{&quot;id&quot;:&quot;PAGE_ID&quot;}}
@@ -1161,7 +1175,7 @@ if ($LASTEXITCODE) { throw &#x27;插件校验失败&#x27; }
 <li>两个包无重复成员、路径逃逸、链接条目、用户数据或内部记录。校验 CRC、清单、逐件摘要和两包共有源码。断网打开根目录中文手册，检查目录跳转、AI 示例和许可证入口。</li>
 <li>从解出的源码再构建源码归档，逐字节比较。Windows 重新编译可能改变 .NET 模块标识和绑定它的清单；逐件比较差异，不宣称 Windows ZIP 一定逐字节可复现。</li>
 <li>独立保存并分发 <code>SHA256SUMS</code>，核对第三方许可。保留旧包作为回退点，不把工作日志、临时目录或实际的配置混入 ZIP。以上测试不代表真实的外部账号或站点可用。</li>
-</ul></section><section id="licenses"><a class="back" href="#home">回到首页 ↑</a><h2>第三方组件与再分发</h2><div class="toc"><a href="#licenses-1">可选标签数据</a><a href="#licenses-2">Windows 包使用条件</a></div><p>创作中心的流程设计参考 <a href="https://github.com/storyAura/Penna">Penna</a>，在现有 Python 与 Web 插件架构中实现。未分发其模型、字库、角色数据或应用程序。</p>
+</ul></section><section id="licenses"><a class="back" href="#home">回到首页 ↑</a><h2>第三方组件与再分发</h2><div class="toc"><a href="#licenses-1">可选标签数据</a><a href="#licenses-2">Windows 包使用条件</a><a href="#licenses-3">创作中心功能设计参考</a></div><p>创作中心的流程设计参考 <a href="https://github.com/storyAura/Penna">Penna</a>，在现有 Python 与 Web 插件架构中实现。未分发其模型、字库、角色数据或应用程序。</p>
 <p>创作中心的 <code>static/icons.js</code> 是 <code>lucide-static</code> 0.468.0 中选用的图标路径数据，保留 <a href="plugins/creative_studio/LUCIDE-LICENSE.txt">Lucide 与 Feather 许可</a>。</p>
 <p><a href="LICENSE">CC BY-NC 4.0</a>（Creative Commons Attribution-NonCommercial 4.0 International）适用于项目自身的原创代码（版权 © 2026 LeafOwO）。<strong>禁止任何商业性使用</strong>（不得以获取商业利益或金钱报酬为主要目的使用、提供收费服务或用于商业产品）。<strong>拉取、复制、修改或再分发本项目代码或其衍生作品时，必须按许可证第 3(a) 节标注来源与署名</strong>：给出作者署名 <strong>LeafOwO</strong>、原始项目链接 <code>https://github.com/LeafOwO/BridgeStudio</code>、许可证名称与链接（CC BY-NC 4.0，<code>https://creativecommons.org/licenses/by-nc/4.0/</code>）、版权与许可声明，并明确说明是否进行了修改。依赖与第三方组件不因与本项目打包而改为 CC BY-NC 4.0，继续适用各自原许可证（见下表与各目录 LICENSE 文件）；第三方组件自身的 MIT、Apache-2.0、BSD 等条款仅约束对应第三方组件。此前已按 MIT 公开的历史提交与旧发行包仍以发布时的 MIT 条款为准。源码分发提供依赖声明、锁定摘要和构建脚本，不包含解释器或 SDK 二进制。</p>
 <h3 id="licenses-1">可选标签数据</h3>
@@ -1180,8 +1194,11 @@ if ($LASTEXITCODE) { throw &#x27;插件校验失败&#x27; }
 </table>
 <p>Python 包的许可路径相对 <code>runtime/packages</code> 下各包的 <code>.dist-info</code> 目录，同目录含 <code>METADATA</code>。certifi 的 Python 源文件和 CA 集随包以可读形式提供，另见<a href="https://pypi.org/project/certifi/2026.10.19/">对应版本及源码分发</a>与 <a href="https://www.mozilla.org/MPL/2.0/">MPL 2.0 正文</a>。修改受 MPL 约束的文件再分发时应按该许可提供对应源码及通知。对 Apache 许可文件的修改须醒目标明。升级任何依赖都应重查分发条件及新增的原生库。</p>
 <p><a href="tools/runtime-win64.json">运行时锁</a>和<a href="companions/desktop/build.py">桌面构建器</a>固定具体文件摘要，不替代来源认证。Node.js、构建工具、可选二维码库、ComfyUI、模型、AstrBot、第三方服务及作品不随包分发，分别适用各自的许可或使用条款。</p>
-<p>源码的 <code>requirements.txt</code> 固定了上表六个 Python 运行依赖的版本。可选二维码组件不在这份锁定清单中；跨平台的二进制文件不保证相同。</p></section><section id="changes"><a class="back" href="#home">回到首页 ↑</a><h2>版本变更</h2><div class="toc"><a href="#changes-1">未发布（main 后续修补）</a><a href="#changes-2">0.21.8 B+ UI3.3 发布候选版（2026-12-25）</a><a href="#changes-3">0.21.8 B+ 本地开发版</a><a href="#changes-4">0.21.8（实验版）</a><a href="#changes-5">0.21.7（实验版）</a><a href="#changes-6">0.21.6（实验版）</a><a href="#changes-7">0.21.5（实验版）</a><a href="#changes-8">0.21.3</a><a href="#changes-9">0.21.2</a><a href="#changes-10">0.21.1</a><a href="#changes-11">0.21.0</a><a href="#changes-12">0.20.0</a><a href="#changes-13">0.19.0</a><a href="#changes-14">0.18.0</a><a href="#changes-15">0.17.0</a><a href="#changes-16">0.16.1</a><a href="#changes-17">0.16.0</a><a href="#changes-18">0.15.0</a><a href="#changes-19">0.14.0</a></div><h3 id="changes-1">未发布（main 后续修补）</h3>
+<p>源码的 <code>requirements.txt</code> 固定了上表六个 Python 运行依赖的版本。可选二维码组件不在这份锁定清单中；跨平台的二进制文件不保证相同。</p>
+<h3 id="licenses-3">创作中心功能设计参考</h3>
+<p>区域空间关系与本地打标参考了 luoye240 的 <a href="https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/penna/core/harness">L.Y_Comfyui_Launcher</a> 中的 Penna 功能，感谢 <a href="https://github.com/storyAura/Penna">Penna</a> 和 L.Y 项目贡献者。Bridge Studio 使用原生 JavaScript 和 Python 独立实现，未引入上游应用代码、词库、提示词预设或模型权重。</p></section><section id="changes"><a class="back" href="#home">回到首页 ↑</a><h2>版本变更</h2><div class="toc"><a href="#changes-1">未发布（main 后续修补）</a><a href="#changes-2">0.21.8 B+ UI3.3 发布候选版（2026-12-25）</a><a href="#changes-3">0.21.8 B+ 本地开发版</a><a href="#changes-4">0.21.8（实验版）</a><a href="#changes-5">0.21.7（实验版）</a><a href="#changes-6">0.21.6（实验版）</a><a href="#changes-7">0.21.5（实验版）</a><a href="#changes-8">0.21.3</a><a href="#changes-9">0.21.2</a><a href="#changes-10">0.21.1</a><a href="#changes-11">0.21.0</a><a href="#changes-12">0.20.0</a><a href="#changes-13">0.19.0</a><a href="#changes-14">0.18.0</a><a href="#changes-15">0.17.0</a><a href="#changes-16">0.16.1</a><a href="#changes-17">0.16.0</a><a href="#changes-18">0.15.0</a><a href="#changes-19">0.14.0</a></div><h3 id="changes-1">未发布（main 后续修补）</h3>
 <ul>
+<li>创作中心「区域」可按页开启空间描述，实时预览并随 MOSS 布局导出。反推页改用保留透明度的打标输入，复用 WD14 会话，支持 NCHW、分数转换、设备选择与透明图背景词过滤。</li>
 <li>保留本机 12-25 元数据兼容口径：intake / 图库 / Image Meta Inspector 三端统一支持 ZML 中文模型输入端「模型」与单卡键 <code>lora_名称</code>/<code>模型_强度</code>，并补齐图库与 intake 对 <code>promptComposerTextMultiple</code> 的 <code>text_N</code>（含 <code>active=false</code> 过滤）拼接。UI3.3-RC 发布标签与双包仍对应原候选提交。</li>
 </ul>
 <h3 id="changes-2">0.21.8 B+ UI3.3 发布候选版（2026-12-25）</h3>

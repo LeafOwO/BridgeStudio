@@ -2,6 +2,7 @@
 
 ## 未发布（main 后续修补）
 
+- 创作中心「区域」可按页开启空间描述，实时预览并随 MOSS 布局导出。反推页改用保留透明度的打标输入，复用 WD14 会话，支持 NCHW、分数转换、设备选择与透明图背景词过滤。
 - 保留本机 12-25 元数据兼容口径：intake / 图库 / Image Meta Inspector 三端统一支持 ZML 中文模型输入端「模型」与单卡键 `lora_名称`/`模型_强度`，并补齐图库与 intake 对 `promptComposerTextMultiple` 的 `text_N`（含 `active=false` 过滤）拼接。UI3.3-RC 发布标签与双包仍对应原候选提交。
 
 ## 0.21.8 B+ UI3.3 发布候选版（2026-12-25）

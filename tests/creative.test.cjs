@@ -60,3 +60,59 @@ test('Penna manga tree',()=>{
   const pg=m.penna([{kind:'manga',text:JSON.stringify(src)}]).projects[0].pages[0];
   assert.equal(pg.panels[0].w,.4);assert.equal(pg.panels[0].text,'wave');
 });
+test('spatial captions are opt-in, repeatable and follow canvas order',()=>{
+  const p=m.page(),s={style:'rain'};
+  const back={...m.rect(.1,.1,.6,.8),text:'girl',label:'character'};
+  const front={...m.rect(.1,.1,.15,.2),label:'text',dialogue:'雨'};
+  p.boxes=[back,{...m.rect(),hidden:true},front,m.rect(1.1,0,.2,.3)];
+  const plain=m.layout(s,p);
+  assert.equal(plain.items.length,2);
+  assert.equal(plain.items[0].caption,'girl');
+  p.autoSpatial=true;
+  const before=structuredClone(p),j=m.layout(s,p);
+  assert.equal(j.summary.caption,'rain\nRegion 3 covers Region 1 (upper left)');
+  assert.match(j.items[0].caption,/^girl\nRegion 1: center, 48% of frame, frame-filling full shot, 80% of frame height, upper left covered by Region 3$/);
+  assert.match(j.items[1].caption,/covers Region 1/);
+  assert.equal(j.items[1].text,'雨');
+  assert.deepEqual(m.layout(s,p),j);
+  assert.deepEqual(p,before);
+  p.boxes=[front,back];
+  assert.equal(m.layout(s,p).summary.caption,'rain\nRegion 2 covers Region 1 (entire area)');
+});
+test('shot thresholds, manual framing, cropping and approximate intersections',()=>{
+  for(const [h,shot] of [[.29,'long shot'],[.30,'full shot'],[.69,'full shot'],[.70,'frame-filling full shot']]){
+    const {regions}=m.spatialNotes([{...m.rect(.3,.1,.3,h),label:'character'}]);
+    assert.ok(regions[0].notes.includes(shot));
+  }
+  const ellipse={...m.rect(.25,.4,.5,.6),shape:'ellipse',label:'character'};
+  const p={...m.page(),autoSpatial:true,boxes:[m.rect(),ellipse]};
+  const j=m.layout({},p);
+  assert.match(j.items[1].caption,/medium or close shot, 60% of frame height, cropped at bottom edge/);
+  assert.match(j.summary.caption,/overlaps Region 1 .*bounding boxes/);
+  ellipse.shot='close-up';
+  assert.doesNotMatch(m.layout({},p).items[1].caption,/medium or close shot/);
+});
+test('touches and small overlaps stay quiet, dense descriptions are bounded',()=>{
+  for(const x of [.4,.38])assert.deepEqual(m.spatialNotes([m.rect(0,0,.4,.5),m.rect(x,0,.4,.5)]).summary,[]);
+  const dense=m.spatialNotes(Array.from({length:250},()=>m.rect()));
+  assert.equal(dense.limited,true);
+  assert.equal(dense.summary.length,64);
+});
+test('tagging resizes large images as PNG and keeps the chat preview separate',async()=>{
+  const fs=require('node:fs'),vm=require('node:vm');
+  let closed=0;
+  const calls=[],img={width:5000,height:2500,close(){closed++;}};
+  let white=0;
+  const ctx={window:{addEventListener(){}},createImageBitmap:async()=>img,
+    el:()=>({getContext:()=>({drawImage(){},fillRect(){white++;}}),toDataURL(type){
+      calls.push([type,this.width,this.height]);
+      return 'data:'+type+';base64,'+(this.width>1536?'a'.repeat(6000000):'ok');
+    }})};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../plugins/creative_studio/static/library.js'),'utf8'),ctx);
+  assert.equal(await ctx.tagImage({}),'data:image/png;base64,ok');
+  assert.equal(white,0);
+  assert.equal(await ctx.previewImage({}),'data:image/jpeg;base64,ok');
+  assert.equal(white,1);
+  assert.deepEqual(calls,[['image/png',2048,1024],['image/png',1536,768],['image/jpeg',1536,768]]);
+  assert.equal(closed,2);
+});
