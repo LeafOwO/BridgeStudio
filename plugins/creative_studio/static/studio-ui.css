@@ -95,3 +95,4 @@ footer{gap:12px;padding-inline:18px}
   .segment .row input{min-width:58px}
 }
 @media(max-width:410px){#modes .glyph,#commands button:not(.iconOnly) .glyph{display:none}#sceneDesk .hint{display:none}}
+.spatialPreview{max-height:8em;overflow:auto;line-height:1.6;font-size:13px;overflow-wrap:anywhere}

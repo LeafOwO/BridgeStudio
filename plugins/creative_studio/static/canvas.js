@@ -70,7 +70,18 @@ function drawCanvas(root,manga){
       if(!clean&&a===b&&!a.locked){c.fillStyle='#008b83';c.fillRect(x+w-20,y+h-20,20,20);}
     });
   }
-  const update=()=>{draw();change('编辑画面');};
+  const relations=el('div','spatialPreview');
+  function showRelations(){
+    relations.hidden=manga||!p.autoSpatial;
+    if(relations.hidden)return;
+    const {regions,summary,limited}=M.spatialNotes(items);
+    const current=regions.find(r=>r.box===b);
+    relations.replaceChildren(hint('编号对应图层，列表下方的图层在前。'+
+      (limited?'重叠较多，仅描述最前面的 64 组。':'')),
+      el('div','',current?current.name+' · '+current.notes.join(', '):'请选择可见区域'),
+      el('div','hint',summary.join('. ')));
+  }
+  const update=()=>{draw();showRelations();change('编辑画面');};
   function coord(e){const r=cv.getBoundingClientRect();return [M.clamp((e.clientX-r.left)/r.width),M.clamp((e.clientY-r.top)/r.height)];}
   let drag=null;
   cv.onpointerdown=e=>{
@@ -86,7 +97,7 @@ function drawCanvas(root,manga){
     const [x,y]=coord(e),{base}=drag;
     if(drag.scale){b.w=M.clamp(base.w+x-drag.x,.02,1-b.x);b.h=M.clamp(base.h+y-drag.y,.02,1-b.y);}
     else {b.x=M.clamp(base.x+x-drag.x,0,1-b.w);b.y=M.clamp(base.y+y-drag.y,0,1-b.h);}
-    draw();preview();
+    draw();showRelations();preview();
   };
   cv.onpointerup=cv.onpointercancel=()=>{if(drag){drag=null;commit('移动或缩放');}};
   function dimension(key,n){
@@ -130,6 +141,7 @@ function drawCanvas(root,manga){
       if(!items.length||confirm('替换布局及尺寸？')){Object.assign(p,data);commit('导入布局');}
     })));
     if(S.pre?.available)tools.append(btn('3D 构图',()=>switchMode('构图')));
+    tools.append(check('包含自动空间关系',p.autoSpatial,v=>{p.autoSpatial=v;update();}));
   }
   side.append(el('strong','sub',manga?'分镜':'图层'),...items.map((x,i)=>btn((i+1)+'  '+x.title+(x.locked?' · 已锁定':''),()=>{S.picked=x.id;editor();},'line '+(x===b?'active':''))));
   if(b){
@@ -158,5 +170,5 @@ function drawCanvas(root,manga){
       }
     }
   }
-  side.className='inspector';root.append(tools,el('div','drawing',wrap,side));draw();
+  side.className='inspector';root.append(tools,relations,el('div','drawing',wrap,side));draw();showRelations();
 }

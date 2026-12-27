@@ -88,6 +88,7 @@ def validate(doc, old=None):
                 require(isinstance(line, dict) and line.get('role') in ('user', 'assistant'))
                 text(line.get('content'), 65536)
         for page in group(series, 'pages', 500, 1):
+            require(type(page.get('autoSpatial', False)) is bool)
             text(page.get("negative", ""))
             require(isinstance(page.get('pending', []), list) and len(page.get('pending', [])) <= 500)
             for patch in page.get('pending', []):

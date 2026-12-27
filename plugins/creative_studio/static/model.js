@@ -30,12 +30,64 @@ const CreativeModel=(()=>{
   }
   const rect=(x=0,y=0,w=1,h=1)=>({id:id(),title:'画面',text:'',label:'object',x,y,w,h,locked:false});
   const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(v,a));
+  function position(x,y){
+    const col=x<1/3?'left':x>2/3?'right':'center';
+    return y<1/3?'upper '+col:y>2/3?'lower '+col:col;
+  }
+  function region(b,i){
+    const left=clamp(b.x),top=clamp(b.y),right=clamp(b.x+b.w),bottom=clamp(b.y+b.h);
+    const w=b.x>=0&&b.x+b.w<=1?b.w:right-left,h=b.y>=0&&b.y+b.h<=1?b.h:bottom-top,area=w*h;
+    const edges=[];
+    if(left<=.01)edges.push('left');
+    if(right>=.99)edges.push('right');
+    if(top<=.01)edges.push('top');
+    if(bottom>=.99)edges.push('bottom');
+    const approximate=!!(b.points||b.shape==='ellipse'||b.tilt);
+    const notes=[position(left+w/2,top+h/2), (approximate?'bounding box ':'')+Math.round(area*100)+'% of frame'];
+    if(w>=.9)notes.push('spans the frame width');
+    if(b.label==='character'){
+      const shot=edges.length&&h>=.6?'medium or close shot':h<.3?'long shot':h<.7?'full shot':'frame-filling full shot';
+      if(!b.shot)notes.push(shot);
+      notes.push(Math.round(h*100)+'% of frame height');
+    }
+    if(edges.length)notes.push('cropped at '+edges.join(' and ')+' edge'+(edges.length>1?'s':''));
+    return {name:'Region '+(i+1),notes,left,top,right,bottom,w,h,area,approximate};
+  }
+  const visibleRegion=b=>!b.hidden&&!b.offscreen&&b.x<1&&b.y<1&&b.x+b.w>0&&b.y+b.h>0;
+  function spatialNotes(items){
+    const regions=[],summary=[];
+    items.forEach((b,i)=>{if(visibleRegion(b))regions.push({...region(b,i),box:b});});
+    // Canvas draws later layers on top. Bound dense pages to the foremost pairs.
+    for(let i=regions.length-1;i>0;i--){
+      const front=regions[i];
+      for(let j=i-1;j>=0;j--){
+        const back=regions[j];
+        const x=Math.max(front.left,back.left),y=Math.max(front.top,back.top);
+        const w=Math.min(front.right,back.right)-x,h=Math.min(front.bottom,back.bottom)-y;
+        if(w<=0||h<=0||w*h<=.05*Math.min(front.area,back.area)+1e-12)continue;
+        if(summary.length===64)return {regions,summary,limited:true};
+        const part=position((x+w/2-back.left)/back.w,(y+h/2-back.top)/back.h);
+        const where=w>=back.w-1e-12&&h>=back.h-1e-12?'entire area':part;
+        const approximate=front.approximate||back.approximate;
+        const relation=(approximate?'overlaps ':'covers ')+back.name+' ('+where+(approximate?', bounding boxes':'')+')';
+        summary.push(front.name+' '+relation);
+        front.notes.push(relation);
+        back.notes.push(where+(approximate?' behind the bounding box of ':' covered by ')+front.name);
+      }
+    }
+    return {regions,summary,limited:false};
+  }
   function layout(s,p,items=p.boxes){
     const W=p.width||1024,H=p.height||1536,X=Math.floor(W/2),Y=Math.floor(H/2);
-    return {summary:{canvas:'single',caption:positive(s,p)},items:items.filter(b=>!b.hidden).map(b=>{
+    const boxes=items.filter(visibleRegion);
+    const auto=p.autoSpatial===true?spatialNotes(items):null;
+    const summary=[positive(s,p),auto?.summary.join('. ')].filter(Boolean).join('\n');
+    return {summary:{canvas:'single',caption:summary},items:boxes.map((b,i)=>{
       const bbox=[Math.round(b.y*H)-Y,Math.round(b.x*W)-X,Math.round((b.y+b.h)*H)-Y,Math.round((b.x+b.w)*W)-X];
       const caption=[b.shape==='ellipse'?'ellipse':b.points?'polygon':'',b.character,b.shot,b.text].filter(Boolean).join(', ');
-      return {label:b.label||'object',caption,bbox,...(b.label==='text'?{text:b.dialogue||b.text}:{})};
+      const r=auto?.regions[i];
+      const description=r?[caption,r.name+': '+r.notes.join(', ')].filter(Boolean).join('\n'):caption;
+      return {label:b.label||'object',caption:description,bbox,...(b.label==='text'?{text:b.dialogue||b.text}:{})};
     }),bbox_coord_space:'abs_centralized',bbox_format:'yxyx'};
   }
   function importLayout(data,pg){
@@ -103,6 +155,6 @@ const CreativeModel=(()=>{
     }
     return out;
   }
-  return {id,section,page,series,positive,duplicate,splitSections,apply,rect,clamp,layout,importLayout,penna,sceneText};
+  return {id,section,page,series,positive,duplicate,splitSections,apply,rect,clamp,layout,spatialNotes,importLayout,penna,sceneText};
 })();
 if(typeof module!=='undefined') module.exports=CreativeModel;
