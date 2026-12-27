@@ -50,7 +50,10 @@ def main():
 
     def run(suite):
         # 避免深层检出目录叠加测试副本和对象摘要，超出 Windows 清理工具的路径限制。
-        with tempfile.TemporaryDirectory(prefix='bridge-qa-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='bridge-qa-') as directory:
+            # Windows runners can expose TEMP via an 8.3 alias. Use the same
+            # canonical root for the checkout and every child fixture path.
+            tmp = str(Path(directory).resolve())
             app = Path(tmp) / 'app'
             for name, contents in files.items():
                 dest = app / name
