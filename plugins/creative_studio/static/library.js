@@ -130,10 +130,29 @@ async function galleryView(){
 function dataURL(f){
   return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(f);});
 }
-async function previewImage(f,size=1536){
-  const img=await createImageBitmap(f),c=el('canvas'),k=Math.min(1,size/Math.max(img.width,img.height));
+function scaledCanvas(img,size,white=false){
+  const c=el('canvas'),k=Math.min(1,size/Math.max(img.width,img.height));
   c.width=Math.max(1,Math.round(img.width*k));c.height=Math.max(1,Math.round(img.height*k));
-  c.getContext('2d').drawImage(img,0,0,c.width,c.height);img.close();return c.toDataURL('image/jpeg',.87);
+  const ctx=c.getContext('2d');
+  if(white){ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);}
+  ctx.drawImage(img,0,0,c.width,c.height);
+  return c;
+}
+async function previewImage(f,size=1536){
+  const img=await createImageBitmap(f);
+  try{return scaledCanvas(img,size,true).toDataURL('image/jpeg',.87);}
+  finally{img.close();}
+}
+async function tagImage(f){
+  const img=await createImageBitmap(f);
+  try{
+    // Preserve alpha while staying under the existing attachment limit.
+    for(let size=2048;size>=512;size=Math.floor(size*.75)){
+      const png=scaledCanvas(img,size).toDataURL('image/png');
+      if(png.startsWith('data:image/png;base64,')&&png.length<=Math.ceil(4*1024*1024/3)*4+22)return png;
+    }
+    throw Error('图片无法转换为打标用 PNG');
+  }finally{img.close();}
 }
 async function attachFile(f){
   const s=S.s,chat=conversation(),seq=S.fileRequest=(S.fileRequest||0)+1;
@@ -144,12 +163,19 @@ async function attachFile(f){
   S.attachment=attachment;assistant();
 }
 async function inspectImage(f){
-  const image=await previewImage(f);
-  S.image={name:f.name,image};S.mode='反推';render();
+  const seq=S.inspectRequest=(S.inspectRequest||0)+1;
+  const img=await createImageBitmap(f);
+  const useOriginal=f.size<4100000&&img.width*img.height<=24000000&&/^image\/(png|jpeg|webp)$/.test(f.type);
+  let image;
+  try{image=scaledCanvas(img,1536,true).toDataURL('image/jpeg',.87);}
+  finally{img.close();}
+  if(seq!==S.inspectRequest)return;
+  S.image={name:f.name,image,file:f,small:!useOriginal};S.mode='反推';render();
   const current=S.image;
-  const original=f.size<4100000&&/^image\/(png|jpeg|webp)$/.test(f.type)?await dataURL(f):image;
-  current.metadata=(await api('inspect',{image:original})).metadata;
-  current.small=original===image;
+  if(useOriginal){
+    current.original=await dataURL(f);
+    current.metadata=(await api('inspect',{image:current.original})).metadata;
+  }
   current.models=(await api('models')).items;
   if(S.image===current&&S.mode==='反推')editor();
 }
@@ -160,25 +186,46 @@ function visionView(root){
   drop.ondragover=e=>e.preventDefault();drop.ondrop=run(e=>{e.preventDefault();return inspectImage(e.dataTransfer.files[0]);});
   root.append(drop);if(!source)return;
   const img=el('img','photo');img.src=source.image;
-  root.append(img,row(btn('视觉模型反推',()=>{S.attachment=source;return ask('vision','反推画面');}),
-    btn('添加到对话',()=>{S.attachment=source;assistant();})));
-  if(source.small)root.append(hint('大图已缩放，未提取原图元数据'));
+  const attachment={name:source.name,image:source.image};
+  root.append(img,row(btn('视觉模型反推',()=>{S.attachment=attachment;return ask('vision','反推画面');}),
+    btn('添加到对话',()=>{S.attachment=attachment;assistant();})));
+  if(source.small)root.append(hint('未提取原图元数据，打标时会单独转换为 PNG'));
   for(const [k,v] of Object.entries(source.metadata||{})){
     const box=area(v,'原图参数');root.append(el('strong','sub',k),box,btn('加入文稿',()=>addText(box.value.slice(0,32000),'原图参数')));
   }
-  const model=select(source.models||[],null,()=>{},'本地打标模型');
-  root.append(el('strong','sub','本地打标'),source.models?.length?row(model,btn('运行打标',async()=>{
-    source.items=(await api('inspect',{image:source.image,model:model.value})).items;editor();
-  })):hint('未检测到本地 WD14 模型'));
-  if(source.items){
+  const model=select(source.models||[],source.model,v=>source.model=v,'本地打标模型');
+  const device=select([['cpu','CPU'],['auto','自动选择'],['cuda','CUDA'],['dml','DirectML']],S.tagDevice||'cpu',v=>S.tagDevice=v,'打标设备');
+  const start=btn(source.busy?'打标中…':'运行打标',async()=>{
+    if(source.busy)return;
+    source.busy=true;source.model=model.value;start.disabled=model.disabled=device.disabled=true;
+    start.textContent='打标中…';
+    try{
+      const input=source.original||await tagImage(source.file);
+      const result=await api('inspect',{image:input,model:model.value,device:device.value});
+      source.result={...result,model:model.value,device:device.value};
+    }finally{
+      source.busy=false;
+      if(S.image===source&&S.mode==='反推')editor();
+    }
+  });
+  start.disabled=model.disabled=device.disabled=!!source.busy;
+  root.append(el('strong','sub','本地打标'),source.models?.length?row(model,device,start):hint('未检测到本地 WD14 模型'));
+  if(source.result){
+    const result=source.result;
+    const fallback=['cuda','dml'].includes(result.device)&&result.provider_used==='CPUExecutionProvider';
+    root.append(hint(result.model+' · '+result.provider_used+(fallback?'（所选设备不可用，已改用 CPU）':'')+
+      (result.has_transparency?' · 检测到透明像素':'')));
     const tags=div(),chosen=new Set(),controls=row();
     function filter(){
       chosen.clear();tags.replaceChildren();
-      for(const t of source.items.filter(t=>t.score>=(t.character?character:general))){
+      for(const t of result.items){
+        if(t.score<(t.character?character:general))continue;
+        if(skipBackground&&/^(white|black|gray|grey|simple|transparent)_background$/i.test(t.name))continue;
         chosen.add(t.name);tags.append(check(t.name+' '+t.score.toFixed(2),true,on=>on?chosen.add(t.name):chosen.delete(t.name)));
       }
     }
-    let general=.35,character=.85;
+    let general=.35,character=.85,skipBackground=false;
+    if(result.has_transparency)controls.append(check('排除常见背景标签',false,v=>{skipBackground=v;filter();}));
     for(const c of [false,true]){
       const a=field(c?character:general,'置信阈值',v=>{if(c)character=+v;else general=+v;filter();},'range');
       a.min=0;a.max=1;a.step=.01;a.value=c?character:general;controls.append(hint(c?'角色':'普通'),a);
