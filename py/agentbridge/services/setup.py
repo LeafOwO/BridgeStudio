@@ -972,14 +972,17 @@ def import_one(ui_json: str | Path, wf_id: str | None = None, name: str | None =
     for nid, node in graph.items():
         if node.get("class_type") == "SaveImage" and "filename_prefix" not in (node.get("inputs") or {}):
             node.setdefault("inputs", {})["filename_prefix"] = raw_id
-        if node.get("class_type") in SAMPLERS:
+        if node.get("class_type") in ("KSampler", "KSamplerAdvanced"):
             ins = node.setdefault("inputs", {})
             ins.setdefault("steps", 20)
             ins.setdefault("cfg", 7.0)
             ins.setdefault("sampler_name", "euler")
             ins.setdefault("scheduler", "normal")
-            ins.setdefault("denoise", 1.0)
-            ins.setdefault("seed", 0)
+            if node['class_type'] == 'KSamplerAdvanced':
+                ins.setdefault("noise_seed", 0)
+            else:
+                ins.setdefault("denoise", 1.0)
+                ins.setdefault("seed", 0)
 
     auto = auto_fields(graph, lora_loader)
     recorded_source = str(src.resolve()) if source_path is None else str(source_path).strip()
@@ -1119,7 +1122,7 @@ def summarize_graph(graph: dict) -> dict:
             out["prompts"].append(ins["text"][:600])
         elif cls in SAMPLERS:
             out["sampler"] = {k: ins.get(k) for k in
-                              ("steps", "cfg", "sampler_name", "scheduler", "seed", "denoise")
+                              ("steps", "cfg", "sampler_name", "scheduler", "seed", "noise_seed", "denoise")
                               if k in ins}
         elif cls in LATENTS:
             out["size"] = {k: ins.get(k) for k in ("width", "height", "batch_size") if k in ins}

@@ -7,7 +7,7 @@ import re
 from .. import node_catalog
 
 
-SAMPLERS = ("KSampler", "KSamplerAdvanced")
+SAMPLERS = ("KSampler", "KSamplerAdvanced", "SamplerCustom", "SamplerCustomAdvanced")
 TEXT_ENCODERS = ("CLIPTextEncode", "CLIPTextEncodeSDXL", "BNK_CLIPTextEncodeAdvanced")
 LATENTS = ("EmptyLatentImage", "EmptySD3LatentImage", "EmptyFlux2LatentImage")
 LORA_LOADERS = ("Lora Loader (LoraManager)", "LoraLoader", "LoraLoaderModelOnly")
@@ -166,6 +166,44 @@ def prompt_priority(title: str) -> int:
         return 0
     return 1
 
+def _branches(node):
+    """Skip only branches whose selection is a literal; keep runtime decisions intact."""
+    inputs = node.get('inputs') or {}
+    cls = node.get('class_type')
+    if cls == 'ComfySwitchNode' and type(inputs.get('switch')) is bool:
+        key = 'on_true' if inputs['switch'] else 'on_false'
+        if key in inputs:
+            return [inputs[key]]
+    if cls == 'easy anythingIndexSwitch' and type(inputs.get('index')) is int:
+        for fmt in ('value{}', 'input{}', 'input_{}'):
+            key = fmt.format(inputs['index'])
+            if key in inputs:
+                return [inputs[key]]
+    if cls == 'Any Switch (rgthree)':
+        for k in sorted(inputs):
+            if k.startswith('any_') and inputs[k] is not None:
+                return [inputs[k]]
+    return inputs.values()
+
+
+def _ordered_nodes(graph):
+    """Iterative postorder keeps upstream samplers first, even with shared inputs or cycles."""
+    roots = [k for k, n in graph.items() if node_catalog.is_output_node(n.get('class_type', ''))]
+    stack = [(nid, False) for nid in reversed(roots or list(graph))]
+    seen, order = set(), []
+    while stack:
+        nid, done = stack.pop()
+        if done:
+            order.append((nid, graph[nid]))
+        elif nid not in seen:
+            seen.add(nid)
+            stack.append((nid, True))
+            links = [str(v[0]) for v in _branches(graph[nid]) if isinstance(v, list) and len(v) == 2
+                     and type(v[1]) is int and str(v[0]) in graph]
+            stack.extend((k, False) for k in reversed(links))
+    return order
+
+
 def auto_fields(graph: dict, lora_loader: str | None = None) -> dict:
     """从 graph 推断可调参数（采样器 / 提示词 / 尺寸 / LoRA / 模型）。"""
     fields: list[dict] = []
@@ -176,22 +214,35 @@ def auto_fields(graph: dict, lora_loader: str | None = None) -> dict:
         f.update(extra)
         fields.append(f)
 
-    sampler = next(((nid, n) for nid, n in graph.items() if n.get("class_type") in SAMPLERS), None)
-    if sampler:
-        nid, node = sampler
+    ordered = _ordered_nodes(graph)
+    samplers = [(nid,n) for nid,n in ordered if n.get('class_type') in SAMPLERS]
+    for index, (nid, node) in enumerate(samplers, 1):
         ins = node.get("inputs") or {}
+        suffix = '' if index == 1 else f'_{index}'
+        group = {}
+        if len(samplers) > 1:
+            group = dict(section=f'K{index} · {node["class_type"]} #{nid}', sampler_index=index)
         for key, label, typ, extra in (
-            ("steps", "步数", "int", {"min": 1, "max": 100}),
-            ("cfg", "CFG", "float", {"min": 0.5, "max": 20, "step": 0.1}),
+            ("steps", "步数", "int", {"min": 0, "max": 100}),
+            ("cfg", "CFG", "float", {"min": 0, "step": 0.1}),
             ("seed", "随机种子", "seed", {}),
             ("sampler", "采样器", "select", {"lookup": [str(nid), "sampler_name"]}),
             ("scheduler", "调度器", "select", {"lookup": [str(nid), "scheduler"]}),
+            ("denoise", "降噪强度", "float", {"min": 0, "max": 1, "step": 0.01}),
+            ("start_at_step", "起始步", "int", {"min": 0}),
+            ("end_at_step", "结束步", "int", {"min": 0}),
         ):
-            inp = "seed" if key == "seed" else ("sampler_name" if key == "sampler" else ("scheduler" if key == "scheduler" else key))
-            if inp in ins and inp not in _linked_inputs(node):
-                add(key, label, nid, inp, typ, **extra)
+            inp = 'sampler_name' if key == 'sampler' else key
+            if key == 'denoise' and len(samplers)==1 and node['class_type']=='KSampler':
+                continue  # Preserve the single-sampler field contract for existing remaps.
+            if key == 'seed' and 'noise_seed' in ins:
+                inp = 'noise_seed'
+            if isinstance(ins.get(inp), (str, int, float)) and type(ins[inp]) is not bool:
+                add(key+suffix, label, nid, inp, typ, **extra, **group)
 
-    sources = prompt_sources(graph, notes)
+    # Keep original ordering for prompt slots, but avoid selecting a disconnected sampler's text.
+    live = {nid for nid, _ in ordered}
+    sources = prompt_sources({nid:n for nid,n in graph.items() if nid in live}, notes)
     used = set()
     for side, label in (("positive", "正向提示词"), ("negative", "反向提示词")):
         ranked = sorted(sources[side].items(), key=lambda item: prompt_priority(item[1]))
@@ -209,9 +260,11 @@ def auto_fields(graph: dict, lora_loader: str | None = None) -> dict:
     if not sources["positive"]:
         notes.append("未找到连接到采样器的正向文本源，可在字段映射中指定 prompt_slot")
 
-    latent = next(((nid, n) for nid, n in graph.items() if n.get("class_type") in LATENTS), None)
-    if latent:
-        nid, node = latent
+    latents = [(nid, n) for nid,n in ordered if n.get("class_type") in LATENTS]
+    used_dimensions = set()
+    for index, (nid, node) in enumerate(latents, 1):
+        suffix = '' if index == 1 else f'_{index}'
+        group = dict(section=f'尺寸 {index} · #{nid}') if len(latents)>1 else {}
         ins = node.get("inputs") or {}
         linked = _linked_inputs(node)
         size_handled = False
@@ -227,8 +280,9 @@ def auto_fields(graph: dict, lora_loader: str | None = None) -> dict:
             slinked = _linked_inputs(src)
             src_id = str(val[0])
             for fin, ftyp in rfields.items():
-                if fin not in sin or fin in slinked:
+                if fin not in sin or fin in slinked or (src_id,fin) in used_dimensions:
                     continue
+                used_dimensions.add((src_id,fin))
                 extra = {}
                 if ftyp == "select":
                     extra = {"lookup": [src_id, fin]}
@@ -236,17 +290,17 @@ def auto_fields(graph: dict, lora_loader: str | None = None) -> dict:
                     extra = {"min": 0.1, "max": 16, "step": 0.1}
                 elif ftyp == "int":
                     extra = {"min": 8, "max": 128, "step": 4 if fin == "multiple" else 1}
-                add(fin, {"aspect_ratio": "画幅比例", "megapixels": "百万像素", "multiple": "尺寸倍数"}.get(fin, fin),
-                    src_id, fin, ftyp, default=sin[fin], **extra)
+                add(fin+suffix, {"aspect_ratio": "画幅比例", "megapixels": "百万像素", "multiple": "尺寸倍数"}.get(fin, fin),
+                    src_id, fin, ftyp, default=sin[fin], **extra, **group)
             size_handled = True
             break
         if not size_handled:
             for key, label in (("width", "宽"), ("height", "高")):
                 inp = key
                 if inp in ins and inp not in linked:
-                    add(key, label, nid, inp, "int", min=64, max=2048, step=16)
+                    add(key+suffix, label, nid, inp, "int", min=64, max=2048, step=16, **group)
         if "batch_size" in ins and "batch_size" not in linked:
-            add("batch", "每批张数", nid, "batch_size", "int", min=1, max=16, step=1)
+            add("batch"+suffix, "每批张数", nid, "batch_size", "int", min=1, max=16, step=1, **group)
 
     candidates = [(nid, node) for nid, node in graph.items()
                   if node.get("class_type") in LORA_LOADERS or

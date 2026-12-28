@@ -46,6 +46,9 @@ def api_workflows(web, q):
             classes: list[str] = []
             for f in d["fields"]:
                 lk = f.get("lookup")
+                if not lk and f.get("sampler_index") and f.get("type") in ("int", "float") and f.get("input") in (
+                        "steps", "cfg", "denoise", "start_at_step", "end_at_step"):
+                    lk = (f.get("node"), f["input"])
                 if not lk:
                     continue
                 node = graph.get(str(lk[0])) or {}
@@ -68,6 +71,19 @@ def api_workflows(web, q):
                         lambda: ComfyClient(timeout=web.timeout).object_info_for(classes)
                     )
                     for f, cls, field in wants:
+                        if f.get('type') in ('int','float') and not f.get('lookup'):
+                            inputs = (cache.get(cls) or {}).get('input', {})
+                            decl = (inputs.get('required') or {}).get(field) or (inputs.get('optional') or {}).get(field)
+                            if isinstance(decl, list) and len(decl)>1 and isinstance(decl[1],dict):
+                                # The workflow's own bounds still apply during submission.
+                                for k, combine in (('min', max), ('max', min)):
+                                    bound = decl[1].get(k)
+                                    if type(bound) in (int,float):
+                                        f[k] = combine(bound, f[k]) if type(f.get(k)) in (int,float) else bound
+                                step = decl[1].get('step')
+                                if type(step) in (int,float) and step>0:
+                                    f['step'] = step
+                            continue
                         opts = list_options(cache, cls, field)
                         if opts:
                             f["options"] = opts

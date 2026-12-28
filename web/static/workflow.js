@@ -153,7 +153,12 @@ function makeParamField(f, d){
   }
   // 描述文件里的 hint 直接显示在控件下面，否则只有 agent 读得到，人用面板时全靠猜
   if(f.hint) wrap.insertAdjacentHTML('beforeend', `<div class="hint">${esc(f.hint)}</div>`);
-  wrap.querySelector('[data-k]').setAttribute('aria-label',f.label||f.key);
+  const control=wrap.querySelector('[data-k]');
+  control.setAttribute('aria-label',f.label||f.key);
+  if(f.sampler_index&&f.default_source==='graph'){
+    control.dataset.samplerDefault=String(val);
+    if(control.options&&control.value!==String(val))control.add(new Option(String(val),String(val),true,true));
+  }
   return wrap;
 }
 
@@ -173,14 +178,29 @@ function renderParams(d){
   const normal=fields.filter(f=>f.key!==d.prompt_slot && f.key!=='negative' && !f.advanced && !isPart(f));
   const advanced=fields.filter(f=>f.key!==d.prompt_slot && f.key!=='negative' && f.advanced);
   let curSec=null, group=null;
+  const samplerGroups=[];
   for(const f of normal){
     const sec=f.section||'';
     if(!group || sec!==curSec){
       curSec=sec; group=document.createElement('div'); group.className='fsecGroup';
+      if(f.sampler_index)samplerGroups.push({group,f});
       if(sec){ const h=document.createElement('div'); h.className='fsec'; h.textContent=sec; group.appendChild(h); }
       host.appendChild(group);
     }
     group.appendChild(makeParamField(f, d));
+  }
+  if(samplerGroups.length>1){
+    const bar=document.createElement('div');bar.className='row wide samplerTabs';
+    for(const {group,f} of samplerGroups){
+      const b=document.createElement('button'); b.type='button';b.textContent='K'+f.sampler_index+' · #'+f.node;
+      b.title=f.section;
+      b.onclick=()=>{
+        for(const x of samplerGroups)x.group.classList.toggle('inactiveSampler',x.group!==group);
+        for(const item of bar.children)item.setAttribute('aria-pressed',String(item===b));
+      };
+      bar.append(b);
+    }
+    samplerGroups[0].group.before(bar);bar.firstElementChild.click();
   }
   if(advanced.length){
     const det=document.createElement('details'); det.className='fadv';
@@ -265,6 +285,8 @@ function collectParams(){
     if(el.hidden) return;
     if(el.closest && el.closest('[hidden]')) return;
     const k=el.dataset.k;
+    if(el.dataset.samplerDefault!==undefined&&el.value===el.dataset.samplerDefault&&
+       !(el.dataset.seed!==undefined&&$('#seedPlan').value!=='fixed'))return;
     let v=el.type==='checkbox' ? el.checked : el.value;
     if(el.dataset.bool==='1' && v!=='') v = String(v)==='true';
     else if((el.type==='number' || el.dataset.numeric==='1') && v!=='') v = Number(v);

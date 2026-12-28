@@ -301,6 +301,37 @@ class SetupFlowTests(unittest.TestCase):
         self.assertEqual(list_options(info, 'Node', 'c'), ['z'])
         self.assertEqual(list_options(info, 'Node', 'missing'), [])
 
+    def test_sampler_order_active_branch_and_literal_targets(self):
+        def node(kind, **inputs):
+            return dict(class_type=kind, inputs=inputs)
+        graph = {'end':node('SaveImage',images=['switch',0]),
+                 'switch':node('ComfySwitchNode', switch=False, on_true=['unused',0], on_false=['second',0]),
+                 'unused':node('KSampler',seed=12),
+                 'second':node('KSamplerAdvanced',noise_seed=9,cfg=0,steps=['steps',0],latent_image=['first',0]),
+                 'first':node('KSampler',seed=3,steps=15,cfg=4,denoise=.7,latent_image=['latent',0]),
+                 'latent':node('EmptyLatentImage',width=800,height=640)}
+        auto=setup.auto_fields(graph)
+        fields={f['key']:f for f in auto['fields']}
+        self.assertEqual(fields['seed']['node'],'first')
+        self.assertEqual(fields['seed_2']['input'],'noise_seed')
+        self.assertNotIn('steps_2',fields)
+        self.assertNotIn('seed_3',fields)
+        self.assertEqual(fields['width']['node'],'latent')
+        changed=registry.apply_values(graph,auto,dict(seed_2='11',cfg_2=0))
+        self.assertEqual(changed['second']['inputs']['noise_seed'],11)
+        self.assertEqual(graph['first'],changed['first'])
+        self.assertEqual(changed['second']['inputs']['steps'],['steps',0])
+
+    def test_custom_sampler_and_two_latents(self):
+        graph={'1':dict(class_type='SamplerCustom',inputs=dict(noise_seed=4,steps=5,cfg=0)),
+               '2':dict(class_type='SamplerCustomAdvanced',inputs=dict(noise=['3',0],denoise=.2)),
+               'a':dict(class_type='EmptyLatentImage',inputs=dict(width=512,height=768)),
+               'b':dict(class_type='EmptySD3LatentImage',inputs=dict(width=1024,height=1024))}
+        fields={f['key']:f for f in setup.auto_fields(graph)['fields']}
+        self.assertEqual(fields['seed']['input'],'noise_seed')
+        self.assertEqual(fields['denoise_2']['node'],'2')
+        self.assertEqual(fields['height_2']['node'],'b')
+
     def test_scan_registered_matches_custom_id_by_source_path(self):
         comfy = self.base / 'ComfyUI'
         (comfy / 'comfy').mkdir(parents=True)

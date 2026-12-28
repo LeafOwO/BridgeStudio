@@ -673,7 +673,7 @@ def describe(spec: dict, full: bool = True) -> dict:
                 if k in ("key", "label", "type", "node", "input", "min", "max", "step",
                          "options", "choices", "lookup", "hint", "default", "variants",
                          "targets", "virtual", "section", "hidden", "advanced",
-                         "variant_defaults")
+                         "variant_defaults", "sampler_index")
             }
             fg, fvid, node_id, inp_name = _graph_for(f)
             resolved = dict(f)

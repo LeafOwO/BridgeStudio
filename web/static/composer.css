@@ -141,3 +141,5 @@
 #componentRows label {display:block;margin:14px 0;color:var(--dim);font-size:13px}
 #componentRows select {display:block;width:100%;margin:5px 0}
 #componentDialog .row {justify-content:flex-end}
+#params .fsecGroup.inactiveSampler {display:none}
+#params .samplerTabs {display:flex;flex-wrap:wrap;grid-column:1/-1}
