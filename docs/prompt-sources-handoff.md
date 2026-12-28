@@ -1,4 +1,48 @@
-# 提示词来源接入交接 · 第一期
+# 提示词工作台 3.0 · 第二期交接
+
+[PR #12](https://github.com/LeafOwO/BridgeStudio/pull/12) 在同一分支 `codex/prompt-sources-preview` 延续第一期 4f6f179。接手前检查 PR 是否已合并、分支最新 SHA 和本地修改。未合并时，在另一终端新建独立副本即可继续。
+
+```powershell
+git clone --branch codex/prompt-sources-preview https://github.com/LeafOwO/BridgeStudio.git BridgeStudio-prompt
+Set-Location BridgeStudio-prompt
+git status -sb
+git log -2 --oneline
+```
+
+如已合并，请从最新 main 建新分支。不要覆盖另一终端的提交。交接文件留在 Git 仓库，离线包的操作说明在[功能速查](features.md)和根目录 HTML 手册。
+
+## 本期结果
+
+- 「素材 → 提示词工作台 → 智能搭配」。沿用 extractor ID、数据根、原有设置、历史、标签库调用与 CLI，不做迁移。三栏弹窗在窄屏自动堆叠。创作中心保持快速追加入口。
+- [插件入口](../plugins/extractor/plugin.py) 和 [工作台界面](../plugins/extractor/static/app.js) 保留旧统一索引组合。新增本地池与可选衣橱两种来源，单抽无需工作流，支持追加到已有草稿，保存仍需用户操作。工作流默认画风不强制依赖 intake。需要混搭时从统一索引选择画风。
+- [mix.py](../plugins/extractor/mix.py) 新增本机管理员专用 POST /api/extractor/v1/mix/draw-preview 和 draw-submit。未注册为新网关能力。仅供同源本机浏览器，不接受前端提供的上游 URL 或生成正文。请求示例见下。旧的 mix/preview、mix/submit 仍用于统一索引，凭据不可串用。
+
+```json
+{"workflow":"anima","source":"wardrobe","count":3,"seed":"42","no_style":true,"unique":true}
+```
+
+本地池用 source=pool 并加 pool 字段。预览返回 jobs 与一次性 preview_id。提交仅传 preview_id 和 confirm=true，需用户确认。抽取种子与采样种子独立。选去重时跳过合并画风前正文相同的条目，尝试次数和时间有限，未抽满时整批拒绝。预览阶段不会排队。
+
+- 抽取正文和来源保存在进程内，最多保留 16 批生成预览，每批抽词 JSON 上限 1 MiB，15 分钟过期。提交复用原抽取结果，复算画风与工作流，检查摘要与活动实例，再走原有整批预检和逐项排队。历史仍记录已尝试的任务与预检失败项。中途失败应先核对队列，没有自动重试或持久化待提交任务。
+- 兼容范围仅包含 V6 SFW 抽取，禁用自动选角和场景。插件不捆绑外部代码与数据。专用适配器发行及缓存授权仍待核实。
+
+## 测试与未测范围
+
+- Windows、Python 3.14、Node 24 标准套件通过 991 项 Python、250 项 JavaScript 和 73 项语法检查。新增的 7 项批量测试在 [test_mix.py](../tests/test_mix.py)，运行 `python -I -B -X utf8 tests/test_mix.py`。全量命令见下方第一期复核。
+- 隔离 Chrome + 真实 Bridge HTTP + 合成衣橱响应，验证了种子 42、单抽追加草稿、内置 anima 工作流 3 项预览、修改参数后禁止提交。桌面 1440×920，手机宽度 390 未见横向溢出。未连接用户实例或真实 V6 服务，没有实际入队或 GPU 验证。
+- 回滚第二期可以撤销本次提交，保留第一期服务和创作中心入口。新历史字段对旧记录是可选的。无需删除用户文件。
+
+## 下一终端建议
+
+1. 在独立环境做真实 V6、缺失节点、空画风库和多浏览器验证。扩展来源发现，统一创作中心与工作台的来源选择器。处理 prompt 插件被禁用时的提示。
+2. 下一功能优先只读角色、作品与场景目录，懒加载缩略图。先核对 contract、roll-options 和多角色值分隔规则。切勿为逐任务搭配修改上游全局服装开关。
+3. 再做局部重抽、字段锁定、自研来源与批次持久化恢复。重跑要沿用已确认正文和参数，避免重复排队。角色、服装、场景图鉴及独立引擎均未在本期实现。
+
+---
+
+
+
+# 附录 · 第一期历史记录（后续进展见上文）
 
 基于 BridgeStudio 0.21.8 的 368d1719db86。先复用现有 prompt 插件完成单次预览，后续可接独立自研来源。本文供接手开发者查阅，不进便携包。用户操作见[创作中心说明](../plugins/creative_studio/README.md)。
 
@@ -36,7 +80,7 @@ python -I -B -X utf8 tests/run_release.py
 
 回退时撤销本期提交，重启并刷新页面。已追加内容是普通文稿段落，可手动删除。不要清空资料库或用户配置。
 
-## 下一期建议顺序
+## 第一期结束时的建议
 
 1. 在隔离实例验证真实 V6 安装与缺失两种状态。浏览器检查预览、取消、换页、防重复插入和原稿保留。确认服务不可用仍能抽本地池。将 sources 扩展为来源描述列表，让前端按可用性展示提示，避免为每个新来源硬编码界面。
 2. 在 [batch.build_jobs](../py/agentbridge/services/batch.py) 之前增加显式来源的批量预览。先生成去重的 picks，数量不足时提示用户。按批次和序号保存最终正文、哈希、版本、抽词种子和生效配置，再由用户确认入队。build_jobs 只复制固定字段，注意快照的保存与恢复。重跑用已确认正文，禁止再次抽词。

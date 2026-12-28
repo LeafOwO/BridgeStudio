@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="referrer" content="no-referrer">
-<title>提示词提取</title>
+<title>提示词工作台</title>
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="/plugin/annotations/annotations.css">
 </head>
@@ -16,13 +16,13 @@
   <header class="topbar">
     <div class="brand">
       <span id="connDot" class="dot" aria-hidden="true"></span>
-      <h1>提示词提取</h1>
+      <h1>提示词工作台</h1>
     </div>
     <div class="topactions">
       <span id="modeBadge" class="badge" title="运行模式">连接中</span>
       <span id="comfyBadge" class="badge badge-quiet" title="ComfyUI 状态">ComfyUI ?</span>
       <button type="button" class="btn" data-act="toggle-compose" id="btnCompose">新增</button>
-      <button type="button" class="btn btn-primary" hidden id="mixOpen">随机跑图</button>
+      <button type="button" class="btn btn-primary" hidden id="mixOpen">智能搭配</button>
       <button type="button" class="btn" data-act="open-history">历史</button>
       <button type="button" class="btn" data-act="open-settings">设置</button>
     </div>
@@ -100,31 +100,51 @@
 </div>
 
 <dialog id="mixBox" aria-labelledby="mixTitle">
-  <form method="dialog" class="rowline"><h2 id="mixTitle">随机跑图</h2><button class="btn">关闭</button></form>
-  <p class="hint">从统一资源库抽取，每批最多 50 张。预览不查上游；确认后核验整批节点、模型和 LoRA，全部通过才开始排队。</p>
-  <form id="mixForm">
-    <label>工作流<select id="mixWf" required></select></label>
-    <div class="mix-grid">
-      <label>提示词来源<select id="mixPrompt"></select></label><label>画风来源<select id="mixStyle"></select></label>
-      <label>提示词标签<input id="mixPt" placeholder="不限"></label><label>画风标签<input id="mixSt" placeholder="不限"></label>
-      <label>张数<input id="mixCount" type="number" min="1" max="50" required value="1"></label>
+  <form method="dialog" class="rowline"><h2 id="mixTitle">智能搭配</h2><button class="btn">关闭</button></form>
+  <div class="mix-workbench">
+    <form id="mixForm">
+      <h3>搭配设置</h3>
+      <label>提示词来源<select id="mixProvider">
+        <option value="index">统一资源库</option>
+        <option value="pool">本地提示词池</option>
+        <option value="wardrobe">Anima 衣橱 V6</option>
+      </select></label>
+      <div id="mixIndex">
+        <label>提示词库<select id="mixPrompt"></select></label>
+        <label>提示词标签<input id="mixPt" placeholder="不限"></label>
+      </div>
+      <label id="mixPoolRow" hidden>本地池<select id="mixPool"></select></label>
+      <p class="hint" id="mixHelp"></p>
       <label>组合种子<input id="mixSeed" placeholder="留空自动生成"></label>
-    </div>
-    <label><input type="checkbox" id="mixUnique" checked> 本批组合不重复</label>
-    <label><input type="checkbox" id="mixText" checked> 合并画风正向文字（取消后仅用画风 LoRA、负向和参数）</label>
-    <div class="rowline"><button id="mixPreview" type="submit" class="btn">预览组合</button>
-    <button id="mixSubmit" type="button" class="btn btn-primary" disabled>确认提交</button></div>
-  </form>
-  <p id="mixStatus" role="status"></p><div id="mixJobs"></div>
-  <section class="mix-history" aria-labelledby="mixHistoryTitle">
-    <div class="rowline">
-      <h3 id="mixHistoryTitle">随机批次历史</h3>
-      <button type="button" class="btn" id="mixRefresh">刷新历史</button>
-    </div>
-    <p class="hint">仅管理员可见。确认后记录来源、提示词和参数；已排队不代表出图成功。</p>
-    <p id="mixHistoryStatus" role="status" class="hint"></p>
-    <div id="mixHistory"></div>
-  </section>
+      <button id="mixSingle" type="button" class="btn" hidden>仅抽一条提示词</button>
+      <h3 class="mix-section">批量跑图</h3>
+      <label>工作流<select id="mixWf" required></select></label>
+      <label>画风来源<select id="mixStyle"></select></label>
+      <div id="mixStyleFields">
+        <label>画风标签<input id="mixSt" placeholder="不限"></label>
+        <label><input type="checkbox" id="mixText" checked> 合并画风正向文字</label>
+      </div>
+      <label>张数（1–50）<input id="mixCount" type="number" min="1" max="50" required value="1"></label>
+      <label><input type="checkbox" id="mixUnique" checked> <span id="mixUniqueLabel">本批组合不重复</span></label>
+      <button id="mixPreview" type="submit" class="btn btn-primary">预览组合</button>
+    </form>
+    <section class="mix-results">
+      <div class="rowline"><h3>本次预览</h3>
+        <button id="mixSubmit" type="button" class="btn btn-primary" disabled>确认提交</button>
+      </div>
+      <p id="mixStatus" role="status"></p>
+      <div id="mixJobs"></div>
+    </section>
+    <section class="mix-history" aria-labelledby="mixHistoryTitle">
+      <div class="rowline">
+        <h3 id="mixHistoryTitle">批次历史</h3>
+        <button type="button" class="btn" id="mixRefresh">刷新</button>
+      </div>
+      <p class="hint">仅管理员可见。已排队不代表出图成功。</p>
+      <p id="mixHistoryStatus" role="status" class="hint"></p>
+      <div id="mixHistory"></div>
+    </section>
+  </div>
 </dialog>
 <div id="drawerMask" class="drawer-mask" hidden></div>
 

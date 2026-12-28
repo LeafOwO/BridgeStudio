@@ -99,7 +99,7 @@ Bridge Studio 是一个**本地优先（local-first）**的工作台：浏览器
 - **图库查看器（`viewer`）**：拖入图片查看原图与六分类元数据，一键复制字段、快捷入库（可选目标库）、推送节点、导入导出；换图后重新扫描，不沿用旧结果。
 - **画风档案库（`intake`）**：解析图片元数据并做多库分类、自定义库增删改、默认库、跨库去重、预览与提示词补录；统一资源按内容 SHA-256 识别，分别管理集合引用、索引、缩略图与兼容 JSON/Markdown 导出，支持推到 ComfyUI 节点、从画风档案一键生成工作流配方及独立服务运行。
 - **画师与图鉴（`tag_library`）**：标签库三栏分类检索、画师前缀与校对状态、本地词库导入，并可按需从 Hugging Face 合并约 30 MiB 的 Anima 社区英文标签（固定修订校验，**可能含成人标签**；本地译文与衣橱预设独立不受影响）。
-- **抽取器终端（`extractor`）**：提示词库多库浏览与抽取（可选一个或多个库），自动扫描 `intake` 已选库目录；支持导入、槽位渲染与统一提交。
+- **提示词工作台（原抽取器，`extractor`）**：提示词库多库浏览与抽取（可选一个或多个库），自动扫描 `intake` 已选库目录；支持导入、槽位渲染、智能搭配与批量确认。
 - **收藏与标记（`annotations`）**：跨库收藏、颜色、标签、备注、文案翻译与定位；来源插件自己的收藏保持不变；翻译属于外发能力，需要明确确认。
 - **Civitai 中心（`civitai_hub`）**：检索图片/模型、查看提示词与参数、模型候选、工作流预览与生成映射；归库、生成、每日账号操作均需明确确认；镜像站点可选，仅在本机管理员界面配置账号并按需选择代理，密钥用当前 Windows 用户 DPAPI 保护。
 - **群聊采集器 · 独立版（`qqcollect`，试验版）**：试验版；本机 QCE/OneBot 只读增量采集带生成元数据的群图（ComfyUI / A1111 / NovelAI V4–V5）与提示词/工作流候选，支持批量入库、收藏镜像、一键跑图、按 QQ 黑名单/特别关心与 NapCat 群文件扫描下载；状态在 `.state/qqcollect/`，仅本机管理员可用。
@@ -243,7 +243,7 @@ python -m venv .venv
 | [`agent_gateway`](plugins/agent_gateway/manifest.json) | Agent 命令入口 | 1.0.0 | bin/agent.cmd · 一次 JSON / 标准流 JSONL，不启动网络服务 |
 | [`annotations`](plugins/annotations/manifest.json) | 收藏与标记 | 1.1.0 | 跨库标记、收藏、定位与按需翻译；原生收藏仍由来源管理。 |
 | [`civitai_hub`](plugins/civitai_hub/README.md) | Civitai 中心 | 1.0.0 | Civitai 图片提示词、模型候选、工作流预览和明确确认联动 |
-| [`extractor`](plugins/extractor/manifest.json) | 抽取器终端 | 2.5.0 | 提示词库多库浏览/抽取（可选一个或多个库），自动扫描 intake 已选库目录；导入/槽位渲染/统一提交 |
+| [`extractor`](plugins/extractor/manifest.json) | 提示词工作台 | 3.0.0 | 多库抽取、本地池与可选衣橱 V6、画风搭配、批量预览与确认提交 |
 | [`gallery`](plugins/gallery/manifest.json) | 图库 | 2.1.0 | 多目录图片与视频、生成参数、提示词补录、检索、收藏和回收恢复 |
 | [`hello`](plugins/hello/README.md) | Hello 示例插件 | 1.0.0 | 演示插件四件套：CLI 命令 / Web 路由 / 静态资源 / 持久化存储。删掉这个目录不影响框架。 |
 | [`image`](plugins/image/manifest.json) | 图片素材 | 1.1.0 | 上传本地图片到 ComfyUI 的 input 目录（img2img / inpaint / 参考图） |

@@ -857,7 +857,7 @@ def setup(ctx) -> None:
     ctx.register_panel(
         {
             "id": "extractor",
-            "title": "抽取器",
+            "title": "提示词工作台",
             "icon": "✂",
             "url": "/plugin/extractor/",
             "order": 20,

@@ -153,6 +153,99 @@ class MixTests(unittest.TestCase):
         with self.assertRaisesRegex(self.error, '过期'):
             self.send(batch)
 
+    def draw_preview(self, **opts):
+        return self.call('extractor/v1/mix/draw-preview', dict(
+            self.options, **{'source': 'wardrobe', 'seed': '0', **opts}))
+
+    def draw_send(self, batch, **opts):
+        return self.call('extractor/v1/mix/draw-submit',
+                         {'preview_id': batch['preview_id'], 'confirm': True, **opts})
+
+    @staticmethod
+    def draw_item(body):
+        return dict(body, text='sky ' + str(body['seed']), summary='蓝天', version='6.1.0', real_level=0)
+
+    def test_generated_preview_freezes_draws_and_retains_preflight(self):
+        with patch.object(self.mix.prompt_sources, 'preview', side_effect=self.draw_item) as draw:
+            batch = self.draw_preview()
+            self.assertEqual([j['positive'] for j in batch['jobs']], ['sky 0, watercolor', 'sky 1, watercolor'])
+            self.assertEqual([j['sources']['prompt']['seed'] for j in batch['jobs']], [0, 1])
+            self.new_client.assert_not_called()
+            with self.assertRaises(self.error):
+                self.send(batch)
+            with self.assertRaises(self.error):
+                self.draw_send(batch, confirm=False)
+            batch['jobs'][0]['params']['caption'] = 'changed'
+            result = self.draw_send(batch)
+            self.assertEqual(result['queued'], 2)
+            self.assertEqual(result['items'][0]['params']['caption'], 'sky 0, watercolor')
+            self.assertEqual(draw.call_count, 2)
+            self.assertEqual(self.history()[0]['sources']['prompt']['version'], '6.1.0')
+            with self.assertRaisesRegex(self.error, '过期'):
+                self.draw_send(batch)
+
+    def test_generated_instance_switch_and_wrong_route(self):
+        batch = self.preview()
+        with self.assertRaisesRegex(self.error, '来源不同'):
+            self.draw_send(batch)
+        with patch.object(self.mix.prompt_sources, 'preview', side_effect=self.draw_item):
+            batch = self.draw_preview()
+        with patch.object(self.mix, '_target', return_value=('other', None)):
+            with self.assertRaisesRegex(self.error, '实例已切换'):
+                self.draw_send(batch)
+        self.new_client.assert_not_called()
+
+    def test_generated_missing_lora_stops_entire_batch(self):
+        with patch.object(self.mix.prompt_sources, 'preview', side_effect=self.draw_item):
+            batch = self.draw_preview()
+        self.loras.clear()
+        with self.assertRaises(self.error) as err:
+            self.draw_send(batch)
+        self.assertEqual(err.exception.data['queued'], 0)
+        self.client.submit.assert_not_called()
+        row, = self.history(batch=batch['preview_id'])
+        self.assertEqual(row['positive'], 'sky 0, watercolor')
+
+    def test_generated_style_change_invalidates_preview(self):
+        with patch.object(self.mix.prompt_sources, 'preview', side_effect=self.draw_item):
+            batch = self.draw_preview()
+        self.records[batch['jobs'][0]['style_asset']]['style']['positive'] = 'new'
+        with self.assertRaisesRegex(self.error, '变化'):
+            self.draw_send(batch)
+        self.new_client.assert_not_called()
+
+    def test_generated_no_style_without_intake(self):
+        with patch.object(self.mix.prompt_sources, 'preview', side_effect=self.draw_item) as draw:
+            batch = self.draw_preview(source='pool', pool='demo', no_style=True)
+        self.assertEqual(draw.call_args.args[0]['pool'], 'demo')
+        self.assertEqual(batch['jobs'][0]['params']['caption'], 'sky 0')
+        self.assertNotIn('weights', batch['jobs'][0]['params'])
+        self.assertIsNone(batch['jobs'][0]['style_asset'])
+        self.source.target._source.assert_not_called()
+        self.new_client.assert_not_called()
+
+    def test_generated_duplicates_and_bounds(self):
+        fixed = self.draw_item({'source': 'wardrobe', 'seed': 1})
+        with patch.object(self.mix.prompt_sources, 'preview', return_value=fixed) as draw:
+            for opts in ({'seed': '-1'}, {'seed': '9007199254740992'}, {'count': 51}, {'source': 'url'}):
+                with self.assertRaises(self.error):
+                    self.draw_preview(**opts)
+            draw.assert_not_called()
+            with self.assertRaisesRegex(self.error, '只抽到 1'):
+                self.draw_preview()
+            self.assertEqual(draw.call_count, 8)
+            self.assertEqual(len(self.draw_preview(unique=False)['jobs']), 2)
+        self.new_client.assert_not_called()
+
+    def test_draw_routes_are_local_only(self):
+        for path in ('draw-preview', 'draw-submit'):
+            fn = self.routes['POST', '/api/extractor/v1/mix/' + path]
+            self.assertTrue(fn.local_browser_only and fn.no_store)
+            for role, peer in [('viewer', 'localhost'), ('admin', '203.0.113.3')]:
+                with self.plugins.request_context(role, peer), self.assertRaisesRegex(self.error, '本机管理员'):
+                    fn({}, {})
+
+
     def test_offline_preview_and_text_style(self):
         self.assertEqual(self.preview()['jobs'], self.preview()['jobs'])
         for item in (self.records[2], self.records[3]):

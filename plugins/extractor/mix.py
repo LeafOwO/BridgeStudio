@@ -1,4 +1,4 @@
-"""随机组合：只从指定能力提供方读取。先预览，再由显式确认提交同一批。"""
+"""随机组合：索引资源或已冻结的本地预览。先预览，再由显式确认提交同一批。"""
 from __future__ import annotations
 
 from collections import deque
@@ -10,14 +10,29 @@ import re
 import secrets
 import threading
 import time
+from typing import NamedTuple
 
-from agentbridge import plugins, registry
+from agentbridge import config, plugins, registry
 from agentbridge.output import CliError, E_COMFY_DOWN, E_VALIDATION
-from agentbridge.services import run_api, workflow as workflows
+from agentbridge.services import prompt_sources, run_api, workflow as workflows
 
 _LIMIT = 50
 _TTL = 900
 _LORA = re.compile(r'<lora:[^<>]+>', re.I)
+
+
+class _Preview(NamedTuple):
+    expires: float
+    options: dict
+    digest: str
+    remote: str | None
+    draws: list | None
+    target: tuple | None
+
+
+def _target():
+    cfg = config.load()
+    return cfg.get('active_instance'), cfg.get('comfy_url')
 
 
 def _source(**data):
@@ -49,13 +64,18 @@ def _pool(options, role, scope=None):
     return list(dict.fromkeys(ids)), source['scope']
 
 
-def _draw(options, rng, total, label):
+def _count(options):
     raw = options.get('count', 1)
     if not isinstance(raw, (str, int)) or isinstance(raw, bool) or not re.fullmatch(r'[0-9]{1,2}', str(raw)):
         raise CliError('bad_param', f'张数应为 1–{_LIMIT}。')
     count = int(raw)
     if not 1 <= count <= _LIMIT:
         raise CliError('bad_param', f'张数应为 1–{_LIMIT}。')
+    return count
+
+
+def _draw(options, rng, total, label):
+    count = _count(options)
     if options.get('unique', True):
         if count > total:
             raise CliError('bad_param', f'只有 {total} {label}，请减少张数或允许重复。')
@@ -186,6 +206,68 @@ def _prepare(workflow, params):
     return run_api.prepare_submission(workflow, params, dry_run=True, remote=plugins.current_remote())
 
 
+def _draw_prompts(options):
+    """仅本机预览调用，确认时只读取服务端保存的结果。"""
+    count = _count(options)
+    source = options.get('source')
+    if source not in ('pool', 'wardrobe'):
+        raise CliError('bad_param', '请选择本地池或衣橱 V6。')
+    seed = options['seed']
+    if not re.fullmatch(r'[0-9]{1,16}', seed) or int(seed) > prompt_sources.MAX_SEED:
+        raise CliError('bad_param', '抽词种子应为 0 到 9007199254740991 的整数。')
+    if source == 'wardrobe' and options.get('pool'):
+        raise CliError('bad_param', '衣橱抽取不使用本地池。')
+    draws, seen = [], set()
+    # 限制重复抽取成本，特别是需要两次 HTTP 请求的衣橱。
+    deadline = time.monotonic() + 25
+    for attempt in range(count + min(3 * count, 50)):
+        if time.monotonic() > deadline:
+            raise CliError('comfy_timeout', '预览时间过长，请减少张数后重试。')
+        request = dict(source=source, seed=(int(seed) + attempt) % (prompt_sources.MAX_SEED + 1))
+        if source == 'pool':
+            request['pool'] = options.get('pool')
+        item = prompt_sources.preview(request)
+        key = _LORA.sub('', item['text']).strip(' ,，\n')
+        if options.get('unique', True) and key in seen:
+            continue
+        seen.add(key)
+        draws.append(item)
+        if len(draws) == count:
+            if len(json.dumps(draws, ensure_ascii=False).encode()) > 1024 * 1024:
+                raise CliError('bad_param', '预览正文过大，请减少张数。')
+            return draws
+    raise CliError('empty_source', f'本次只抽到 {len(draws)} 条不同正文，请减少张数或允许重复。')
+
+
+def _compose_draws(options, draws, prepared_jobs=None):
+    workflow = options['workflow']
+    spec = registry.get(workflow)
+    rng = random.Random(options['seed'])
+    styles, scope = ([], None) if options.get('no_style') else _pool(options, 'style')
+    jobs, cache = [], {}
+    for item in draws:
+        sid = rng.choice(styles) if styles else None
+        if sid is not None and sid not in cache:
+            cache[sid] = _scoped_source(scope, id=sid)
+        data = cache.get(sid, {'style': {}})
+        params = _fields(spec, {'positive': item['text']}, data['style'], rng.randrange(2**32),
+                         not styles or options.get('include_style_text', True))
+        if not styles:
+            # 保留工作流原有栈，避免空画风覆盖默认 LoRA。
+            for field in spec['fields']:
+                if field.get('type') == 'loras':
+                    params.pop(field['key'], None)
+        prepared = _prepare(workflow, params)
+        if prepared_jobs is not None:
+            prepared_jobs.append(prepared)
+        origin = dict(source=item['source'], seed=item['seed'], library=options.get('pool') or '',
+                      summary=item['summary'], version=item.get('version'), real_level=item.get('real_level'))
+        style = _origin(data, options, 'style') if styles else {'models': [], 'source': '工作流默认'}
+        jobs.append(dict(scope=scope, prompt_asset=None, style_asset=sid, sources=dict(prompt=origin, style=style),
+                         positive=params[spec['prompt_slot']], params=params, graph_hash=_digest(prepared['graph'])))
+    return dict(workflow=workflow, seed=options['seed'], jobs=jobs)
+
+
 def _compose(options, prepared_jobs=None):
     workflow = str(options.get('workflow') or '').strip()
     if not workflow:
@@ -210,7 +292,7 @@ def _compose(options, prepared_jobs=None):
             prepared_jobs.append(prepared)
         sources = dict(prompt=_origin(cache[pid], options, 'prompt'), style=_origin(cache[sid], options, 'style'))
         jobs.append(dict(scope=scope, prompt_asset=pid, style_asset=sid, sources=sources, params=params,
-                         graph_hash=_digest(prepared['graph'])))
+                         positive=params[spec['prompt_slot']], graph_hash=_digest(prepared['graph'])))
     return {'workflow': workflow, 'seed': options['seed'], 'jobs': jobs, 'combinations': total}
 
 
@@ -325,19 +407,40 @@ def register(ctx):
     guard = threading.Lock()
     history_guard = threading.Lock()
 
-    def preview(payload):
+    def preview(payload, *, generated=False):
         options = deepcopy(payload)
         options['seed'] = _seed(options)
-        result = _compose(options)
+        draws = target = None
+        if generated:
+            allowed = {'workflow', 'source', 'pool', 'count', 'seed', 'style_library', 'style_tag',
+                       'unique', 'include_style_text', 'no_style'}
+            if (options.keys() - allowed or
+                    any(type(options.get(k, False)) is not bool for k in ('unique', 'include_style_text', 'no_style')) or
+                    any(not isinstance(options.get(k, ''), str) or len(options.get(k, '')) > 512
+                        for k in ('pool', 'workflow', 'style_library', 'style_tag'))):
+                raise CliError('bad_param', '请检查搭配参数。')
+            target = _target()
+            workflow = options.get('workflow')
+            if not isinstance(workflow, str) or not workflow.strip():
+                raise CliError('bad_param', '请选择工作流。')
+            registry.get(workflow)
+            draws = _draw_prompts(options)
+            result = _compose_draws(options, draws)
+        else:
+            result = _compose(options)
         ticket = secrets.token_hex(16)
         with guard:
             now = time.monotonic()
             for key in list(pending):
-                if pending[key][0] <= now:
+                if pending[key].expires <= now:
                     pending.pop(key)
             if len(pending) >= 128:
                 pending.pop(next(iter(pending)))
-            pending[ticket] = (now + _TTL, options, _digest(result), plugins.current_remote())
+            if generated:
+                active = [k for k, v in pending.items() if v.draws is not None]
+                if len(active) >= 16:
+                    pending.pop(active[0])
+            pending[ticket] = _Preview(now + _TTL, options, _digest(result), plugins.current_remote(), draws, target)
         return dict(result, preview_id=ticket, submitted=False)
 
     def history_path():
@@ -384,18 +487,23 @@ def register(ctx):
             raise CliError('history_unavailable', '批次历史暂时不可读。') from exc
         return {'items': list(reversed(rows))}
 
-    def submit(payload):
+    def submit(payload, *, generated=False):
         if payload.get('confirm') is not True:
             raise CliError('bad_param', '请先预览并显式确认本批次。')
         ticket = str(payload.get('preview_id') or '')
         with guard:
             saved = pending.get(ticket)
-            if not saved or saved[0] <= time.monotonic() or saved[3] != plugins.current_remote():
+            if not saved or saved.expires <= time.monotonic() or saved.remote != plugins.current_remote():
                 raise CliError('stale_preview', '预览已使用或过期，请重新预览。')
+            if (saved.draws is not None) != generated:
+                raise CliError('stale_preview', '预览来源不同，请在原面板确认。')
             pending.pop(ticket)
+        if generated and saved.target != _target():
+            raise CliError('stale_preview', '当前实例已切换，请重新预览。')
         prepared = []
-        result = _compose(saved[1], prepared)
-        if _digest(result) != saved[2]:
+        result = (_compose_draws(saved.options, saved.draws, prepared) if generated
+                  else _compose(saved.options, prepared))
+        if _digest(result) != saved.digest:
             raise CliError('stale_preview', '资源或工作流已变化，请重新预览。')
         jobs = result['jobs']
         total = len(jobs)
@@ -442,6 +550,21 @@ def register(ctx):
                 raise CliError('forbidden', '只读会话不能使用生成接口。')
             return fn(body or {})
         return handler
+
+    def local_route(fn):
+        def handler(q, body):
+            if ctx.current_role() != 'admin' or not ctx.is_loopback() or not ctx.can_write():
+                raise CliError('forbidden', '智能搭配仅限本机管理员。')
+            if not isinstance(body, dict):
+                raise CliError('bad_param', '请求格式错误。')
+            return fn(body, generated=True)
+        handler.local_browser_only = True
+        handler.no_store = True
+        return handler
+
+    # 与既有离线 mix.preview 能力分离，避免远端和网关触发衣橱调用。
+    for action, fn in [('draw-preview', preview), ('draw-submit', submit)]:
+        ctx.register_route('POST', '/api/extractor/v1/mix/' + action, local_route(fn))
 
     ctx.register_route('GET', '/api/extractor/v1/mix/sources',
                        lambda: plugins.call_capability('asset.libraries', {}, plugin='intake')['result'])

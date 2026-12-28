@@ -12,6 +12,22 @@ function bindMix() {
   const msg=$('#mixStatus'), jobs=$('#mixJobs'), submit=$('#mixSubmit'), preview=$('#mixPreview');
   let ticket=null, generation=0, sending=false;
   const history=$('#mixHistory'), historyStatus=$('#mixHistoryStatus'), refresh=$('#mixRefresh');
+  function labelFor(job){
+    const origin=job.sources?.prompt;
+    const prompt=job.prompt_asset!=null?'提示词 #'+job.prompt_asset:
+      (origin?.source==='wardrobe'?'衣橱 V6':'本地池')+' · 种子 '+origin?.seed;
+    return prompt+' × '+(job.style_asset!=null?'画风 #'+job.style_asset:'工作流默认');
+  }
+  function appendDraft(box,text){
+    box.appendChild(el('pre',{class:'mix-caption',text}));
+    box.appendChild(el('button',{class:'btn',type:'button',text:'追加到新增草稿',onclick:()=>{
+      if(sending)return;
+      const draft=$('#composeText');
+      draft.value=[draft.value,text].filter(Boolean).join('\n');
+      draft.dispatchEvent(new Event('input',{bubbles:true}));
+      dialog.close();$('#composer').hidden=false;draft.focus();
+    }}));
+  }
   function details(job, title, expanded) {
     const scope=job.scope;
     const box=el('details'), summary=el('summary', {text:title});
@@ -23,10 +39,19 @@ function bindMix() {
       if (job.prompt_id) box.appendChild(el('div',{class:'mix-queued',text:'prompt_id '+job.prompt_id}));
       if (job.error || job.message) box.appendChild(el('div',{class:'mix-error',text:[job.error,job.message].filter(Boolean).join(' · ')}));
     }
+    if(job.positive){
+      const origin=job.sources?.prompt||{};
+      box.appendChild(el('div',{class:'hint',text:[origin.version&&('V'+origin.version),origin.summary].filter(Boolean).join(' · ')}));
+      appendDraft(box,job.positive);
+    }
     if (job.sources) {
       for (const [role,label] of [['prompt','提示词'],['style','画风']]) {
         const source=job.sources[role];
         if (!source) continue;
+        if(job[role+'_asset']==null) {
+          if(role==='prompt'&&source.library)box.appendChild(el('div',{class:'hint',text:'提示词池 · '+source.library}));
+          continue;
+        }
         const filters=[source.library || '全部库',source.tag && '标签 '+source.tag,source.slug,source.source];
         const meta=[(source.collections || []).join(' / '),(source.tags || []).join(' / '),(source.models || []).join(' / ')];
         box.appendChild(el('div',{class:'hint',text:label+'来源：'+filters.concat(meta).filter(Boolean).join(' · ')}));
@@ -44,13 +69,15 @@ function bindMix() {
         }});
         slot.appendChild(notes.link('定位来源',notes.destination(info)));
       }
-    } else if (notes && job.batch) {
+    } else if (notes && job.batch && !job.positive) {
       box.appendChild(el('div',{class:'hint',text:'旧批次没有索引标识，未关联当前库。'}));
     }
     if (job.workflow_models && job.workflow_models.length) {
       box.appendChild(el('div',{class:'hint',text:'工作流模型：'+job.workflow_models.join(' / ')}));
     }
-    box.appendChild(el('pre',{text:job.params ? JSON.stringify(job.params,null,2) : '旧记录未保存参数'}));
+    const params=el('pre',{text:job.params ? JSON.stringify(job.params,null,2) : '旧记录未保存参数'});
+    if(job.positive)box.appendChild(el('details',{},el('summary',{text:'工作流参数'}),params));
+    else box.appendChild(params);
     return box;
   }
   let historyRequest=0;
@@ -66,7 +93,7 @@ function bindMix() {
       for (const row of data.items) {
         const state=row.phase==='preflight' ? '预检失败 · 整批未提交' : (row.status==='queued' ? '已排队' : '提交失败');
         const position=row.total ? `${row.position}/${row.total}` : row.position;
-        const title=`${state} · 第 ${position} 项 · 提示词 #${row.prompt_asset} × 画风 #${row.style_asset}`;
+        const title=`${state} · 第 ${position} 项 · ${labelFor(row)}`;
         const box=details(row,title,false);
         if (row.status==='failed') box.className='mix-error';
         history.appendChild(box);
@@ -79,45 +106,105 @@ function bindMix() {
     } finally { if(id===historyRequest)refresh.disabled=false; }
   }
   refresh.onclick=loadBatches;
-  function reset(){generation++;ticket=null;submit.disabled=true;jobs.replaceChildren();msg.textContent='';msg.className='';}
-  form.oninput=reset;
+  const provider=$('#mixProvider'), pool=$('#mixPool'), style=$('#mixStyle'), single=$('#mixSingle');
+  const wf=$('#mixWf'), defaultStyle=new Option('保留工作流默认值','');
+  let loading=false, drawing=false, indexReady=false, session=0;
+  function reset(){
+    generation++;ticket=null;submit.disabled=true;jobs.replaceChildren();
+    msg.textContent='预览不会排队。确认后先核对整批节点、模型和 LoRA。';msg.className='';
+  }
+  function sync(){
+    const generated=provider.value!=='index', local=provider.value==='pool';
+    if(generated&&!defaultStyle.parentNode){style.prepend(defaultStyle);style.selectedIndex=0;}
+    if(!generated&&defaultStyle.parentNode)defaultStyle.remove();
+    $('#mixIndex').hidden=generated;
+    $('#mixPoolRow').hidden=!local;
+    $('#mixStyleFields').hidden=generated&&style.selectedIndex===0;
+    $('#mixUniqueLabel').textContent=generated?'抽取正文不重复':'本批组合不重复';
+    single.hidden=!generated;
+    const missing=local&&!pool.value;
+    single.disabled=loading||drawing||sending||missing;
+    preview.disabled=single.disabled||!wf.value||(!generated&&!indexReady);
+    $('#mixHelp').textContent=provider.value==='wardrobe'
+      ?'仅本机衣橱 V6。抽取时访问当前实例，请求 SFW，关闭自动选角与场景。请核对正文。'
+      :local?(missing?'没有可用的本地池，请检查提示词插件和池配置。':'本机抽取。批量从指定种子逐次递增，跳过重复项。')
+      :indexReady?'从统一资源库选择提示词和画风，预览无需连接 ComfyUI。':'统一资源库不可用，可切换至本地池或衣橱。';
+  }
+  function busy(value){
+    drawing=value;
+    for(const field of form.querySelectorAll('input,select'))field.disabled=value||sending;
+    sync();
+  }
+  form.oninput=()=>{reset();sync();};
+  form.onchange=form.oninput;
+  dialog.onclose=()=>{if(!sending){session++;reset();}};
+  const promptApi=(name,body)=>window.BridgeSDK.api('/api/prompt/v1/'+name,{method:'POST',body:JSON.stringify(body)});
   open.onclick=async()=>{
     if(sending){dialog.showModal();return;}
+    const current=++session;
     reset();dialog.showModal();loadBatches();
-    const wf=$('#mixWf');wf.replaceChildren();
-    for(const w of S.workflows) wf.add(new Option(w.name||w.id,w.id,false,w.id===S.wfId));
-    preview.disabled=true;
-    try {
-      const sources=await request('mix/sources');
-      for (const [sel,type] of [['#mixPrompt','prompt-json'],['#mixStyle','style-md']]) {
-        const node=$(sel);node.replaceChildren(new Option('全部已入库资源',''));
-        for(const lib of sources.libraries.filter(x=>x.type===type && x.enabled!==false)) node.add(new Option(lib.name,lib.id));
+    wf.replaceChildren();style.replaceChildren();pool.replaceChildren();$('#mixPrompt').replaceChildren();
+    for(const w of S.workflows)wf.add(new Option(w.name||w.id,w.id,false,w.id===S.wfId));
+    loading=true;indexReady=false;busy(false);
+    const [index,local]=await Promise.allSettled([request('mix/sources'),promptApi('sources',{})]);
+    if(current!==session)return;
+    defaultStyle.remove();
+    if(index.status==='fulfilled'&&Array.isArray(index.value?.libraries)){
+      indexReady=true;
+      for(const [node,type] of [[$('#mixPrompt'),'prompt-json'],[style,'style-md']]){
+        node.add(new Option('全部已入库资源',''));
+        for(const lib of index.value.libraries.filter(x=>x.type===type&&x.enabled!==false))
+          node.add(new Option(lib.name,lib.id));
       }
-      preview.disabled=!wf.value;
-      if(!wf.value) msg.textContent='请先在主面板导入并配置工作流。';
-    }catch(e){msg.textContent=e.message;}
+    }
+    if(local.status==='fulfilled'&&Array.isArray(local.value?.pools))for(const item of local.value.pools)pool.add(new Option(item.label,item.id));
+    loading=false;sync();
+    if(!wf.value)msg.textContent='批量跑图需要工作流。本地池和衣橱可单独抽词。';
   };
-  form.onsubmit=async e=>{
-    e.preventDefault();if(sending)return; reset();const id=generation;
-    preview.disabled=true;msg.textContent='正在生成预览，不会提交到队列…';
-    try {
-      const body={workflow:$('#mixWf').value,count:Number($('#mixCount').value),seed:$('#mixSeed').value.trim(),
-        prompt_library:$('#mixPrompt').value,style_library:$('#mixStyle').value,prompt_tag:$('#mixPt').value.trim(),
-        style_tag:$('#mixSt').value.trim(),unique:$('#mixUnique').checked,include_style_text:$('#mixText').checked};
-      const data=await request('mix/preview',{body}); if(id!==generation)return;
-      for(const [i,j] of data.jobs.entries()){
-        jobs.appendChild(details(j,`${i+1}. 提示词 #${j.prompt_asset} × 画风 #${j.style_asset}`,i===0));
+  async function draw(onlyText){
+    if(sending||drawing||loading)return;
+    reset();const id=generation, current=session;
+    const generated=provider.value!=='index', seed=$('#mixSeed').value.trim();
+    if(generated&&seed&&(!/^\d{1,16}$/.test(seed)||!Number.isSafeInteger(Number(seed)))){
+      msg.textContent='种子须为 0 到 9007199254740991 的整数，或留空。';return;
+    }
+    const source={source:provider.value};
+    if(provider.value==='pool')source.pool=pool.value;
+    busy(true);msg.textContent='正在抽取，请稍候…';
+    try{
+      if(onlyText){
+        if(seed)source.seed=Number(seed);
+        const item=await promptApi('preview',source);
+        if(id!==generation)return;
+        msg.textContent=['抽词种子 '+item.seed,item.version&&('V'+item.version),item.summary].filter(Boolean).join(' · ');
+        appendDraft(jobs,item.text);
+      }else{
+        const body={workflow:wf.value,count:Number($('#mixCount').value),seed,
+          style_library:style.value,style_tag:$('#mixSt').value.trim(),unique:$('#mixUnique').checked,
+          include_style_text:$('#mixText').checked};
+        if(generated){
+          Object.assign(body,source,{no_style:style.selectedIndex===0});
+          if(body.no_style)body.style_tag='';
+        }else Object.assign(body,{prompt_library:$('#mixPrompt').value,prompt_tag:$('#mixPt').value.trim()});
+        const data=await request(generated?'mix/draw-preview':'mix/preview',{body});
+        if(id!==generation)return;
+        for(const [i,j] of data.jobs.entries())jobs.appendChild(details(j,(i+1)+'. '+labelFor(j),i===0));
+        ticket={id:data.preview_id,generated};submit.disabled=false;
+        msg.textContent=data.jobs.length+' 张 · 组合种子 '+data.seed+' · 未提交，预览 15 分钟有效';
       }
-      ticket=data.preview_id;submit.disabled=false;msg.textContent=`${data.jobs.length} 张 · 组合种子 ${data.seed} · 尚未提交，预览 15 分钟有效`;
-    }catch(e){if(id===generation)msg.textContent=e.message;}finally{preview.disabled=false;}
-  };
+      if(window.innerWidth<=630)msg.scrollIntoView({block:'center'});
+    }catch(e){if(id===generation){msg.className='mix-error';msg.textContent=e.message;}}
+    finally{if(current===session)busy(false);}
+  }
+  single.onclick=()=>draw(true);
+  form.onsubmit=e=>{e.preventDefault();if(!preview.disabled)return draw(false);};
   submit.onclick=async()=>{
     if(!ticket||sending)return;
-    sending=true;submit.disabled=true;preview.disabled=true;const ref=ticket;ticket=null;
+    sending=true;single.disabled=true;submit.disabled=true;preview.disabled=true;const ref=ticket;ticket=null;
     for(const field of form.querySelectorAll('input,select'))field.disabled=true;
     msg.textContent='正在预检和提交，请勿重复操作…';
     try{
-      const data=await request('mix/submit',{body:{preview_id:ref,confirm:true}});
+      const data=await request(ref.generated?'mix/draw-submit':'mix/submit',{body:{preview_id:ref.id,confirm:true}});
       const failed=data.items.find(r=>r.status==='failed');
       msg.textContent=`已排队 ${data.queued}/${data.total} 张`+(failed?` · 第 ${failed.position} 项停止：${failed.message}`:'');
       if(failed)msg.className='mix-error';
@@ -126,7 +213,7 @@ function bindMix() {
       msg.className='mix-error';msg.textContent=e.message;
     }finally{
       for(const field of form.querySelectorAll('input,select'))field.disabled=false;
-      sending=false;preview.disabled=false;loadBatches();
+      sending=false;sync();loadBatches();
     }
   };
 }

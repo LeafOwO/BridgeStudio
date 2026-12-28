@@ -142,7 +142,7 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <li>群聊采集器 · AstrBot 插件版（群聊采集箱）：默认关闭。需要同机适配器和明确的群清单，只接收新事件。待审候选保存在内存里，重启前先处理需要保留的内容；支持按发送者 QQ 黑名单/特别关心过滤，收到缩略图不代表拿到了有参数的原图。见<a href="#inbox">采集箱</a>。</li>
 </ul>
 <h3 id="use-12">下次打开之前</h3>
-<p>记录正在使用的实例、工作流名称、输出位置和未完成的任务编号。关闭网页不代表独立后台已停，退出 Studio 也不等于取消 ComfyUI 已收到的任务。要换机器、升级或腾出空间，先看<a href="#care">日常维护</a>；出现异常先查<a href="#fix">按症状排障</a>。</p></section><section id="features"><a class="back" href="#home">回到首页 ↑</a><h2>35 个顶层插件速查</h2><div class="toc"><a href="#features-1">核心底座模块（15）</a><a href="#features-2">扩展工作台（20）</a></div><p>随包提供 <strong>15 个核心底座模块</strong> 与 <strong>20 个扩展工作台</strong>。部分插件没有独立按钮，实际加载结果和可用权限以当前实例为准。<code>plugins/hello</code> 是注册示例。</p>
+<p>记录正在使用的实例、工作流名称、输出位置和未完成的任务编号。关闭网页不代表独立后台已停，退出 Studio 也不等于取消 ComfyUI 已收到的任务。要换机器、升级或腾出空间，先看<a href="#care">日常维护</a>；出现异常先查<a href="#fix">按症状排障</a>。</p></section><section id="features"><a class="back" href="#home">回到首页 ↑</a><h2>35 个顶层插件速查</h2><div class="toc"><a href="#features-1">核心底座模块（15）</a><a href="#features-2">扩展工作台（20）</a><a href="#features-3">提示词工作台的智能搭配</a></div><p>随包提供 <strong>15 个核心底座模块</strong> 与 <strong>20 个扩展工作台</strong>。部分插件没有独立按钮，实际加载结果和可用权限以当前实例为准。<code>plugins/hello</code> 是注册示例。</p>
 <h3 id="features-1">核心底座模块（15）</h3>
 <table>
 <tr><th>功能</th><th>插件 ID 与版本</th><th>适合做什么</th></tr>
@@ -170,7 +170,7 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <tr><td>图库</td><td><code>gallery</code> 2.1.0</td><td>添加媒体目录、筛选图片视频、补录、回收或重抽；首页优先复用带文件树变更签名的快照。</td></tr>
 <tr><td>图库查看器</td><td><code>viewer</code> 1.5.0</td><td>临时查看、复制、回填；需要留存请转入库。</td></tr>
 <tr><td>画风档案库</td><td><code>intake</code> 1.9.0</td><td>先扫描，再选库确认；区分保存内容和集合引用，支持多库与跨库去重，可从档案生成工作流配方；元数据解析支持 ComfyUI/A1111 与 NovelAI V4–V5（含 stealth）。</td></tr>
-<tr><td>抽取器终端</td><td><code>extractor</code> 2.5.0</td><td>选择提示词库和槽位；抽取草稿不等于已提交；支持从画师与图鉴加入标签。</td></tr>
+<tr><td>提示词工作台（原抽取器）</td><td><code>extractor</code> 3.0.0</td><td>多库检索、收藏、从图鉴添加标签。进入「智能搭配」可抽词、组合画风、预览并确认批量跑图。</td></tr>
 <tr><td>画师与图鉴</td><td><code>tag_library</code> 1.0.0</td><td><a href="#tag-library">按需下载或离线合并 Anima 社区标签</a>，按类别检索和复制。衣橱预设另行导入。两种数据均不随包。</td></tr>
 <tr><td>构图预演（试验版）</td><td><code>previz</code> 1.0.0</td><td>Frustum 3D 视锥预演、MOSS 编译、姿势/视角/场景扩展库、无头渲染；外部姿势参考库仅本地登记，素材不随包。</td></tr>
 <tr><td>收藏与标记</td><td><code>annotations</code> 1.1.0</td><td>跨库查询标记；翻译正文前确认是否允许外发。</td></tr>
@@ -186,7 +186,15 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <tr><td>文件与终端</td><td><code>console</code> 1.0.0</td><td>本机管理员限定根目录浏览、纯文本编辑（乐观锁+备份）与系统终端入口。</td></tr>
 <tr><td>ComfyUI 原生界面</td><td><code>webui</code> 1.0.0</td><td>桌面版点顶栏 ComfyUI，在独立页签打开当前本机实例。自动检测就绪，返回工作台保留画布，关闭页签不停止服务。可按批次看启动日志；远程实例或网页版用浏览器打开。</td></tr>
 </table>
-<p>外装的 <a href="#inspector">ComfyUI 节点</a>和 <a href="#bot">AstrBot 适配器</a>不计入以上 35 个顶层插件，需单独安装。</p></section><section id="creative-studio"><a class="back" href="#home">回到首页 ↑</a><h2>创作中心 B+ · 本地开发版</h2><div class="toc"><a href="#creative-studio-1">一个作品的五种视图</a><a href="#creative-studio-2">随机搭配</a><a href="#creative-studio-3">写词与资料</a><a href="#creative-studio-4">本地 WD14 打标</a><a href="#creative-studio-5">AI 与隐私</a><a href="#creative-studio-6">AI 查词、问卷与选段</a><a href="#creative-studio-7">区域与分镜</a><a href="#creative-studio-8">本地 AI 网关</a></div><p>基于 Bridge Studio 0.21.8。从本机管理员面板的「创作」进入「创作中心」。首次设置可选择离线进入。无需安装 Penna。</p>
+<p>外装的 <a href="#inspector">ComfyUI 节点</a>和 <a href="#bot">AstrBot 适配器</a>不计入以上 35 个顶层插件，需单独安装。</p>
+<h3 id="features-3">提示词工作台的智能搭配</h3>
+<p>从「素材 → 提示词工作台 → 智能搭配」进入。原抽取器沿用同一插件 ID、库目录、收藏与批次历史。关闭弹窗可回到多库管理。桌面分栏显示搭配设置、本次预览和批次历史，窄屏按顺序排列。</p>
+<ul>
+<li><strong>统一资源库</strong>沿用原来的随机跑图。可按提示词库、画风库和标签筛选，勾选去重时同一提示词和画风组合只出现一次。</li>
+<li><strong>本地提示词池、Anima 衣橱 V6</strong> 供本机管理员使用。「仅抽一条提示词」无需选择工作流，点「追加到新增草稿」后可编辑，再自行保存。衣橱需另装于本机 ComfyUI，使用 SFW 档，不自动选角或场景。仅衣橱抽词会请求节点，分级和正文仍需核对。</li>
+<li><strong>批量跑图</strong>每次 1 至 50 张。池和衣橱可保留工作流默认画风，也可随机组合已入库画风。抽词种子从填写值逐次递增，留空自动生成，与采样种子独立。去重针对合并画风前的抽取正文。若不够、超时或结果过大，请减少张数或放宽去重条件。</li>
+<li><strong>确认提交</strong>前请展开预览核对正文和参数。修改设置后须重新预览。池和衣橱的正文保存在服务端临时预览中，确认时不会重新抽取。预览最多保留 15 分钟，服务重启或预览过多会提前失效。确认后先预检整批，再逐项排队。中途出现提交失败时先查批次历史和队列，以免重复提交。</li>
+</ul></section><section id="creative-studio"><a class="back" href="#home">回到首页 ↑</a><h2>创作中心 B+ · 本地开发版</h2><div class="toc"><a href="#creative-studio-1">一个作品的五种视图</a><a href="#creative-studio-2">随机搭配</a><a href="#creative-studio-3">写词与资料</a><a href="#creative-studio-4">本地 WD14 打标</a><a href="#creative-studio-5">AI 与隐私</a><a href="#creative-studio-6">AI 查词、问卷与选段</a><a href="#creative-studio-7">区域与分镜</a><a href="#creative-studio-8">本地 AI 网关</a></div><p>基于 Bridge Studio 0.21.8。从本机管理员面板的「创作」进入「创作中心」。首次设置可选择离线进入。无需安装 Penna。</p>
 <h3 id="creative-studio-1">一个作品的五种视图</h3>
 <p>写词、构图、区域、分镜、反推共用当前系列与页签。拖动左右栏边线调整宽度，双击恢复。桌面侧栏搜索工具，窄屏使用底部分组。资料库的素材列表可同时查询画风、提示词、抽取器和 LoRA 预设。</p>
 <p>「构图」直接嵌入现有预演。每页独立保存镜头和场景，切页后恢复。点「提取镜头」把描述追加为新段落，点「转区域」把投影框带回同一页，保留手工画框和锁定区域。关闭 previz 插件时该模式隐藏，重新启用后刷新。构图预演旧链接仍可用。</p>
