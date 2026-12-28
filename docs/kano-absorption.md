@@ -7,12 +7,12 @@
 | 编号 | 功能 | 实现落点 | 状态 |
 |---|---|---|---|
 | K-01 | 多 ComfyUI 实例/配置档切换 | `py/agentbridge/config.py`、`instances.py`；顶栏实例下拉与设置页实例管理；`.state/instances/<id>/` 隔离 | 完成 |
-| K-02 | Python 环境体检、依赖与加速组件 | `env_manager` 插件、`py/agentbridge/env_ops.py` | 完成（内置加速候选表；自定义清单需在声明来源内） |
-| K-03 | 自定义节点管理与缺失节点修复 | `node_manager` 插件、`py/agentbridge/node_ops.py` | 完成 |
+| K-02 | Python 环境体检、依赖与加速组件 | `env_manager` 插件、`py/agentbridge/env_ops.py` | 安装后在同一解释器复检支持的版本规格；自定义清单需在声明来源内 |
+| K-03 | 自定义节点管理与缺失节点修复 | `node_manager` 插件、`py/agentbridge/node_ops.py` | 工作流定位、在线查类、本地目录匹配、手动确认安装、依赖重试和重启后复检 |
 | K-04 | Git 镜像加速（insteadOf/回退） | `py/agentbridge/gitmirror.py`、设置页 Git 镜像卡片、`/api/gitmirror` | 完成 |
-| K-05 | 统一模型库 + 下载队列 | `model_hub` 插件、`py/agentbridge/models_ops.py`、`downloads.py` | 完成 |
+| K-05 | 统一模型库 + 下载队列 | `model_hub` 插件、`py/agentbridge/models_ops.py`、`downloads.py` | 文件级管理与下载恢复；不含分片组完整性检查 |
 | K-06 | 统一任务中心 + 顶栏硬件监控 + 插件 tasks API | `py/agentbridge/tasks.py`、`ctx.run_task`、任务中心后台任务/下载分区、顶栏多卡监控 | 完成 |
-| K-07 | 环境快照与回滚（更新前自动快照） | `py/agentbridge/env_snapshot.py`、`env_manager` 快照路由 | 完成 |
+| K-07 | 环境快照与回滚（更新前自动快照） | `py/agentbridge/env_snapshot.py`、`env_manager` 快照路由 | 节点更新前快照失败则中止；支持分项重试，不自动重装缺失节点 |
 | K-08 | 插件声明式设置（settings schema） | `plugin_settings.py`、manifest `settings`、`/api/plugin-settings`、设置页自动表单 | 完成 |
 | K-09 | 插件权限声明与宿主门面 | `permissions.py`、manifest `permissions`、`ctx.facade.*`、权限披露 | 完成（声明+门面+披露，不是 OS 沙箱） |
 | K-10 | 插件中心与开发诊断台 | `plugin_logs.py`、日志环形缓冲、`/api/plugins/logs`、单插件重载、诊断台界面 | 完成（含插件路由异常写入每插件运行期日志） |
@@ -23,7 +23,7 @@
 | K-15 | 工作流库整理增强 | `plugins/workflow/meta.py`（收藏/标签/备注/封面/顺序/依赖清单/回收备份）与前端控件（含收藏/标签筛选） | 完成（轻量元数据，不改工作流 JSON） |
 | K-16 | 图库交互补齐 | `plugins/gallery/extra.py`（参数差异表、闪切、批量移动/复制/重命名）；自定义目录沿用已有「添加目录」 | 完成 |
 | K-17 | 远程 SSH ComfyUI 连接 | `remote.py`：非回环实例显式开关、系统 `ssh` 隧道、错误区分；`ComfyClient` 与插件探测统一过门禁 | 完成（裁剪版，无远端文件/终端） |
-| K-18 | 可复现环境配方导出/导入 | `recipe.py`、`env_manager` 配方路由 | 完成（模型只列清单不自动下载） |
+| K-18 | 可复现环境配方导出/导入 | `recipe.py`、`env_manager` 配方路由 | 依赖分批同步与复检；模型只列清单不自动下载 |
 | K-19 | 命令面板（Ctrl+K） | `web/static/command-palette.js`、`command-palette.css` | 完成（移动端隐藏） |
 | K-20 | 内置终端与文件树编辑器（本机管理员） | `console` 插件：限定根目录浏览/文本编辑/乐观锁/轮转备份/系统终端 | 完成（终端为系统终端，不内嵌 PTY） |
 | K-21 | 插件包本地安装与版本回滚 | `plugin_packages.py`、`/api/plugins/install-local`、`/api/plugins/rollback` | 完成（本地 zip，无远端市场） |

@@ -987,7 +987,7 @@ def _apply_packages(validated: dict, facade, handle=None, allow_downgrade=False
         installed_version = installed_versions.get(parsed["normalized"], "")
         if parsed["pinned"]:
             target_version = parsed["constraints"][0]["version"]
-            if installed_version and env_ops.compare_versions(installed_version, target_version) == 0:
+            if installed_version and env_ops.satisfies_spec(installed_version, parsed):
                 summary["skipped"].append({
                     "name": name, "spec": requirement, "version": installed_version,
                     "reason": "已安装相同版本",
@@ -1018,7 +1018,7 @@ def _apply_packages(validated: dict, facade, handle=None, allow_downgrade=False
         if handle is not None:
             handle.update(detail=f"安装 {len(to_install)} 个依赖…", progress=70)
         try:
-            result = env_ops.install_packages(
+            result = env_ops.sync_packages(
                 facade, py["path"], to_install,
                 allow_downgrade=allow_downgrade is True, handle=handle,
             )

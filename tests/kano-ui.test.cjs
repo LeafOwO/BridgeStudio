@@ -160,3 +160,122 @@ test('new classic scripts are guarded IIFEs and avoid inline handlers', () => {
     assert.ok(!/\bparent\.(document|state)\b/.test(text), name + ' must not touch parent state');
   }
 });
+
+function maintenancePage(plugin, respond) {
+  const elements = new Map();
+  function element() {
+    return {
+      children: [], handlers: {}, classList: {toggle() {}}, value: '', textContent: '',
+      get firstChild() { return this.children[0]; },
+      addEventListener(name, fn) { this.handlers[name] = fn; },
+      appendChild(child) { this.children.push(child); return child; },
+      removeChild(child) { this.children.splice(this.children.indexOf(child), 1); },
+      scrollIntoView() {},
+      find(text) { return this.textContent.includes(text) ? this : this.children.map(c => c.find(text)).find(Boolean); },
+    };
+  }
+  const html = readFileSync(join(root, 'plugins', plugin, 'static/index.html'), 'utf8');
+  for (const [, id] of html.matchAll(/id="([^"]+)"/g)) elements.set(id, element());
+  const get = id => elements.get(id);
+  const document = {getElementById: get, createElement: element, createTextNode: element};
+  const context = {
+    document, addEventListener() {}, confirm: () => true, setTimeout() {}, clearTimeout() {},
+    setInterval() {}, clearInterval() {},
+    async fetch(url, opts) {
+      const data = await respond(url, opts.body && JSON.parse(opts.body));
+      return {ok: true, json: async () => ({ok: true, data})};
+    },
+  };
+  context.window = context;
+  vm.runInNewContext(readFileSync(join(root, 'plugins', plugin, 'static/app.js'), 'utf8'), context);
+  return {get, context};
+}
+
+const settleUi = () => new Promise(resolve => setImmediate(resolve));
+
+test('workflow to exact source, explicit install confirmation and fresh recheck', async () => {
+  const calls = [];
+  const {get} = maintenancePage('node_manager', (url, body) => {
+    if (!body) return {};
+    calls.push({url, body});
+    const items = calls.length === 1 ? [{class_name: 'My Node', repo: 'https://github.com/example/node'}] : [];
+    return {items, checked: 2};
+  });
+  const graph = {nodes: [
+    {id: 1, type: 'My Node', widgets_values: ['private']}, {id: 2, type: 'Note'},
+    {id: 3, type: 'Skip', mode: 4}, {id: 4, type: 'sub'}, {id: 5, type: 'Other'},
+  ], definitions: {subgraphs: [{id: 'sub', nodes: [{id: 9, type: 'My Node'}]}]}};
+  await get('workflowFile').handlers.change({target: {files: [{text: async () => JSON.stringify(graph)}]}});
+  assert.deepEqual(calls, [{url: '/api/node_manager/missing/check', body: {class_names: ['My Node', 'Other']}}]);
+  assert.ok(get('missingResult').find('#1、#4/9'));
+  get('installConfirm').checked = true;
+  get('missingResult').find('填入安装表单').handlers.click();
+  assert.equal(get('repoUrl').value, 'https://github.com/example/node');
+  assert.equal(get('installConfirm').checked, false);
+  get('checkBtn').handlers.click();
+  await settleUi();
+  assert.deepEqual(calls[0], calls[1]);
+  assert.ok(get('missingResult').find('未注册 0 类'));
+});
+
+test('superseded workflow and offline response cannot replace a new diagnosis', async () => {
+  let resolveFirst;
+  const calls = [];
+  const {get} = maintenancePage('node_manager', (url, body) => {
+    if (!body) return {};
+    calls.push(body);
+    if (url.endsWith('/check')) throw new Error('offline');
+    return {items: []};
+  });
+  const load = text => get('workflowFile').handlers.change({target: {files: [{text}]}});
+  const old = load(() => new Promise(resolve => { resolveFirst = resolve; }));
+  await load(async () => JSON.stringify({prompt: {42: {class_type: 'New Node', inputs: {text: 'private'}}}}));
+  resolveFirst('{"1":{"class_type":"Old"}}');
+  await old;
+  assert.equal(get('missingInput').value, 'New Node');
+  assert.match(get('notice').textContent, /未完成复检/);
+  assert.equal(get('missingResult').hidden, true);
+  get('missingInput').handlers.input();
+  get('mapBtn').handlers.click();
+  await settleUi();
+  assert.deepEqual(calls, [{class_names: ['New Node']}, {class_names: ['New Node']}]);
+});
+
+test('partial restore identifies safety snapshot and confirms packages-only retry', async () => {
+  const calls = [];
+  const {get, context} = maintenancePage('env_manager', (url, body) => {
+    if (body) calls.push({url, body});
+    if (!url.startsWith('/api/tasks?')) return {};
+    return {tasks: [{status: 'done', meta: {action: 'restore_snapshot'}, result: {
+      scope: 'all', partial: true, snapshot_id: 'original', safety_snapshot: {id: 'before123'},
+      comfy: {message: 'unchanged'}, packages: {message: 'failed'}, warnings: [],
+      nodes: {checked_out: [], moved: [], missing: [], failed: []}, retry_scopes: ['packages'],
+    }}]};
+  });
+  await settleUi();
+  const list = get('tasksList');
+  assert.ok(list.find('安全快照：before123'));
+  assert.ok(list.find('部分完成'));
+  assert.equal(list.find('重试核心'), undefined);
+  const click = list.find('重试Python 依赖').handlers.click;
+  context.confirm = () => false;
+  click();
+  assert.deepEqual(calls, []);
+  context.confirm = () => true;
+  click();
+  await settleUi();
+  assert.deepEqual(calls, [{url: '/api/env_manager/snapshots/restore', body: {confirm: true, id: 'original', scope: 'packages'}}]);
+});
+
+test('dependency form keeps comma constraints and extras intact', async () => {
+  const requests = [];
+  const {get} = maintenancePage('env_manager', (url, body) => {
+    if (body) requests.push(body);
+    return {};
+  });
+  await settleUi();
+  get('pkgConfirm').checked = true;
+  get('pkgInput').value = 'alpha>=2,<3\nbeta[x,y]==1.0,other';
+  await get('pkgForm').handlers.submit({preventDefault() {}});
+  assert.deepEqual(requests[0].packages, ['alpha>=2,<3', 'beta[x,y]==1.0', 'other']);
+});

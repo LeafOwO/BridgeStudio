@@ -308,11 +308,11 @@ def _git_info(facade, directory, *, handle=None) -> dict:
 def _scan_custom_nodes(facade, comfy_path: Path | None, *, handle=None) -> tuple[list[dict], str]:
     nodes: list[dict] = []
     if comfy_path is None:
-        return nodes, ""
+        return nodes, "未配置 ComfyUI 目录，未采集节点清单"
     root = comfy_path / "custom_nodes"
     try:
         if not root.exists():
-            return nodes, ""
+            return nodes, "未找到 custom_nodes，未采集节点清单"
         if root.is_symlink():
             return nodes, "custom_nodes 是符号链接，已跳过扫描"
         info = root.lstat()
@@ -549,6 +549,10 @@ def compare_snapshot(snapshot_id, *, facade=None) -> dict:
     for item in current.get("custom_nodes") or []:
         if isinstance(item, dict) and isinstance(item.get("name"), str):
             after_nodes[item["name"]] = item
+    nodes_error = str(snap.get("custom_nodes_error") or current.get("custom_nodes_error") or "")
+    if nodes_error:
+        before_nodes.clear()
+        after_nodes.clear()
     nodes_added = sorted(set(after_nodes) - set(before_nodes))
     nodes_removed = sorted(set(before_nodes) - set(after_nodes))
     nodes_changed = []
@@ -562,6 +566,10 @@ def compare_snapshot(snapshot_id, *, facade=None) -> dict:
 
     before_pkgs, _ = _package_map(snap.get("packages") if isinstance(snap.get("packages"), dict) else {})
     after_pkgs, _ = _package_map(current.get("packages") if isinstance(current.get("packages"), dict) else {})
+    packages_error = str((snap.get("packages") or {}).get("error") or (current.get("packages") or {}).get("error") or "")
+    if packages_error:
+        before_pkgs.clear()
+        after_pkgs.clear()
     pkgs_added = sorted(
         (after_pkgs[key]["name"] for key in set(after_pkgs) - set(before_pkgs)),
         key=str.casefold,
@@ -578,14 +586,13 @@ def compare_snapshot(snapshot_id, *, facade=None) -> dict:
             pkgs_changed.append({
                 "name": after_pkgs[key]["name"], "from": before_version, "to": after_version,
             })
-    packages_error = str((current.get("packages") or {}).get("error") or "")
     return {
         "snapshot_id": str(snap.get("id") or snapshot_id),
         "comfy": {
             "before": before_commit, "after": after_commit, "changed": comfy_changed,
         },
         "nodes": {
-            "added": nodes_added, "removed": nodes_removed, "changed": nodes_changed,
+            "added": nodes_added, "removed": nodes_removed, "changed": nodes_changed, "error": nodes_error,
         },
         "packages": {
             "added": pkgs_added, "removed": pkgs_removed, "changed": pkgs_changed,
@@ -616,7 +623,20 @@ def _write_restore_log(snapshot_id: str, payload: dict) -> str:
         return ""
 
 
-def restore_snapshot(snapshot_id, *, confirm=False, facade=None, handle=None) -> dict:
+def _node_inventory(snapshot: dict) -> dict:
+    rows = snapshot.get("custom_nodes")
+    if (snapshot.get("custom_nodes_error") or not isinstance(rows, list)
+            or snapshot.get("node_count") != len(rows)):
+        raise CliError("bad_snapshot", "节点清单不完整，已中止节点恢复。请重新采集快照。")
+    nodes = {}
+    for item in rows:
+        if not isinstance(item, dict) or not _safe_node_name(item.get("name")) or item["name"] in nodes:
+            raise CliError("bad_snapshot", "节点清单含无效或重复目录，已中止节点恢复。")
+        nodes[item["name"]] = item
+    return nodes
+
+
+def restore_snapshot(snapshot_id, *, confirm=False, facade=None, handle=None, scope="all") -> dict:
     """按快照恢复核心/节点/包版本：需 confirm、ComfyUI 离线、并先自动备份。"""
     if confirm is not True:
         raise CliError(
@@ -624,6 +644,8 @@ def restore_snapshot(snapshot_id, *, confirm=False, facade=None, handle=None) ->
             "恢复环境快照需要 confirm: true",
             hint="确认已停止 ComfyUI 并了解会改写核心/节点/依赖版本后，再带 confirm: true 调用。",
         )
+    if scope not in ("all", "comfy", "nodes", "packages"):
+        raise CliError("bad_param", "无效的快照恢复范围")
     sid = _validate_sid(snapshot_id)
     snap = get_snapshot(sid)
     cfg = config.load()
@@ -643,6 +665,8 @@ def restore_snapshot(snapshot_id, *, confirm=False, facade=None, handle=None) ->
             hint="关闭正在运行的 ComfyUI 进程后重试；恢复前会自动创建当前环境的安全快照。",
         )
     _require_fs_write(facade)
+    restore_nodes = scope in ("all", "nodes")
+    snap_by_name = _node_inventory(snap) if restore_nodes else {}
     started = time.time()
     if handle is not None:
         handle.check_cancel()
@@ -651,6 +675,10 @@ def restore_snapshot(snapshot_id, *, confirm=False, facade=None, handle=None) ->
         safety = create_snapshot(
             facade=facade, note=f"恢复快照 {sid} 前自动备份", auto=True, handle=handle,
         )
+        if safety.get("instance_id") != active_instance:
+            raise CliError("instance_changed", "备份期间活动实例已变化")
+        if restore_nodes:
+            _node_inventory(safety)
     except TaskCancelled:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -679,7 +707,9 @@ def restore_snapshot(snapshot_id, *, confirm=False, facade=None, handle=None) ->
     snap_comfy = snap.get("comfy") if isinstance(snap.get("comfy"), dict) else {}
     target_commit = str(snap_comfy.get("commit") or snap.get("comfy_commit") or "").strip()
     comfy_result["to"] = target_commit
-    if comfy_dir is None or not comfy_dir.is_dir():
+    if scope not in ("all", "comfy"):
+        comfy_result.update(skipped=True, message="本次不恢复核心")
+    elif comfy_dir is None or not comfy_dir.is_dir():
         comfy_result["skipped"] = True
         comfy_result["message"] = "未配置或找不到 ComfyUI 目录，跳过核心版本回退"
         warnings.append(comfy_result["message"])
@@ -718,14 +748,10 @@ def restore_snapshot(snapshot_id, *, confirm=False, facade=None, handle=None) ->
         "checked_out": [], "missing": [], "moved": [], "skipped": [],
         "failed": [], "restore_dir": "",
     }
-    snap_nodes = snap.get("custom_nodes") if isinstance(snap.get("custom_nodes"), list) else []
-    snap_by_name: dict[str, dict] = {}
-    for item in snap_nodes[:500]:
-        if isinstance(item, dict) and _safe_node_name(item.get("name")):
-            snap_by_name[item["name"]] = item
-    if comfy_dir is None or not comfy_dir.is_dir():
+    if restore_nodes and (comfy_dir is None or not comfy_dir.is_dir()):
+        nodes_result["failed"].append({"name": "custom_nodes", "message": "找不到 ComfyUI 目录"})
         warnings.append("未配置或找不到 ComfyUI 目录，跳过自定义节点恢复")
-    else:
+    elif restore_nodes:
         custom_root = comfy_dir / "custom_nodes"
         if handle is not None:
             handle.check_cancel()
@@ -754,6 +780,7 @@ def restore_snapshot(snapshot_id, *, confirm=False, facade=None, handle=None) ->
                             if _safe_node_name(entry.name) and _is_real_dir(Path(entry.path))
                         )
                 except OSError:
+                    nodes_result["failed"].append({"name": "custom_nodes", "message": "无法列出目录"})
                     warnings.append("无法列出 custom_nodes 目录")
             for name in sorted(snap_by_name):
                 if handle is not None:
@@ -799,7 +826,9 @@ def restore_snapshot(snapshot_id, *, confirm=False, facade=None, handle=None) ->
                 else:
                     nodes_result["failed"].append({"name": name, "message": err})
                     warnings.append(f"节点 {name} 切换失败：{err}")
-            extras = [name for name in current_names if name not in snap_by_name]
+            # 分项重试只修版本，不再次移走用户在两次操作之间添加的目录。
+            expected = {os.path.normcase(name) for name in snap_by_name}
+            extras = [name for name in current_names if scope == "all" and os.path.normcase(name) not in expected]
             if extras:
                 stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + secrets.token_hex(3)
                 try:
@@ -845,12 +874,15 @@ def restore_snapshot(snapshot_id, *, confirm=False, facade=None, handle=None) ->
     }
     snap_packages = snap.get("packages") if isinstance(snap.get("packages"), dict) else {}
     snap_items = snap_packages.get("items") if isinstance(snap_packages.get("items"), list) else []
-    if handle is not None:
+    restore_packages = scope in ("all", "packages")
+    if not restore_packages:
+        snap_items = []
+    elif handle is not None:
         handle.check_cancel()
         handle.update(detail="恢复 Python 依赖版本…", progress=58)
     specs: list[str] = []
     invalid = 0
-    for item in snap_items[:2000]:
+    for item in snap_items:
         if not isinstance(item, dict):
             continue
         name, version = item.get("name"), item.get("version")
@@ -864,7 +896,14 @@ def restore_snapshot(snapshot_id, *, confirm=False, facade=None, handle=None) ->
         specs.append(f"{parsed['name']}=={version.strip()}")
     if invalid:
         warnings.append(f"快照中有 {invalid} 个包条目格式不合法，已跳过")
-    if not specs:
+    if not restore_packages:
+        packages_result["message"] = "本次不恢复依赖"
+    elif snap_packages.get("error") or (safety["packages"].get("error") and specs):
+        packages_result["ok"] = False
+        packages_result["message"] = "快照或安全备份的包清单读取失败，未执行安装"
+        packages_result["failed"].append({"reason": packages_result["message"]})
+        warnings.append(packages_result["message"])
+    elif not specs:
         packages_result["skipped"].append({"reason": "快照没有可恢复的包版本"})
         packages_result["message"] = "快照没有包版本记录"
     elif facade is None:
@@ -902,7 +941,7 @@ def restore_snapshot(snapshot_id, *, confirm=False, facade=None, handle=None) ->
                         })
                         continue
                     cmp = env_ops.compare_versions(current_version, target_version)
-                    if cmp == 0:
+                    if env_ops.satisfies_spec(current_version, parsed):
                         packages_result["skipped"].append({
                             "name": parsed["name"], "version": current_version,
                             "reason": "已是快照版本",
@@ -911,13 +950,13 @@ def restore_snapshot(snapshot_id, *, confirm=False, facade=None, handle=None) ->
                         need.append({
                             "name": parsed["name"], "spec": spec,
                             "from": current_version, "to": target_version,
-                            "action": "downgrade" if cmp > 0 else "upgrade",
+                            "action": "downgrade" if cmp > 0 else "upgrade" if cmp < 0 else "change",
                         })
                 if need:
                     if handle is not None:
                         handle.update(detail=f"安装 {len(need)} 个快照版本包…", progress=68)
                     try:
-                        install_res = env_ops.install_packages(
+                        install_res = env_ops.sync_packages(
                             facade, py["path"], [item["spec"] for item in need],
                             allow_downgrade=True, handle=handle,
                         )
@@ -955,7 +994,17 @@ def restore_snapshot(snapshot_id, *, confirm=False, facade=None, handle=None) ->
         and packages_result.get("ok") is not False
     )
     missing_nodes = list(nodes_result["missing"])
+    retry = []
+    if not comfy_result["ok"] or (scope in ("all", "comfy") and target_commit and not comfy_result["from"]):
+        retry.append("comfy")
+    if (nodes_result["failed"] or missing_nodes or any(
+            row["reason"] not in ("已在快照提交", "快照未记录提交") for row in nodes_result["skipped"])):
+        retry.append("nodes")
+    if not packages_result["ok"]:
+        retry.append("packages")
+    partial = bool(retry or warnings or not ok)
     result = {
+        "scope": scope, "partial": partial, "retry_scopes": retry,
         "ok": ok,
         "snapshot_id": sid,
         "started_at": started,
@@ -976,6 +1025,7 @@ def restore_snapshot(snapshot_id, *, confirm=False, facade=None, handle=None) ->
         "log_path": "",
     }
     log_payload = {
+        "scope": scope, "partial": partial, "retry_scopes": retry,
         "snapshot_id": sid,
         "restored_at": result["finished_at"],
         "ok": ok,
@@ -988,7 +1038,7 @@ def restore_snapshot(snapshot_id, *, confirm=False, facade=None, handle=None) ->
     }
     result["log_path"] = _write_restore_log(sid, log_payload)
     if handle is not None:
-        handle.update(detail="恢复完成", progress=100)
+        handle.update(detail="部分恢复，需检查结果" if partial else "恢复完成", progress=100)
     return result
 
 
@@ -996,6 +1046,8 @@ def snapshot_for_auto(facade, note, handle=None) -> dict | None:
     """写操作前自动快照；失败只记 warning 并返回 None，不阻塞主流程。"""
     try:
         return create_snapshot(facade=facade, note=note, auto=True, handle=handle)
+    except TaskCancelled:
+        raise
     except Exception as exc:  # noqa: BLE001 - 自动快照失败不阻塞主流程
         try:
             plugin_logs.log(

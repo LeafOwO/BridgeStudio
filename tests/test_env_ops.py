@@ -369,6 +369,21 @@ class PackageOpTests(EnvTestBase):
         self.assertEqual(facade.packages["numpy"], "1.26.4")
         self.assertEqual(len(facade.install_calls()), 1)
 
+    def test_install_rechecks_same_interpreter_and_build(self):
+        py = str(self.make_python())
+        facade = FakeFacade(packages={"torch": "2.6+cpu"})
+        self.assertTrue(env_ops.satisfies_spec("2.6+cpu", "torch==2.6"))
+        self.assertFalse(env_ops.satisfies_spec("2.6+cpu", "torch==2.6+cu124"))
+        with patch.object(facade, "_install_specs", return_value=[]):
+            with self.assertRaises(CliError) as error:
+                env_ops.install_packages(facade, py, ["torch==2.6+cu124", "missing>=2,<3"])
+        self.assertEqual(error.exception.code, "pip_verify_failed")
+        self.assertIn("missing", error.exception.message)
+        self.assertIn("2.6+cpu", error.exception.message)
+        self.assertEqual([args[3] for args in facade.python_calls], ["list", "install", "list"])
+        self.assertTrue(all(args[0] == py for args in facade.python_calls))
+        self.assertEqual(env_ops.install_packages(facade, py, ["torch==2.6+cu124"])["verified_count"], 1)
+
     def test_package_spec_validation_rejects_injection(self):
         py = self.make_python()
         self.write_config({"comfy_dir": str(self.comfy), "comfy_python": str(py)})
@@ -619,6 +634,60 @@ class SnapshotTests(EnvTestBase):
         self.assertTrue((self.home / ".state" / "env_snapshots" / "trash" / f"{snap['id']}.json").is_file())
         self.assertEqual([row["id"] for row in env_snapshot.list_snapshots()], [result["safety_snapshot"]["id"]])
 
+    def test_incomplete_inventory_never_moves_nodes(self):
+        _, git, facade = self._setup_snapshot_env()
+        snap = env_snapshot.create_snapshot(facade=facade)
+        git.repos[str(self.comfy.resolve())]["commit"] = "eeee9999"
+        for bad in (dict(custom_nodes=[], node_count=0, custom_nodes_error="scan failed"),
+                    dict(custom_nodes=[]), dict(custom_nodes=[{}, {}, {}])):
+            with patch.object(env_ops, "probe_comfy", return_value={"online": False}),                     patch.object(env_snapshot, "get_snapshot", return_value={**snap, **bad}):
+                with self.assertRaises(CliError) as error:
+                    env_snapshot.restore_snapshot(snap["id"], confirm=True, facade=facade)
+                self.assertEqual(error.exception.code, "bad_snapshot")
+                self.assertEqual(len(list((self.comfy / "custom_nodes").iterdir())), 3)
+                self.assertEqual(git.repos[str(self.comfy.resolve())]["commit"], "eeee9999")
+                if "custom_nodes_error" in bad:
+                    diff = env_snapshot.compare_snapshot(snap["id"], facade=facade)
+                    self.assertEqual(diff["nodes"]["added"], [])
+                    self.assertEqual(diff["nodes"]["error"], "scan failed")
+
+    def test_full_inventory_over_500_preserves_last_node(self):
+        _, _, facade = self._setup_snapshot_env()
+        snap = env_snapshot.create_snapshot(facade=facade)
+        snap["custom_nodes"][:0] = [{"name": f"missing{i}"} for i in range(500)]
+        snap["node_count"] = len(snap["custom_nodes"])
+        with patch.object(env_snapshot, "get_snapshot", return_value=snap),                 patch.object(env_ops, "probe_comfy", return_value={"online": False}):
+            result = env_snapshot.restore_snapshot(snap["id"], confirm=True, facade=facade)
+        self.assertEqual(len(result["missing_nodes"]), 500)
+        self.assertEqual(result["nodes"]["moved"], [])
+        self.assertEqual(result["retry_scopes"], ["nodes"])
+        self.assertTrue((self.comfy / "custom_nodes" / "node_plain").is_dir())
+
+    def test_partial_restore_retries_only_failed_packages(self):
+        _, git, facade = self._setup_snapshot_env()
+        snap = env_snapshot.create_snapshot(facade=facade)
+        facade.packages.clear()
+        facade.install_rc = 1
+        with patch.object(env_ops, "probe_comfy", return_value={"online": False}):
+            first = env_snapshot.restore_snapshot(snap["id"], confirm=True, facade=facade)
+            self.assertFalse(first["ok"])
+            self.assertTrue(first["partial"])
+            self.assertEqual(first["retry_scopes"], ["packages"])
+            extra = self.comfy / "custom_nodes" / "new_node"
+            extra.mkdir()
+            git.repos[str(self.comfy.resolve())]["commit"] = "ffff0000"
+            facade.install_rc = 0
+            result = env_snapshot.restore_snapshot(snap["id"], confirm=True, facade=facade, scope="packages")
+            self.assertTrue(result["ok"])
+            self.assertFalse(result["partial"])
+            self.assertNotEqual(first["safety_snapshot"]["id"], result["safety_snapshot"]["id"])
+            self.assertEqual(facade.packages["requests"], "2.31.0")
+            self.assertEqual(git.repos[str(self.comfy.resolve())]["commit"], "ffff0000")
+            env_snapshot.restore_snapshot(snap["id"], confirm=True, facade=facade, scope="nodes")
+            self.assertTrue(extra.is_dir())
+            with self.assertRaises(CliError):
+                env_snapshot.restore_snapshot(snap["id"], confirm=True, facade=facade, scope="typo")
+
     def test_snapshot_for_auto_failure_returns_none(self):
         with patch.object(env_snapshot, "create_snapshot", side_effect=RuntimeError("boom")):
             self.assertIsNone(env_snapshot.snapshot_for_auto(None, "自动"))
@@ -655,6 +724,18 @@ class RecipeTests(EnvTestBase):
                             torch={"version": "2.1.0", "cuda": False, "cuda_version": None})
         facade.git_handler = git
         return py, git, facade, cp, lora
+
+    def test_recipe_sync_batches_then_rechecks_and_is_idempotent(self):
+        _, _, facade, _, _ = self._setup_recipe_env()
+        requirements = [f"dep{i}==1.0" for i in range(101)] + ["torch==2.1+cu121"]
+        facade.packages["torch"] = "2.1+cpu"
+        data = {"packages": {"requirements": requirements}}
+        step, warnings, _ = recipe._apply_packages(data, facade)
+        self.assertEqual(step["status"], "done", warnings)
+        self.assertEqual(facade.packages["torch"], "2.1+cu121")
+        self.assertEqual([len(facade._install_specs(args)) for args in facade.install_calls()], [100, 2])
+        self.assertEqual(recipe._apply_packages(data, facade)[0]["status"], "skipped")
+        self.assertEqual(len(facade.install_calls()), 2)
 
     def test_export_strips_private_paths_and_credentials(self):
         py, git, facade, cp, lora = self._setup_recipe_env()
@@ -976,6 +1057,15 @@ class PluginDiscoverTests(unittest.TestCase):
                 with self.assertRaises(CliError) as confirm_ctx:
                     install_handler({}, {})
             self.assertEqual(confirm_ctx.exception.code, "bad_param")
+            restore = next(fn for _, p, fn in ctx._routes if p.endswith("/snapshots/restore"))
+            with plugins.request_context("admin", "127.0.0.1"),                     patch.object(env_ops, "probe_comfy", return_value={"online": False}),                     patch.object(env_snapshot, "get_snapshot", return_value={}),                     patch.object(env_snapshot, "restore_snapshot", return_value={}) as worker,                     patch.object(ctx, "run_task", side_effect=lambda title, fn, **kw: fn(None)):
+                for body in ({"id": "old123", "scope": "nodes"},
+                             {"id": "old123", "confirm": True, "scope": "typo"}):
+                    with self.assertRaises(CliError):
+                        restore({}, body)
+                worker.assert_not_called()
+                restore({}, {"id": "old123", "confirm": True, "scope": "nodes"})
+                self.assertEqual(worker.call_args.kwargs["scope"], "nodes")
             plugins._retire(ctx)
             sys.modules.pop("agentbridge_plugin_env_manager", None)
 

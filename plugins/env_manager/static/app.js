@@ -123,7 +123,7 @@
 
   function splitList(text) {
     return String(text || '')
-      .split(/[\n,，]+/)
+      .split(/\n|，|,(?![^\[\]\n]*\])(?!\s*[<>=!~])/)
       .map((item) => item.trim())
       .filter((item) => item.length > 0);
   }
@@ -469,13 +469,18 @@
     const comfy = data.comfy || {};
     lines.push('ComfyUI 核心：' + (comfy.changed ? ('已变化（' + shortCommit(comfy.before) + ' -> ' + shortCommit(comfy.after) + '）') : '未变化'));
     const nodes = data.nodes || {};
-    lines.push('节点新增：' + ((nodes.added || []).join('、') || '无'));
-    lines.push('节点移除：' + ((nodes.removed || []).join('、') || '无'));
-    lines.push('节点提交变化：' + ((nodes.changed || []).map((x) => x.name + '（' + shortCommit(x.from) + ' -> ' + shortCommit(x.to) + '）').join('；') || '无'));
+    if (nodes.error) lines.push('节点清单不可比较：' + nodes.error);
+    else {
+      lines.push('节点新增：' + ((nodes.added || []).join('、') || '无'));
+      lines.push('节点移除：' + ((nodes.removed || []).join('、') || '无'));
+      lines.push('节点提交变化：' + ((nodes.changed || []).map((x) => x.name + '（' + shortCommit(x.from) + ' -> ' + shortCommit(x.to) + '）').join('；') || '无'));
+    }
     const pkgs = data.packages || {};
-    lines.push('包新增：' + ((pkgs.added || []).join('、') || '无'));
-    lines.push('包移除：' + ((pkgs.removed || []).join('、') || '无'));
-    lines.push('包版本变化：' + ((pkgs.changed || []).map((x) => x.name + '（' + (x.from || '') + ' -> ' + (x.to || '') + '）').join('；') || '无'));
+    if (!pkgs.error) {
+      lines.push('包新增：' + ((pkgs.added || []).join('、') || '无'));
+      lines.push('包移除：' + ((pkgs.removed || []).join('、') || '无'));
+      lines.push('包版本变化：' + ((pkgs.changed || []).map((x) => x.name + '（' + (x.from || '') + ' -> ' + (x.to || '') + '）').join('；') || '无'));
+    }
     if (pkgs.error) lines.push('包对比错误：' + pkgs.error);
     for (const line of lines) box.appendChild(el('div', '', line));
   }
@@ -485,19 +490,23 @@
     try {
       const data = await call('/api/env_manager/snapshots/compare?id=' + encodeURIComponent(id));
       renderCompare(data);
-      showToast('对比完成：' + (data.has_changes ? '发现变化' : '没有变化'));
+      const incomplete = data.nodes.error || data.packages.error;
+      showToast(incomplete ? '清单不完整，请检查对比结果' : '对比完成：' + (data.has_changes ? '发现变化' : '没有变化'), !!incomplete);
     } catch (error) {
       showError(error);
     }
   }
 
-  async function restoreSnapshot(id) {
+  const scopeNames = { all: '全部', comfy: '核心', nodes: '节点版本', packages: 'Python 依赖' };
+
+  async function restoreSnapshot(id, scope = 'all') {
     showNotice('');
-    if (!window.confirm('确认恢复快照 ' + id + '？\n需要先停止 ComfyUI；恢复前会自动创建当前环境的安全快照，多余节点会移入恢复目录。')) return;
+    const effect = scope === 'all' ? '多余节点会移入恢复目录。' : '仅重试所选部分，不移动多余节点。';
+    if (!window.confirm('确认恢复快照 ' + id + '（' + scopeNames[scope] + '）？\n需要先停止 ComfyUI；恢复前会自动创建安全快照。' + effect)) return;
     try {
       const task = await call('/api/env_manager/snapshots/restore', {
         method: 'POST',
-        body: { confirm: true, id },
+        body: { confirm: true, id, scope },
       });
       showToast('已提交恢复任务：' + (task.id || ''));
       trackTask(task, async () => { await loadSnapshots(); await loadInspect(); await loadHealth(); });
@@ -532,7 +541,7 @@
       if (row.auto) head.appendChild(badge('自动', 'info'));
       head.appendChild(el('span', 'muted mono', row.id));
       item.appendChild(head);
-      const body = '时间：' + formatTime(row.created_at) +
+      const body = '实例：' + row.instance_id + '；时间：' + formatTime(row.created_at) +
         '；核心提交：' + shortCommit(row.comfy_commit) +
         '；节点：' + (row.node_count || 0) + '；包：' + (row.package_count || 0);
       item.appendChild(el('div', 'item-body', body));
@@ -624,10 +633,13 @@
         const result = row && row.result;
         let summary = '';
         if (result && result.summary) {
-          summary = '完成：新增节点 ' + (result.summary.created_nodes || 0) +
+          summary = (result.ok ? '完成' : '部分失败') + '：新增节点 ' + (result.summary.created_nodes || 0) +
             '，更新节点 ' + (result.summary.updated_nodes || 0) +
             '，安装包 ' + (result.summary.installed_packages || 0) +
             '，缺少模型 ' + (result.summary.missing_models || 0);
+          for (const step of result.steps || []) {
+            if (step.status === 'failed' || step.status === 'warning') summary += '\n' + step.label + '：' + step.message;
+          }
           if (result.missing_models && result.missing_models.length) {
             summary += '\n缺失模型：' + result.missing_models.map((m) => m.kind + '/' + m.filename).join('、');
           }
@@ -644,6 +656,37 @@
 
   // ---------- 后台任务 ----------
 
+  function renderTaskResult(item, task) {
+    const result = task.result;
+    if (!result || !task.meta) return;
+    const line = (text) => item.appendChild(el('div', 'item-body', text));
+    if (task.meta.action === 'install_packages') {
+      const report = result.result || {};
+      const verified = report.result || report;
+      line('复检通过 ' + (verified.verified_count || 0) + ' 项，跳过 ' + (report.skipped || 0) +
+        ' 行；安装前快照：' + (result.snapshot_id || '未创建'));
+    }
+    if (task.meta.action !== 'restore_snapshot') return;
+    line('恢复范围：' + scopeNames[result.scope] + '；安全快照：' + result.safety_snapshot.id);
+    line(result.comfy.message + '；' + result.packages.message);
+    const nodes = result.nodes;
+    line('节点切换 ' + nodes.checked_out.length + '，移入恢复目录 ' + nodes.moved.length + '，缺失 ' + nodes.missing.length);
+    if (result.restore_dir) line('恢复目录：' + result.restore_dir);
+    if (nodes.missing.length) line('需手动补齐：' + nodes.missing.map((n) => n.name).join('、'));
+    for (const failure of nodes.failed) line(failure.name + '：' + failure.message);
+    for (const warning of result.warnings) line(warning);
+    if (result.log_path) line('恢复日志：' + result.log_path);
+    if (!result.retry_scopes.length) return;
+    const actions = el('div', 'item-actions');
+    for (const scope of result.retry_scopes) {
+      const retry = el('button', 'quiet', '重试' + scopeNames[scope]);
+      retry.type = 'button';
+      retry.addEventListener('click', () => restoreSnapshot(result.snapshot_id, scope));
+      actions.appendChild(retry);
+    }
+    item.appendChild(actions);
+  }
+
   function renderTasks(rows) {
     const box = $('tasksList');
     clear(box);
@@ -655,7 +698,8 @@
       const item = el('div', 'item');
       const head = el('div', 'item-head');
       head.appendChild(el('span', 'item-title', task.title || task.id));
-      head.appendChild(badge(String(task.status || ''), taskStatusClass(task.status)));
+      const partial = task.result && (task.result.partial || task.result.ok === false);
+      head.appendChild(partial ? badge('部分完成，需检查', 'warning') : badge(String(task.status || ''), taskStatusClass(task.status)));
       if (task.progress !== null && task.progress !== undefined) {
         head.appendChild(el('span', 'muted mono', String(task.progress) + '%'));
       }
@@ -663,6 +707,7 @@
       const detail = task.detail || task.subtitle || '';
       if (detail) item.appendChild(el('div', 'item-body', detail));
       if (task.error) item.appendChild(el('div', 'item-body', '错误：' + task.error));
+      renderTaskResult(item, task);
       if (['queued', 'running'].includes(task.status) && task.cancellable) {
         const actions = el('div', 'item-actions');
         const cancelBtn = el('button', 'danger', '取消任务');
@@ -712,6 +757,8 @@
         state.watchers.delete(id);
         if (row.status === 'failed') showError({ code: 'task_failed', message: row.error || '后台任务失败' });
         else if (row.status === 'cancelled') showToast('任务已取消', true);
+        else if (row.result && row.result.partial) showToast('部分恢复，请查看任务详情并按需重试', true);
+        else if (row.result && row.result.ok === false) showToast('部分操作失败，请检查结果', true);
         else showToast('后台任务完成');
         try { await callback(row); } catch (error) { showError(error); }
       }

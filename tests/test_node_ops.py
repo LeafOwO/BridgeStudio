@@ -596,6 +596,15 @@ class UpdateRollbackTests(NodeOpsTestBase):
         self.assertTrue(fetches)
         self.assertTrue(snap.calls and "更新节点 un" in snap.calls[0])
 
+    def test_update_stops_before_fetch_on_snapshot_failure(self):
+        self.make_node("unchanged")
+        with patch.object(node_ops, "check_comfy_running", return_value=False),                 patch.object(node_ops, "_dirty_files", return_value=[]),                 patch("agentbridge.env_snapshot.snapshot_for_auto", return_value=None),                 patch.object(node_ops.gitmirror, "git_fetch") as fetch:
+            with self.assertRaises(CliError) as ctx:
+                node_ops.update_node("unchanged", confirm=True, facade=self.facade)
+        self.assertEqual(ctx.exception.code, "safety_snapshot_failed")
+        fetch.assert_not_called()
+        self.assertFalse(self.installed_path.exists())
+
     def test_update_node_failure_keeps_commit(self):
         self.make_node("uf")
         self.write_installed({"uf": {"repo_url": REPO, "commit": "old111"}})
@@ -832,6 +841,7 @@ class PluginRegistrationTests(NodeOpsTestBase):
             ("GET", "/api/node_manager/catalog"),
             ("POST", "/api/node_manager/catalog/import"),
             ("POST", "/api/node_manager/missing/map"),
+            ("POST", "/api/node_manager/missing/check"),
             ("POST", "/api/node_manager/updates"),
             ("POST", "/api/node_manager/install"),
             ("POST", "/api/node_manager/retry-deps"),
@@ -927,6 +937,58 @@ class PluginRegistrationTests(NodeOpsTestBase):
         self.assertTrue(res["ok"])
         self.assertTrue(mock_toggle.called)
         self.assertTrue(any(e[0] == "node_manager:changed" for e in ctx.emitted))
+
+    def test_live_check_catalog_and_restart(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from threading import Thread
+        from urllib.parse import unquote
+
+        registered = {"Already"}
+        requests = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                requests.append(self.path)
+                name = unquote(self.path.removeprefix("/object_info/"))
+                info = {name: {"input": {}}} if name in registered else {}
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(info).encode())
+
+        ctx = self.FakeCtx()
+        self._load_plugin(ctx)
+        check = ctx.routes[("POST", "/api/node_manager/missing/check")]
+        body = {"class_names": ["Already", "Example Node (v2)", "Unknown", "Already"]}
+        with self.assertRaises(CliError):
+            check({}, body)
+        ctx.role = "admin"
+        for invalid in ([], ["x"] * 129, [".."], [None]):
+            with self.assertRaises(CliError):
+                check({}, {"class_names": invalid})
+        node_ops.import_node_catalog(json.dumps({REPO: {"nodes": ["Example Node (v2)"]}}))
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            worker = Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                url = "http://127.0.0.1:%d" % server.server_port
+                with patch.object(config, "load", return_value={"comfy_url": url}):
+                    first = check({}, body)
+                    self.assertEqual((first["checked"], first["count"]), (3, 2))
+                    self.assertEqual([row["repo"] for row in first["items"]], [REPO, None])
+                    registered.update(body["class_names"])
+                    self.assertEqual(check({}, body)["items"], [])
+                    self.assertEqual(requests.count("/object_info/Example%20Node%20%28v2%29"), 2)
+                    self.assertEqual(len(requests), 6)
+            finally:
+                server.shutdown()
+                worker.join()
+        with patch.object(config, "load", return_value={"comfy_url": url}):
+            with self.assertRaises(CliError):
+                check({}, body)
+        self.assertEqual(ctx.tasks, [])
 
     def test_static_page_csp_and_safety(self):
         static = ROOT / "plugins" / "node_manager" / "static"

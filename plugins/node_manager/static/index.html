@@ -103,7 +103,12 @@
 
     <section class="panel" aria-labelledby="missingTitle">
       <h2 id="missingTitle">缺失节点映射</h2>
-      <p class="muted">输入工作流中的缺失节点类名（每行或逗号分隔），按本地节点目录精确匹配，不猜测来源。</p>
+      <p class="muted">选择 API 或 UI 工作流 JSON，按节点编号定位未注册类。仅发送类名，不上传工作流。安装或重试依赖后，请重新启动 ComfyUI，再点复检。</p>
+      <div class="row space">
+        <input type="file" id="workflowFile" accept=".json,application/json" aria-label="选择工作流 JSON">
+        <button id="checkBtn" type="button">检查 / 重启后复检</button>
+      </div>
+      <p class="muted" id="workflowSummary" aria-live="polite">也可手填类名（每行或逗号分隔）。离线时可直接匹配本地来源。</p>
       <textarea id="missingInput" rows="4" maxlength="20000" placeholder="ClassNameA&#10;ClassNameB"></textarea>
       <div class="row space">
         <span class="muted">只读匹配本地目录条目</span>

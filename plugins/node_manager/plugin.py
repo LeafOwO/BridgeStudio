@@ -212,6 +212,12 @@ def setup(ctx):
 
     _route("missing/map", "POST", missing_map)
 
+    def missing_check(body):
+        _fields(body, ("class_names",), ("class_names",))
+        return node_ops.check_node_classes(body["class_names"])
+
+    _route("missing/check", "POST", missing_check)
+
     # ---- 检查更新（有网络 fetch，放 POST + 任务）----
     def updates(body):
         _fields(body, ("names",))

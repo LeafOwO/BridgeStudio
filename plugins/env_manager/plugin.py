@@ -380,8 +380,11 @@ def setup(ctx):
         require_admin()
         if not isinstance(body, dict):
             raise _bad("请求体必须是 JSON 对象")
-        _allowed_keys(body, {"confirm", "id", "snapshot_id"})
+        _allowed_keys(body, {"confirm", "id", "snapshot_id", "scope"})
         _require_confirm(body, "恢复环境快照")
+        scope = body.get("scope", "all")
+        if scope not in ("all", "comfy", "nodes", "packages"):
+            raise _bad("无效的快照恢复范围")
         sid = _pick_id(body)
         if not sid:
             raise _bad("需要提供快照 id")
@@ -396,12 +399,12 @@ def setup(ctx):
 
         def work(handle):
             return env_snapshot.restore_snapshot(
-                sid, confirm=True, facade=ctx.facade, handle=handle,
+                sid, confirm=True, facade=ctx.facade, handle=handle, scope=scope,
             )
 
         return ctx.run_task(
             "恢复环境快照", work, subtitle=f"快照 {sid}",
-            meta={"action": "restore_snapshot", "snapshot_id": sid},
+            meta={"action": "restore_snapshot", "snapshot_id": sid, "scope": scope},
         )
 
     def snapshots_delete_route(query, body):

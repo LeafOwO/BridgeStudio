@@ -390,6 +390,16 @@ def _parse_constraints(rest: str) -> list[dict]:
     return constraints
 
 
+def _equal_version(version: str, target: str) -> bool:
+    # 无本地标记的公开版本可匹配带标记的构建；显式指定 +cuXXX 时必须一致。
+    if "+" in target:
+        def local(value):
+            return re.sub(r"[-_]", ".", value.partition("+")[2].lower())
+        if local(version) != local(target):
+            return False
+    return compare_versions(version, target) == 0
+
+
 def satisfies_spec(installed, spec) -> bool:
     """判断已安装版本是否满足规格（传入规格字符串、约束串或 parse_package_spec 结果）。"""
     if not installed:
@@ -406,19 +416,22 @@ def satisfies_spec(installed, spec) -> bool:
     for item in parsed.get("constraints") or []:
         op = item["op"]
         target = item["version"]
-        if op in ("==", "==="):
+        if op == "===":
+            if version.lower() != target.lower():
+                return False
+        elif op == "==":
             if "*" in target:
                 prefix = target.rstrip("*").rstrip(".")
                 if not (version == prefix or version.startswith(prefix + ".")):
                     return False
-            elif compare_versions(version, target) != 0:
+            elif not _equal_version(version, target):
                 return False
         elif op == "!=":
             if "*" in target:
                 prefix = target.rstrip("*").rstrip(".")
                 if version == prefix or version.startswith(prefix + "."):
                     return False
-            elif compare_versions(version, target) == 0:
+            elif _equal_version(version, target):
                 return False
         elif op == ">=":
             if compare_versions(version, target) < 0:
@@ -649,6 +662,24 @@ def _validate_python_path(python) -> str:
     return path
 
 
+def _verify_installed(facade, path, parsed_specs, handle):
+    if handle is not None:
+        handle.update(detail="复检已安装的包版本…", progress=95)
+    current = package_versions(facade, path, handle=handle)
+    if not current.get("ok"):
+        raise CliError("pip_verify_failed", "安装后无法读取包列表，尚未确认安装结果。",
+                       hint="检查该解释器的 pip 后重新体检。")
+    mismatches = []
+    for spec in parsed_specs:
+        actual = current["versions"].get(spec["normalized"], "")
+        if not satisfies_spec(actual, spec):
+            mismatches.append(f"{spec['raw']}（实际：{actual or '未安装'}）")
+    if mismatches:
+        raise CliError("pip_verify_failed", f"安装后复检有 {len(mismatches)} 项不符：" + "、".join(mismatches[:5]),
+                       hint="检查解释器、可用构建和版本冲突，重新体检后再试。")
+    return len(parsed_specs)
+
+
 def install_packages(facade, python, packages, *, index_url=None, proxy=None, force=False,
                      pre=False, no_deps=False, upgrade=False, allow_downgrade=False,
                      extra_args=None, handle=None) -> dict:
@@ -696,7 +727,7 @@ def install_packages(facade, python, packages, *, index_url=None, proxy=None, fo
             else:
                 cmp = compare_versions(installed_version, target_version)
                 if cmp == 0:
-                    action = "reinstall" if force else "unchanged"
+                    action = "reinstall" if force else ("unchanged" if satisfies_spec(installed_version, parsed) else "change")
                 elif cmp > 0:
                     action = "downgrade"
                     downgrades.append({"name": name, "from": installed_version, "to": target_version})
@@ -803,10 +834,9 @@ def install_packages(facade, python, packages, *, index_url=None, proxy=None, fo
             "stderr": _scrub(stderr, secrets),
             "changes": changes,
         })
-    if handle is not None:
-        handle.update(detail="安装命令已结束", progress=95)
+    verified = _verify_installed(facade, path, parsed_specs, handle)
     return {
-        "ok": True,
+        "ok": True, "verified_count": verified,
         "python": path,
         "packages": specs,
         "changes": changes,
@@ -822,6 +852,19 @@ def install_packages(facade, python, packages, *, index_url=None, proxy=None, fo
         "command": _display_argv(argv, proxy_value),
         "allow_downgrade": allow_downgrade is True,
     }
+
+
+def sync_packages(facade, python, specs, *, allow_downgrade=False, handle=None) -> dict:
+    """快照与配方按安装上限分批；末批的依赖解析也可能改动前批结果。"""
+    changes, downgraded = [], []
+    for start in range(0, len(specs), MAX_PACKAGE_COUNT):
+        result = install_packages(facade, python, specs[start:start + MAX_PACKAGE_COUNT],
+                                  allow_downgrade=allow_downgrade, handle=handle)
+        changes.extend(result["changes"])
+        downgraded.extend(result["downgraded"])
+    if len(specs) > MAX_PACKAGE_COUNT:
+        _verify_installed(facade, python, [parse_package_spec(s) for s in specs], handle)
+    return {"changes": changes, "downgraded": downgraded}
 
 
 def uninstall_packages(facade, python, names, handle=None) -> dict:

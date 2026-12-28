@@ -4,6 +4,8 @@
   var activeTaskId = null;
   var pollTimer = null;
   var currentScan = null;
+  var workflowRefs = new Map();
+  var mappingRevision = 0;
 
   function byId(id) {
     return document.getElementById(id);
@@ -329,11 +331,21 @@
     var status = task.status || 'queued';
     var label = status === 'queued' ? '排队中' : status === 'running' ? '执行中' :
       status === 'done' ? '已完成' : status === 'cancelled' ? '已取消' : status === 'failed' ? '失败' : status;
-    setBadge(byId('taskStatus'), label, status === 'done' ? 'ok' : status === 'failed' ? 'bad' : status === 'running' ? 'warn' : '');
+    var result = task.result || {};
+    var depsFailed = result.deps_status === 'failed';
+    var snapshotFailed = result.snapshot && result.snapshot.ok === false;
+    if (depsFailed || snapshotFailed) {
+      setBadge(byId('taskStatus'), depsFailed ? '依赖失败' : '快照失败', 'warn');
+    } else {
+      setBadge(byId('taskStatus'), label, status === 'done' ? 'ok' : status === 'failed' ? 'bad' : status === 'running' ? 'warn' : '');
+    }
     var progress = typeof task.progress === 'number' ? task.progress : 0;
     byId('taskProgress').value = progress;
     var detail = task.detail || '';
     if (task.error) detail = '错误：' + task.error + (detail ? ' ｜ ' + detail : '');
+    if (depsFailed) detail = (result.deps_error || '依赖安装失败') + '。请在节点列表勾选确认后重试依赖。';
+    if (snapshotFailed) detail += ' ｜ 未取得有效快照';
+    if (result.snapshot && result.snapshot.result) detail += ' ｜ 快照 ' + result.snapshot.result.id;
     byId('taskDetail').textContent = detail;
     byId('taskCancel').hidden = !(task.cancellable && (status === 'queued' || status === 'running'));
   }
@@ -372,7 +384,13 @@
         } else if (task.status === 'cancelled') {
           showNotice('任务已取消：' + (task.title || ''));
         } else {
-          showNotice('任务完成：' + (task.title || ''));
+          if (task.result && task.result.deps_status === 'failed') {
+            showNotice('源码已保留，依赖未通过。请查看任务详情并重试依赖。', true);
+          } else if (task.meta && ['install', 'retry_deps', 'update', 'rollback'].includes(task.meta.action)) {
+            showNotice('操作已结束。请重启 ComfyUI，在缺失节点映射中复检注册状态。');
+          } else {
+            showNotice('任务完成：' + (task.title || ''));
+          }
           if (task.meta && task.meta.action === 'check_updates' && task.result) {
             renderUpdates(task.result);
           }
@@ -565,6 +583,10 @@
     clear(box);
     box.hidden = false;
     var items = (data && data.items) || [];
+    if (data.checked) {
+      box.appendChild(make('p', '', '已检查 ' + data.checked + ' 类，未注册 ' + items.length + ' 类。'));
+      if (!items.length) return;
+    }
     if (items.length === 0) {
       box.appendChild(make('p', 'muted', '没有输入节点类名。'));
       return;
@@ -572,7 +594,8 @@
     var list = make('ul');
     for (var i = 0; i < items.length; i += 1) {
       var item = items[i];
-      var text = item.class_name + ' → ';
+      var refs = workflowRefs.get(item.class_name);
+      var text = item.class_name + (refs ? '（' + refs.join('、') + '）' : '') + ' → ';
       if (item.repo) {
         text += item.repo + '（' + item.confidence + '）';
         if (item.suggested) text += ' 包：' + item.suggested;
@@ -586,6 +609,8 @@
         (function (repo) {
           fillBtn.addEventListener('click', function () {
             byId('repoUrl').value = repo;
+            byId('installConfirm').checked = false;
+            ['nodeName', 'nodeBranch', 'nodeTag'].forEach(function (id) { byId(id).value = ''; });
             showNotice('已填入仓库地址，请在“Git 安装节点”中确认后安装。');
             byId('repoUrl').scrollIntoView({ block: 'center' });
           });
@@ -598,18 +623,89 @@
     box.appendChild(list);
   }
 
-  async function mapMissing() {
+  function workflowClasses(raw) {
+    var graph = raw && (raw.prompt || raw.workflow || raw);
+    if (!graph || typeof graph !== 'object' || Array.isArray(graph)) throw new Error('不是工作流 JSON');
+    var refs = new Map();
+    var skipped = 0;
+    function add(type, id) {
+      if (typeof type !== 'string' || !type.trim()) throw new Error('节点缺少类名');
+      if (!refs.has(type)) refs.set(type, []);
+      refs.get(type).push('#' + String(id).slice(0, 64));
+    }
+    if (Array.isArray(graph.nodes)) {
+      var groups = new Map(((graph.definitions || {}).subgraphs || []).map(function (sub) { return [sub.id, sub]; }));
+      var visited = new Set();
+      function visit(nodes, prefix) {
+        nodes.forEach(function (node) {
+          if (node.mode === 2 || node.mode === 4 || ['Reroute', 'Note', 'MarkdownNote', 'PrimitiveNode'].includes(node.type)) {
+            skipped += 1;
+          } else if (groups.has(node.type)) {
+            if (visited.has(node.type)) return;
+            visited.add(node.type);
+            visit(groups.get(node.type).nodes, prefix + node.id + '/');
+          } else {
+            add(node.type, prefix + node.id);
+          }
+        });
+      }
+      visit(graph.nodes, '');
+    } else {
+      Object.entries(graph).forEach(function (pair) {
+        if (pair[1] && typeof pair[1].class_type === 'string') add(pair[1].class_type, pair[0]);
+      });
+    }
+    if (!refs.size) throw new Error('没有找到可检查的工作流节点');
+    if (refs.size > 128) throw new Error('工作流超过 128 个类，请分批手填检查');
+    return { refs: refs, skipped: skipped };
+  }
+
+  function resetMapping() {
+    mappingRevision += 1;
+    workflowRefs.clear();
+    byId('missingResult').hidden = true;
+    byId('workflowSummary').textContent = '按输入类名检查；每行一个或用逗号分隔。';
+  }
+
+  async function loadWorkflow(event) {
+    var file = event.target.files[0];
+    if (!file) return;
+    event.target.value = '';
+    resetMapping();
+    byId('missingInput').value = '';
+    var revision = mappingRevision;
+    try {
+      if (file.size > 8 * 1024 * 1024) throw new Error('工作流 JSON 不得超过 8 MiB');
+      var text = await file.text();
+      if (revision !== mappingRevision) return;
+      var parsed = workflowClasses(JSON.parse(text));
+      workflowRefs = parsed.refs;
+      byId('missingInput').value = Array.from(workflowRefs.keys()).join('\n');
+      byId('workflowSummary').textContent = '提取 ' + workflowRefs.size + ' 类，跳过 ' + parsed.skipped + ' 个停用、旁路或画布节点。';
+      await mapMissing(true);
+    } catch (err) {
+      if (revision === mappingRevision) showNotice(err instanceof SyntaxError ? '工作流 JSON 解析失败' : errorText(err), true);
+    }
+  }
+
+  async function mapMissing(check) {
+    var revision = ++mappingRevision;
+    byId('missingResult').hidden = true;
     var raw = byId('missingInput').value || '';
-    var names = raw.split(/[\s,，;；]+/).filter(function (x) { return x.trim() !== ''; });
+    var names = workflowRefs.size ? Array.from(workflowRefs.keys()) :
+      raw.split(/[\r\n,，;；]+/).map(function (x) { return x.trim(); }).filter(Boolean);
     if (names.length === 0) {
       showNotice('请输入至少一个缺失节点类名。', true);
       return;
     }
     try {
-      var data = await api('missing/map', { method: 'POST', body: { class_names: names } });
+      showNotice(check ? '正在查询当前 ComfyUI 注册表…' : '正在匹配来源…');
+      var data = await api(check ? 'missing/check' : 'missing/map', { method: 'POST', body: { class_names: names } });
+      if (revision !== mappingRevision) return;
+      showNotice('');
       renderMapping(data);
     } catch (err) {
-      showNotice(errorText(err), true);
+      if (revision === mappingRevision) showNotice((check ? '未完成复检：' : '') + errorText(err), true);
     }
   }
 
@@ -651,7 +747,10 @@
     byId('installForm').addEventListener('submit', onInstallSubmit);
     byId('rollbackForm').addEventListener('submit', onRollbackSubmit);
     byId('retryForm').addEventListener('submit', onRetrySubmit);
-    byId('mapBtn').addEventListener('click', mapMissing);
+    byId('workflowFile').addEventListener('change', loadWorkflow);
+    byId('missingInput').addEventListener('input', resetMapping);
+    byId('checkBtn').addEventListener('click', function () { mapMissing(true); });
+    byId('mapBtn').addEventListener('click', function () { mapMissing(false); });
     byId('catalogImportBtn').addEventListener('click', importCatalog);
     byId('taskCancel').addEventListener('click', cancelActiveTask);
     refreshStatus();

@@ -31,6 +31,7 @@ from pathlib import Path, PureWindowsPath
 
 from . import config, gitmirror, pathsafe
 from .output import CliError
+from .tasks import CancelledError as TaskCancelled
 from .permissions import PluginPermissionDenied, is_trusted  # noqa: F401 - 兼容门面判断
 
 STATE_SUB = "node_ops"
@@ -44,7 +45,7 @@ MAX_CATALOG_ENTRIES = 5000
 MAX_REQUIREMENTS_BYTES = 512 * 1024
 MAX_CATALOG_BYTES = 4 * 1024 * 1024
 MAX_NAME_LEN = 120
-_CLASS_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,120}\Z")
+_CLASS_RE = re.compile(r"^(?! )(?!.* $)[\w. :()\[\]-]{1,200}\Z")
 _REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,128}\Z")
 _COMMIT_RE = re.compile(r"^[A-Za-z0-9._/@+-]{1,200}\Z")
 _BAD_NAME_CHARS = set('/\\:*?"<>|')
@@ -867,6 +868,32 @@ def import_node_catalog(raw_text: str) -> dict:
     return {"ok": True, "count": len(entries), "updated_at": updated_at, "path": str(path)}
 
 
+def check_node_classes(class_names) -> dict:
+    """只查当前实例的实时注册表；离线、超时或异常响应不能当成缺失。"""
+    from .comfy import ComfyClient
+
+    if not isinstance(class_names, list) or not 1 <= len(class_names) <= 128:
+        raise _bad("请提供 1 至 128 个节点类名")
+    for name in class_names:
+        if (not isinstance(name, str) or not name.strip() or len(name) > 200
+                or name.strip() in (".", "..") or any(ord(c) < 32 for c in name)):
+            raise _bad("工作流包含无效的节点类名")
+    names = list(dict.fromkeys(class_names))
+    missing = []
+    deadline = time.monotonic() + 15
+    with ComfyClient(timeout=4.0) as client:
+        for name in names:
+            if time.monotonic() >= deadline:
+                raise CliError("comfy_timeout", "节点复检超时，请减少类名后重试。")
+            # object_info_for 会缓存未命中且吞掉连接错误，不适用于重启后复检。
+            info = client.get("/object_info/" + urllib.parse.quote(name, safe=""))
+            if info == {}:
+                missing.append(name)
+            elif not isinstance(info, dict) or not isinstance(info.get(name), dict):
+                raise CliError("bad_response", "ComfyUI 未返回有效的节点定义，无法判定缺失。")
+    return {"checked": len(names), "items": map_missing_nodes(missing), "count": len(missing)}
+
+
 def map_missing_nodes(class_names, *, catalog=None) -> list:
     """类名精确匹配目录仓库；未命中明确 unknown，不猜相似名。"""
     if isinstance(class_names, str):
@@ -948,8 +975,12 @@ def _snapshot_for_auto(facade, note: str, handle=None) -> dict:
         return {"ok": False, "skipped": True, "error": "env_snapshot 缺少 snapshot_for_auto"}
     try:
         res = fn(facade, note, handle=handle)
+    except TaskCancelled:
+        raise
     except Exception as exc:  # noqa: BLE001 - 快照失败不拖垮安装，记录原因
         return {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:300]}"}
+    if not isinstance(res, dict) or not res.get("id") or res.get("custom_nodes_error"):
+        return {"ok": False, "error": "未创建有效的节点快照，请检查节点目录和数据目录权限。"}
     return {"ok": True, "result": res}
 
 
@@ -1395,6 +1426,9 @@ def update_node(name, *, confirm: bool = False, facade=None, comfy_dir=None, han
                        data={"files": dirty})
     _progress(handle, detail=f"更新前自动快照：{base_name}", progress=20)
     snapshot = _snapshot_for_auto(facade, f"更新节点 {base_name} 前自动快照", handle=handle)
+    if not snapshot.get("ok"):
+        raise CliError("safety_snapshot_failed", "更新前快照失败，已中止更新。",
+                       hint="检查数据目录和节点目录权限后重试。")
     rc, out, err = _git_text(path, ["rev-parse", "HEAD"], facade=facade, handle=handle)
     if rc != 0 or not out:
         raise CliError("git_failed", f"读取当前提交失败：{err[:200] or 'git 错误'}")

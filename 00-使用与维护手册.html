@@ -159,8 +159,8 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <tr><td>队列</td><td><code>queue</code> 1.4.0</td><td>查任务状态、输出兼容与实时预览；任务记忆记录最近 100 条入队参数（重启框架清空），未完成任务可一键重跑；取消单项与清空队列的影响不同。</td></tr>
 <tr><td>模型枚举</td><td><code>models</code> 1.1.0</td><td>枚举目标服务的模型、采样器和调度器。</td></tr>
 <tr><td>状态与电源</td><td><code>status</code> 1.2.0</td><td>核对后端状态；启动服务与释放显存需分别由对应按钮操作，不提供额外二次确认弹窗。</td></tr>
-<tr><td>环境管理</td><td><code>env_manager</code> 1.0.0</td><td>只读环境体检、依赖安装（确认+任务中心）、加速组件候选、环境快照回滚、首次体检卡片与环境配方导出/导入。</td></tr>
-<tr><td>节点管理</td><td><code>node_manager</code> 1.0.0</td><td>扫描自定义节点、启动日志诊断、缺失节点映射、Git 安装/启停/更新/回滚与依赖冲突静态扫描。</td></tr>
+<tr><td>环境管理</td><td><code>env_manager</code> 1.0.0</td><td>只读环境体检、依赖安装与同解释器版本复检、加速组件候选、环境快照差异和分项重试、首次体检卡片与环境配方导出/导入。</td></tr>
+<tr><td>节点管理</td><td><code>node_manager</code> 1.0.0</td><td>扫描自定义节点、启动日志诊断、工作流缺失类定位与来源匹配、Git 安装/启停/更新/回滚、依赖重试与重启后注册复检。</td></tr>
 </table>
 <h3 id="features-2">扩展工作台（20）</h3>
 <table>
@@ -290,7 +290,7 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <li>在「参考姿势」模态输入<strong>绝对路径</strong>登记（仅本机管理员；CLI 用 <code>comfyctl previz refs register &lt;路径&gt;</code>）；登记只记录路径，不复制文件；移除登记不删源。</li>
 <li>原图/缩略图/原始数据的版权归原作者 ギア（@giaaibusi，<code>https://ai-pose-gallery.pages.dev/</code>），中文版由 Anhao 维护；<strong>非商业使用，再分发/转载/再售以原作者条款为准</strong>。本插件与上游无隶属或背书关系。</li>
 <li>当前版本参考库仅做浏览、复制参考信息与设为 3D 参考底图（仅当前会话），不写入工程 JSON，也不把 2D 参考图自动转成 3D 关节角度。</li>
-</ul></section><section id="care"><a class="back" href="#home">回到首页 ↑</a><h2>日常维护、备份与迁移</h2><div class="toc"><a href="#care-1">维护前：认准这一份 Studio</a><a href="#care-2">怎样安全停机</a><a href="#care-3">备份清单：哪些文件值得单独保存？</a><a href="#care-4">配置和状态到底在哪里？</a><a href="#care-5">做一份可验证的备份</a><a href="#care-6">升级与回退的判断顺序</a><a href="#care-7">维护频率和交接</a></div><p>先分清三件事：<strong>升级程序用新目录，找回用户资料靠独立备份，撤销程序卸载用原目录的卸载器。</strong> 三者互相不能替代。安装包和 <code>.bridge-undo-</code> 程序备份都不包含一份完整的个人资料快照。</p>
+</ul></section><section id="care"><a class="back" href="#home">回到首页 ↑</a><h2>日常维护、备份与迁移</h2><div class="toc"><a href="#care-1">维护前：认准这一份 Studio</a><a href="#care-2">怎样安全停机</a><a href="#care-3">备份清单：哪些文件值得单独保存？</a><a href="#care-4">配置和状态到底在哪里？</a><a href="#care-5">做一份可验证的备份</a><a href="#care-6">升级与回退的判断顺序</a><a href="#care-7">工作流缺节点或依赖安装后仍报错</a><a href="#care-8">快照只恢复了一部分怎么办？</a><a href="#care-9">维护频率和交接</a></div><p>先分清三件事：<strong>升级程序用新目录，找回用户资料靠独立备份，撤销程序卸载用原目录的卸载器。</strong> 三者互相不能替代。安装包和 <code>.bridge-undo-</code> 程序备份都不包含一份完整的个人资料快照。</p>
 <h3 id="care-1">维护前：认准这一份 Studio</h3>
 <p>在文件管理器中找到平时使用的程序根目录，核对启动方式、<code>config.json</code>/状态命令给出的端口和当前工作流。打开该目录的 PowerShell，不要在下载目录或另一个副本中操作。便携版可用以下命令查询版本和桌面服务状态；它们不是启动指令。</p>
 <div class="lang">powershell</div><pre><code>.\runtime\python.exe -I -B -X utf8 py/main.py --version
@@ -337,7 +337,20 @@ $a.Hash -eq $b.Hash</code></pre>
 <li><strong>只想换一个插件</strong>：优先用匹配宿主和来源已核实的插件包，先验证再预演。单插件回退不能回退宿主或数据库；改过的随包插件在整包卸载时可能被保留。见<a href="#build">维护者指南</a>。</li>
 <li><strong>只想卸载程序</strong>：先单独保留这份手册或原 ZIP，随包文档也属于会被移动的程序文件。卸载不等于释放同等磁盘空间。具体操作见<a href="#restore">卸载与恢复</a>。</li>
 </ul>
-<h3 id="care-7">维护频率和交接</h3>
+<h3 id="care-7">工作流缺节点或依赖安装后仍报错</h3>
+<ol>
+<li>确认当前实例，启动 ComfyUI。在「节点管理 → 缺失节点映射」选择 API 或 UI 工作流 JSON（最多 8 MiB、128 个不同类）。浏览器本地提取类名和编号，只把类名发给 Studio，向当前实例逐类查询。UI 图会排除停用、旁路及常见画布节点；未注册不一定代表缺包，也可能是前端专用节点或导入失败。</li>
+<li>按编号核对工作流和启动日志。离线时可手填类名，按行或逗号分隔，点「匹配来源」。只精确匹配已导入的本地目录；未命中不猜仓库。填入来源后核对仓库、分支和安装目录，再勾选确认。源码保留但依赖失败时，在节点列表勾选该行，点「重试依赖」。</li>
+<li>在「环境管理」确认解释器并体检。安装结束后会在同一解释器重新读取包版本，检查支持的直接依赖规格（包括显式的本地构建标记）。不代表所有可选依赖、原生库或 GPU 已可用；跳过的 requirements 行需自行核查。配方和快照每批最多同步 100 项，后续失败不会撤销前面已安装的包。</li>
+<li>手动重启 ComfyUI 后，在原页点「检查 / 重启后复检」；若已关闭页面，重新选择文件。离线、超时或无效响应不作为缺失结论。注册通过后再用原工作流小批量验证。</li>
+</ol>
+<h3 id="care-8">快照只恢复了一部分怎么办？</h3>
+<ul>
+<li>在「环境管理」认准实例和快照 ID，先对比。节点更新前无法保存有效节点快照时会中止更新。快照是版本清单，不是源码、未提交修改、模型或输出的副本。未采集到节点清单的旧快照也不要用于全量恢复。</li>
+<li>停止 ComfyUI 再确认恢复。全量恢复会把多余节点移到恢复目录，节点清单出错或数量不符时会中止。任务详情列出安全快照、恢复目录、缺失节点及日志。快照不自动下载缺失节点，先补齐对应来源；有本地修改的仓库需先自行处理。</li>
+<li>修正失败原因后，可从任务详情单独重试核心、节点版本或 Python 依赖。每次重新确认、检查实例和停机状态、创建新的安全快照；分项重试不移动多余目录。若移动本身失败，须检查目录占用和权限，重新对比后再决定是否全量恢复。恢复后再次体检、复检节点并核对差异。</li>
+</ul>
+<h3 id="care-9">维护频率和交接</h3>
 <p>每次重要导入、升级或改默认工作流前做快照；定期抽查“库记录能否打开原图、工作流能否预检、备份能否在副本恢复”。磁盘告急时先查原图、视频、外置输出、备份和回收站各自体积，不直接清空 <code>.state</code> 或程序备份槽。移交给维护人员时只给版本、启动方式、症状、最近变更、已验证步骤和脱敏错误码。</p></section><section id="fix"><a class="back" href="#home">回到首页 ↑</a><h2>按症状排障</h2><div class="toc"><a href="#fix-1">双击没反应、白屏或启动即退出</a><a href="#fix-2">地址打不开、登录不符合预期</a><a href="#fix-3">面板能打开，但插件提示缺少依赖</a><a href="#fix-4">端口被占用或想换端口</a><a href="#fix-5">工作流导入失败、看不到工作流或显示未注册</a><a href="#fix-6">图片能看，但找不到参数或库记录</a><a href="#fix-7">ComfyUI 不在线、工作流缺字段或预检失败</a><a href="#fix-8">出图不符合预期或 LoRA 重复叠加</a><a href="#fix-9">已点击生成，却没有回执</a><a href="#fix-10">插件或 AI 命令不可用</a><a href="#fix-11">卸载、恢复或校验被拒绝</a><a href="#fix-12">怎样报告才能让别人复现？</a></div><p>先记下版本、包类型、启动方式、出错时间和最后一次成功动作。每次只改一个条件；恢复后按原步骤验证。遇到身份、文件冲突或未知提交结果，先保留现场，不通过重复写入来试错。</p>
 <h3 id="fix-1">双击没反应、白屏或启动即退出</h3>
 <ul>
@@ -1255,6 +1268,9 @@ if ($LASTEXITCODE) { throw &#x27;插件校验失败&#x27; }
 <p>创作助手的本地图鉴检索、思考强度选择与问答卡参考了 <a href="https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/penna">L.Y_Comfyui_Launcher 中的 Penna</a> 的交互思路。Bridge Studio 独立实现，未复制上游提示词模板或标签数据。</p>
 <p>LoRA 触发词联动、工作流草稿和模型组件选择参考了 <a href="https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/presentation/screens/comfyui_workbench">L.Y_Comfyui_Launcher 的工作台交互</a>，由 Bridge Studio 独立实现。</p>
 <p>区域空间关系与本地打标参考了 luoye240 的 <a href="https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/penna/core/harness">L.Y_Comfyui_Launcher</a> 中的 Penna 功能，感谢 <a href="https://github.com/storyAura/Penna">Penna</a> 和 L.Y 项目贡献者。Bridge Studio 使用原生 JavaScript 和 Python 独立实现，未引入上游应用代码、词库、提示词预设或模型权重。</p></section><section id="changes"><a class="back" href="#home">回到首页 ↑</a><h2>版本变更</h2><div class="toc"><a href="#changes-1">未发布（main 后续修补）</a><a href="#changes-2">0.21.8 B+ UI3.3 发布候选版（2026-12-25）</a><a href="#changes-3">0.21.8 B+ 本地开发版</a><a href="#changes-4">0.21.8（实验版）</a><a href="#changes-5">0.21.7（实验版）</a><a href="#changes-6">0.21.6（实验版）</a><a href="#changes-7">0.21.5（实验版）</a><a href="#changes-8">0.21.3</a><a href="#changes-9">0.21.2</a><a href="#changes-10">0.21.1</a><a href="#changes-11">0.21.0</a><a href="#changes-12">0.20.0</a><a href="#changes-13">0.19.0</a><a href="#changes-14">0.18.0</a><a href="#changes-15">0.17.0</a><a href="#changes-16">0.16.1</a><a href="#changes-17">0.16.0</a><a href="#changes-18">0.15.0</a><a href="#changes-19">0.14.0</a></div><h3 id="changes-1">未发布（main 后续修补）</h3>
+<ul>
+<li>环境与节点维护：从 API/UI 工作流定位未注册节点，匹配本地来源并在重启后复检；安装后核实实际包版本，配方与快照的依赖按批次同步。节点更新前快照失败时停止更新，拒绝用不完整清单移动节点，恢复结果标明安全快照、缺失项和分项重试入口。</li>
+</ul>
 <ul>
 <li>吸收 Kano 审计清单 K-01..K-23（详见 <code>docs/kano-absorption.md</code>）：多 ComfyUI 实例与共享模型目录、环境体检/依赖/加速组件/快照回滚/配方、自定义节点管理与 Git 镜像加速、统一模型库与下载队列、宿主任务中心与顶栏多卡监控、插件声明式设置/权限门面/日志诊断台/事件与服务/本地插件包安装回滚/UI 槽位与拖入规则、更新说明与手动指引、工作流整理元数据与依赖清单、图库参数差异与批量文件操作、命令面板（Ctrl+K）、本机管理员文件编辑与系统终端、ComfyUI 原生界面入口。新增 <code>env_manager</code>、<code>node_manager</code>、<code>model_hub</code>、<code>console</code>、<code>webui</code> 五个插件，插件总数 35。保留既有 30 个内置插件向后兼容；本机 ComfyUI 可从桌面顶栏在单独的 WebView2 配置文件中打开，支持返回工作台保留画布、就绪重试与日志批次切换；网页和远程实例保留浏览器入口。</li>
 <li>ComfyUI Image Meta Inspector 升级至 3.7：支持粘贴/拖入图片接管与复制原图并存、MOSS/Flux3/Ideogram4 等自定义提示词节点的离线还原、结构化布局 JSON 保留、<code>widgets_values_named</code> 工作流与更多 LoRA 加载器及栈字段解析。未知 JSON 与深层 JSON 提示词保持原样且不再触发递归错误，caption 行表拆分改为线性扫描，ZML 单 LoRA 不再重复记录；粘贴/拖入仅接受常见位图类型并拒绝 SVG；伴随组件 README 的许可说明更正为仓库 CC BY-NC 4.0。</li>
