@@ -1,0 +1,29 @@
+{
+  "id": "console",
+  "name": "文件与终端",
+  "version": "1.0.0",
+  "api": 2,
+  "min_framework_version": "0.21.8",
+  "entry": "plugin.py",
+  "description": "本机管理员的只读目录浏览、纯文本编辑（乐观锁/备份）与系统终端入口",
+  "author": "agent-bridge",
+  "group": "extension",
+  "permissions": {
+    "fs": ["read", "write"],
+    "shell": true,
+    "storage": true
+  },
+  "settings": [
+    {
+      "id": "max_kb",
+      "label": "编辑器文件大小上限（KB）",
+      "type": "number",
+      "default": 512,
+      "min": 64,
+      "max": 4096,
+      "integer": true,
+      "description": "超过上限的文本文件拒绝打开，避免误加载大日志或模型文件。",
+      "order": 1
+    }
+  ]
+}

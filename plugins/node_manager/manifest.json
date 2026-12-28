@@ -1,0 +1,42 @@
+{
+  "id": "node_manager",
+  "name": "节点管理",
+  "version": "1.0.0",
+  "api": 2,
+  "description": "扫描、安装、启停、更新、回滚自定义节点，解析启动日志并诊断依赖冲突",
+  "author": "agent-bridge",
+  "entry": "plugin.py",
+  "min_framework_version": "0.21.8",
+  "group": "core",
+  "permissions": {
+    "fs": ["read", "write"],
+    "git": true,
+    "python": true,
+    "http": [
+      "https://raw.githubusercontent.com",
+      "https://github.com"
+    ],
+    "storage": true
+  },
+  "settings": [
+    {
+      "id": "default_depth",
+      "label": "默认克隆深度",
+      "type": "number",
+      "integer": true,
+      "default": 1,
+      "min": 0,
+      "max": 10000,
+      "description": "新建节点默认浅克隆深度；0 表示完整历史",
+      "order": 10
+    },
+    {
+      "id": "auto_snapshot",
+      "label": "写操作前自动快照",
+      "type": "boolean",
+      "default": true,
+      "description": "安装、更新、回滚节点前调用环境快照；快照模块不可用时自动跳过",
+      "order": 20
+    }
+  ]
+}

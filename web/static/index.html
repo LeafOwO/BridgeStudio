@@ -31,6 +31,8 @@ try{
 <link rel="stylesheet" href="/plugin/annotations/annotations.css">
 <link rel="stylesheet" href="/static/composer.css">
 <link rel="stylesheet" href="/static/shell.css">
+<link rel="stylesheet" href="/static/command-palette.css">
+<link rel="stylesheet" href="/static/platform-extra.css">
 </head>
 <body>
 <svg class="symbolBank" width="0" height="0" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
@@ -90,6 +92,8 @@ try{
       <span>Bridge <b>Studio</b></span>
     </h1>
     <div class="connection"><div class="dot" id="dot"></div><div class="meta" id="hdr">连接中…</div></div>
+    <select id="instanceSel" class="hbtn" hidden aria-label="切换 ComfyUI 实例" title="切换 ComfyUI 实例"></select>
+    <div id="titlebarSlots" class="slot-row" hidden></div>
     <button id="comfyAction" class="hbtn" hidden type="button">启动 ComfyUI</button>
     <button id="machineTrigger" type="button" aria-haspopup="dialog" title="本机性能" aria-label="本机性能" hidden>
       <svg class="ico" aria-hidden="true"><use href="#bi-stat"/></svg><span id="cpuBrief">CPU</span><span id="gpuBrief">GPU</span>
@@ -222,6 +226,14 @@ try{
     <section id="tab-queue">
       <div class="workstrip"><h2>任务中心</h2><button id="refreshQueue">刷新</button><button id="rerunUnfinished" disabled>重跑未完成</button><button id="clearQueue" class="danger" disabled>清空等待队列</button></div>
       <div id="queueNotice" class="hint" role="status" hidden></div>
+      <div class="card" id="backgroundTasksCard">
+        <h2>后台任务</h2>
+        <div id="backgroundTasks"></div>
+      </div>
+      <div class="card" id="downloadQueueCard">
+        <h2>模型下载队列</h2>
+        <div id="downloadQueue"></div>
+      </div>
       <div class="card" id="queueRerolls" hidden>
         <h2>本页重抽回执</h2>
         <div id="queueRerollReceipts" aria-live="polite"></div>
@@ -298,6 +310,13 @@ try{
           </div>
           <button id="shelfBatchRecycle" class="danger">移入回收站</button>
         </div>
+        <div id="shelfFileTools" class="ms-line">
+          <input id="shelfBatchTarget" placeholder="目标子目录（留空=根目录）" aria-label="批量目标子目录">
+          <button id="shelfBatchMove" type="button">移动所选</button>
+          <button id="shelfBatchCopy" type="button">复制所选</button>
+          <input id="shelfBatchNewName" placeholder="新文件名（含扩展名）" aria-label="新文件名">
+          <button id="shelfBatchRename" type="button">重命名所选</button>
+        </div>
         <button id="shelfBatchRestore" class="primary" hidden>恢复所选</button>
       </fieldset>
       <div class="gal" id="gal"></div>
@@ -348,6 +367,41 @@ try{
     <!-- 设置 -->
     <section id="tab-set">
       <div id="settingsGroups" role="group" aria-label="设置分类"></div>
+      <div class="card" id="envHealthCard" hidden></div>
+      <div class="card" id="instanceManagerCard">
+        <h2>ComfyUI 实例</h2>
+        <div id="instanceManager"></div>
+        <form id="instanceAddForm" hidden autocomplete="off">
+          <div class="row">
+            <input id="instId" placeholder="实例 id（小写字母/数字/-）" aria-label="实例 id" maxlength="32">
+            <input id="instName" placeholder="显示名称" aria-label="实例名称" maxlength="60">
+          </div>
+          <div class="row">
+            <input id="instUrl" placeholder="ComfyUI 地址（默认 http://127.0.0.1:8188）" aria-label="ComfyUI 地址">
+            <input id="instDir" placeholder="ComfyUI 目录（comfy_dir）" aria-label="ComfyUI 目录">
+            <input id="instPython" placeholder="Python 路径（可选）" aria-label="Python 路径">
+          </div>
+          <div class="row">
+            <label class="hint"><input id="instRemote" type="checkbox"> 远端地址（需 SSH 隧道或自行转发）</label>
+            <button type="submit" class="primary">新增实例</button>
+          </div>
+        </form>
+        <div id="remoteStatusBox"></div>
+      </div>
+      <div class="card" id="gitMirrorCard">
+        <h2>Git 镜像加速</h2>
+        <div class="hint">只改写克隆/拉取时的实际请求地址，仓库 origin 仍保持上游；镜像失败时按配置回退。</div>
+        <label class="row"><input id="gmEnabled" type="checkbox"> 启用 Git 镜像</label>
+        <div class="row"><input id="gmGithubPrefix" placeholder="GitHub 前缀（如 https://ghfast.top）" aria-label="GitHub 镜像前缀"></div>
+        <div class="row"><input id="gmRawPrefix" placeholder="Raw 前缀（可选）" aria-label="Raw 镜像前缀"></div>
+        <label class="row"><input id="gmFallback" type="checkbox" checked> 镜像失败时回退上游</label>
+        <div class="row">
+          <button id="gmSave" type="button" class="primary">保存镜像设置</button>
+          <input id="gmTestUrl" placeholder="测试地址（https://github.com/...）" aria-label="测试地址">
+          <button id="gmTest" type="button">连通测试</button>
+        </div>
+        <div class="hint" id="gmHint" role="status"></div>
+      </div>
       <div class="card">
         <h2>默认工作流</h2>
         <div class="row">
@@ -364,6 +418,12 @@ try{
           <div class="kv"><span>最新版本</span><span id="latestVersion">尚未检查</span></div>
         </div>
         <div class="hint" id="updateHint">启动时会自动检查一次；结果只在这里显示，不会弹出提示。</div>
+        <div id="updateRelease" hidden>
+          <div class="row"><strong id="updateReleaseName"></strong><button id="updateDownload" type="button" hidden>打开下载页</button></div>
+          <pre id="updateNotes" class="update-notes"></pre>
+          <ol id="updateSteps" class="update-steps"></ol>
+          <div class="hint" id="updateMirrorHint"></div>
+        </div>
         <div class="row" style="margin-top:10px">
           <button id="updateCheck" type="button">检查更新</button>
           <button id="updateOpenProject" type="button">打开项目主页</button>
@@ -381,6 +441,22 @@ try{
         </div>
         <div class="hint" id="pluginManageHint" role="status" aria-live="polite"></div>
         <div id="pluginManageBox"></div>
+        <details id="pluginLogsPanel" class="advanced">
+          <summary>插件日志与诊断</summary>
+          <div class="row"><select id="pluginLogFilter" aria-label="筛选插件日志"><option value="">全部插件</option></select><button id="pluginLogRefresh" type="button">刷新日志</button><button id="pluginLogClear" type="button">清空日志</button></div>
+          <pre id="pluginLogBox" tabindex="0"></pre>
+          <div class="hint" id="pluginDiagHint" role="status"></div>
+        </details>
+        <div class="row" style="margin-top:8px">
+          <label class="hint" for="pluginPackageFile">本地插件包（.zip）</label>
+          <input id="pluginPackageFile" type="file" accept=".zip,application/zip">
+          <button id="pluginPackageInstall" type="button">安装本地插件包</button>
+        </div>
+      </div>
+      <div class="card" id="pluginSettingsCard">
+        <h2>插件设置</h2>
+        <div class="hint">声明了 settings 的插件会在这里自动生成表单；保存后按插件隔离存放。</div>
+        <div id="pluginSettingsBox"></div>
       </div>
 
       <div class="card" id="civitaiAccountCard" style="order:-1" hidden>
@@ -538,6 +614,7 @@ try{
   <div class="setup-box">
     <div class="row"><h2>首次设置</h2><button id="offlineSetup" type="button">离线进入</button></div>
     <div class="sub">扫描本机 ComfyUI，选要注册的工作流，保存后即可出图。</div>
+    <div class="card" id="setupHealthCard" hidden></div>
 
     <div class="step">
       <h3>① ComfyUI 目录</h3>
@@ -609,6 +686,7 @@ try{
 
 <dialog id="machinePanel" aria-labelledby="machineTitle">
   <div class="meter-head"><h2 id="machineTitle"><svg class="ico"><use href="#bi-stat"/></svg> 本机性能</h2>
+    <select id="machineGpuSelect" aria-label="选择显示的显卡"></select>
     <button id="machinePause" type="button">暂停</button>
     <button type="button" id="machineClose" title="关闭" aria-label="关闭"><svg class="ico" aria-hidden="true"><use href="#st-x"/></svg></button>
   </div>
@@ -635,6 +713,7 @@ try{
         <button id="shelfActual" type="button" title="实际像素">1:1</button>
         <button id="shelfZoomIn" aria-label="放大" title="放大（+）">+</button>
       </div>
+      <div id="shelfCompareDiff" class="ms-diff" hidden></div>
     </div>
     <aside id="shelfDetailScroll" aria-label="作品详情">
       <div id="shelfDetailPath"></div>
@@ -767,5 +846,8 @@ try{
 <script src="/static/workspaces.js" defer></script>
 <script src="/static/panel.js" defer></script>
 <script src="/static/creative-bridge.js" defer></script>
+<script src="/static/command-palette.js" defer></script>
+<script src="/static/platform-ui.js" defer></script>
+<script src="/static/kano-extras.js" defer></script>
 </body>
 </html>

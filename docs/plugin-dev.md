@@ -74,4 +74,15 @@ node --test tests/lorahub.test.cjs
 - `group`：分组字段；精确等于 `core` 时归入「核心底座模块」，缺省或其它值归入「扩展工作台」。
 - `author`：可选作者名，最多 80 字符。
 
-插件被设置页关闭后不再加载，不注册命令、路由、静态资源、面板、钩子、能力，也不启动独立进程；需要跨插件联动的代码应把对方插件视为可选，并在能力不存在时给出可读降级。卸载会把插件目录移入数据目录归档并保留关闭标记，不会删除用户数据或 `.state` 内容。
+## 插件被设置页关闭后不再加载，不注册命令、路由、静态资源、面板、钩子、能力，也不启动独立进程；需要跨插件联动的代码应把对方插件视为可选，并在能力不存在时给出可读降级。卸载会把插件目录移入数据目录归档并保留关闭标记，不会删除用户数据或 `.state` 内容。
+
+## 平台能力（0.21.8 后续）
+
+- **声明式设置（K-08）**：`manifest.json` 可选 `settings` 数组；每项字段 `id/label/type/default/description/placeholder/options/min/max/step/integer/order/required/optional/warning/showWhen`，`type` 支持 `boolean/string/number/select/path/text/port`。设置保存在 `.state/plugin_settings/<id>.json`（不写 `config.json`）；插件内用 `ctx.settings.get(key)` / `get_all()` / `set(values)` / `on_change(fn)`。非法 schema 在加载时拒绝并进入诊断。
+- **权限声明与门面（K-09）**：可选 `permissions` 字段；支持 `fs`（`read`/`write` 列表）、`http`（`https://host[:port]` 精确来源白名单）、`git`、`python`、`shell`、`storage`、`system`、`metrics`、`gallery`。新插件与第三方插件应显式声明，并通过 `ctx.facade.fs_read_bytes/fs_write/http_request/http_get_json/python_run/git/metrics/open_terminal/open_folder` 调用受控能力；未声明时高风险门面被拒绝并记入日志。原有内置插件仍视为可信以保持兼容。这是"声明 + 门面校验 + 用户披露"，不是操作系统级沙箱。
+- **任务与下载（K-06/K-05）**：`ctx.run_task(title, fn, cancellable=True)` 返回任务快照，`fn(handle)` 可调用 `handle.update(detail="…", progress=0..100)`、`handle.check_cancel()`、`handle.bind_process(proc)`；`ctx.enqueue_download(url, target_dir, filename, expected_sha256=…)` 只允许写入模型目录白名单，支持断点、暂停/继续/取消与校验。
+- **服务与事件（K-11）**：`ctx.provide_service(name, obj)`、`ctx.consume_service(name, provider_plugin=None)`、`ctx.list_services()`；`ctx.emit("pluginId:event", payload)`（事件名必须以本插件 id 为前缀）与 `ctx.on("otherPlugin:event", fn)`，插件退役/重载时自动清理订阅与提供。
+- **UI 贡献点（K-23）**：manifest 可选 `ui: {"titlebar":[{id,label,url,title?,order?}], "status":[...]}` 或运行期 `ctx.register_ui_slot(kind, item)`（`url` 只能指向 `/plugin/<id>/...`）；`ctx.register_drop({id,label,accept,url})` 登记拖入规则，`accept` 支持扩展名（`.json`）与 MIME（`text/plain`、`image/*`），`url` 必须属于 `/api/<id>/`。
+- **本地插件包（K-21）**：`POST /api/plugins/install-local`（仅本机管理员；`{archive_base64, confirm:true, upgrade?:true}`）与 `POST /api/plugins/rollback`（`{id, confirm:true}`）；zip 需根目录含 `manifest.json`，严格拒绝链接/特殊文件/重复名/越界/超限，预装内置插件不可覆盖；已通过校验但加载失败时自动撤销安装或回滚上一版。
+- **路由权限装饰**：对敏感插件路由设置 `handler.local_browser_only = True`（要求本机回环来源与同源浏览器请求）仍是最低要求；写操作还需校验 `confirm: true` 并由 `ctx.run_task` 执行。
+- **诊断**：`ctx.log(msg)` 写入每插件 300 条环形日志（自动脱敏凭据）；`GET /api/plugins/logs`、`POST /api/plugins/logs/clear`、`GET /api/plugins/diagnostics`、`POST /api/plugins/reload` 仅限本机管理员。

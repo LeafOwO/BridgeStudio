@@ -12,6 +12,10 @@
 | 启用 / 重试 | 从 `disabled_plugins` 移除并定向加载目标目录；错误插件或新目录未加载项显示「重试」；旧版回退项显示「重试加载」 | 本机管理员 | 点「关闭」 |
 | 重试关闭 | 上次停止失败（`close_failed`）时再次尝试停止并退役该插件 | 本机管理员 | 停止成功后转为关闭状态 |
 | 卸载 | 先退役目标，再把插件目录移动到数据目录的 `.state/plugins-removed/<id>-UTC时间戳/`；`disabled_plugins` 保留该 id（tombstone），升级或重装后仍保持关闭 | 本机管理员；请求必须带 `"confirm": true` | 把归档目录移回 `plugins/<id>/` 后在管理页点「启用」 |
+| 重载 | 退役旧上下文并从同目录重新激活，清理旧路由/面板/能力/事件订阅 | 本机管理员 | 再次重载或还原代码 |
+| 本地安装插件包 | 严格校验 zip（仅普通文件、无链接/重复/越界/超限/加密、清单合法、不覆盖预装插件），安装到 `plugins/<id>/` 并记录版本；加载失败自动撤销或回滚 | 本机管理员；`confirm: true`；升级需 `upgrade: true` | 回滚到上一版备份或手工移除 |
+| 回滚插件包 | 按 `.state/plugin_registry.json` 的上一版本备份恢复 | 本机管理员；`confirm: true` | 再次安装新版 |
+| 插件日志/诊断 | 查看每插件环形日志（自动脱敏）、加载错误分类、本地包注册表 | 本机管理员 | 清空日志或重载插件 |
 
 ## 2. 代码位置
 
@@ -24,7 +28,7 @@
 | `web/static/plugin-manage.js` | 设置页插件管理卡片、详情弹窗、动作与请求序列控制 |
 | `web/static/panel.js` | 面板列表稳健刷新（`refresh()` / `ready()` 导出、旧入口清理、空列表处理） |
 | `web/static/settings.js`、`web/static/desk.js` | 按 manifest `group` 分组；面板未加载入口提示；旧字段编辑器入口检查 |
-| `plugins/*/manifest.json` | 13 个核心底座模块声明 `"group": "core"`；其余默认扩展工作台 |
+| `plugins/*/manifest.json` | 15 个核心底座模块声明 `"group": "core"`；其余默认扩展工作台 |
 | 测试 | `tests/test_plugin_management.py`、`tests/plugin-manage-ui.test.cjs` 与既有回归套件 |
 
 ## 3. Manifest 可选字段
@@ -35,6 +39,11 @@
 | `homepage` | string | 可选插件库或项目页，仅允许 http 或 https、无用户名密码、无空白和控制字符、长度不超过 300；非法值按空忽略 |
 | `group` | string | 精确等于 `core` 归核心底座模块；其余或缺省归扩展工作台 |
 | `author` | string | 可选作者名，最多 80 字符；非字符串按空处理 |
+| `permissions` | object | 可选权限声明：`fs`（`read`/`write` 列表）、`http`（精确来源白名单）、`git`/`python`/`shell`/`storage`/`system`/`metrics`/`gallery` 布尔；未知字段拒绝加载 |
+| `settings` | array | 可选声明式设置 schema（字段见 `docs/plugin-dev.md`）；非法 schema 在加载时报错并进入诊断 |
+| `ui` | object | 可选 UI 贡献点：`titlebar` / `status` 数组，每项 `{id,label,url,title?,order?}`，`url` 限本插件 `/plugin/<id>/` |
+
+目录接口 `GET /api/plugins` 的 `catalog` 每项还包含 `permissions`（声明/可信/权限摘要）、`permission_warning`、`settings_count`、`ui_slots`、`drops`；错误项包含 `category` 与 `repair` 建议。
 
 ## 4. HTTP 接口
 
@@ -44,6 +53,15 @@
 | `POST /api/plugins/disable` | 本机管理员 | `{"id": "<plugin-id>"}` | `{"id","enabled":false,"loaded":false}` | 400 参数错误；403 非本机管理员或只读账号；404 插件不存在；500 停止失败 |
 | `POST /api/plugins/enable` | 本机管理员 | `{"id": "<plugin-id>"}` | `{"id","enabled":true,"loaded":bool,"fallback":bool}` | 同上；`loaded:false` 表示加载失败；`fallback:true` 表示重试失败仍用旧版；`close_failed` 时返回 500 |
 | `POST /api/plugins/uninstall` | 本机管理员 | `{"id": "<plugin-id>","confirm":true}`（`confirm` 必须为布尔 true） | `{"id","removed":true,"archive":"<目录名>","warnings":[]}`，`warnings` 为字符串列表，可能含 `leftover_staging` | 400 缺 confirm 或多余字段；403；404；500 移动失败或目录不安全 |
+| `POST /api/plugins/reload` | 本机管理员 | `{"id": "<plugin-id>"}` | `{"id","loaded":bool,"version":"…","error"?}` | 已关闭或不存在的插件返回错误 |
+| `POST /api/plugins/install-local` | 本机管理员 | `{"archive_base64":"…","confirm":true,"upgrade"?:bool}` | `{"id","version","installed":true,"upgraded":bool,"loaded":true,"warnings":[]}` | 非法 zip/清单/越界/覆盖预装/加载失败 |
+| `POST /api/plugins/rollback` | 本机管理员 | `{"id":"<plugin-id>","confirm":true}` | `{"id","version","rolled_back":true,"load":…}` | 没有历史版本或路径不安全 |
+| `GET /api/plugins/logs` | 本机管理员（回环） | 查询 `plugin` / `level` / `category` / `limit` | `{"items":[…],"stats":{…}}` | 403 非本机管理员 |
+| `POST /api/plugins/logs/clear` | 本机管理员（回环） | `{"plugin"?: "<id>"}` | `{"cleared":n}` | 403 |
+| `GET /api/plugins/diagnostics` | 本机管理员（回环） | 无 | 错误分类、日志统计、本地包注册表、UI 槽位/拖入计数 | 403 |
+| `GET /api/plugin-settings` | 已登录用户 | 可选 `id` 查询 | 单个或全部声明 settings 插件的 schema 与有效值 | 400/404 |
+| `POST /api/plugin-settings` | 本机管理员（回环） | `{"id","values":{…}}` 或 `{"id","reset":true,"keys"?:[…]}` | 更新后的 schema 与有效值 | 类型/范围/必填校验失败 |
+| `GET /api/ui-slots`、`GET /api/plugin_drops` | 已登录用户 | 无 | 当前已加载插件贡献的槽位与拖入规则 | — |
 
 写接口统一要求：管理员角色 + 回环来源（非空 remote）；保留既有 Host、Origin、Referer 与 Cookie 校验；请求体上限 64 KiB，超出返回 413 且文案按 KB/MB 自适应。
 

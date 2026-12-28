@@ -49,7 +49,8 @@ def setUpModule():
     app = Path(scope.enter_context(tempfile.TemporaryDirectory(dir=ROOT / "tests", prefix="qa-qqcollect-")))
     (app / "py/agentbridge").mkdir(parents=True)
     for name in ("__init__.py", "config.py", "plugins.py", "output.py", "pathsafe.py", "filelock.py",
-                 "plugin_catalog.py", "sqlite_util.py", "media_meta.py", "registry.py", "workflow_store.py"):
+                 "plugin_catalog.py", "sqlite_util.py", "media_meta.py", "registry.py", "workflow_store.py",
+                 "permissions.py", "plugin_logs.py", "plugin_settings.py"):
         src = ROOT / "py" / "agentbridge" / name
         (app / "py" / "agentbridge" / name).write_bytes(src.read_bytes())
     shutil.copytree(ROOT / "plugins" / "qqcollect", app / "plugins" / "qqcollect",

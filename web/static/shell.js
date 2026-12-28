@@ -61,8 +61,20 @@
     };
   }).catch(()=>{});
   const dialog=$('#machinePanel'), trigger=$('#machineTrigger'), charts=$('#machineCharts');
+  const gpuSelect=$('#machineGpuSelect');
+  const gpuKey='bridge.health.gpu';
+  let pinnedGpu=0;
+  try{ pinnedGpu=Math.max(0, parseInt(localStorage.getItem(gpuKey)||'0',10)||0); }catch{}
   const samples = [];
   let paused=false, busy=false, timer;
+  if(gpuSelect){
+    gpuSelect.value=String(pinnedGpu);
+    gpuSelect.onchange=()=>{
+      pinnedGpu=Math.max(0, parseInt(gpuSelect.value,10)||0);
+      try{ localStorage.setItem(gpuKey,String(pinnedGpu)); }catch{}
+      refresh();
+    };
+  }
   const pct=(a,b)=>a!=null&&b>0?100*a/b:null;
   const amount=(n,scale)=> (n/scale).toFixed(1)+' GB';
   const pair=(item,scale)=>item?.total && item.used!=null ? amount(item.used,scale)+' / '+amount(item.total,scale):'不可用';
@@ -100,7 +112,23 @@
     return meter;
   }
   function render(data){
-    const now=Date.now(), gpu=data.gpus?.[0];
+    const now=Date.now();
+    const gpus=Array.isArray(data.gpus)?data.gpus:[];
+    if(gpuSelect){
+      const prev=gpuSelect.options.length;
+      if(prev!==gpus.length){
+        gpuSelect.replaceChildren();
+        gpus.forEach((item,idx)=>{
+          const opt=document.createElement('option');
+          opt.value=String(idx);
+          opt.textContent='GPU '+idx+' · '+(item.name||'');
+          gpuSelect.append(opt);
+        });
+      }
+      gpuSelect.hidden=gpus.length<=1;
+      if(gpus.length) gpuSelect.value=String(Math.min(gpus.length-1,pinnedGpu));
+    }
+    const gpu=gpus.length?gpus[Math.min(gpus.length-1,pinnedGpu)]:undefined;
     const row={time:now,cpu:data.cpu,ram:pct(data.memory?.used,data.memory?.total),gpu:gpu?.usage,
       vram:pct(gpu?.used,gpu?.total),disk:pct(data.disk?.used,data.disk?.total)};
     samples.push(row);
@@ -108,7 +136,10 @@
     $('#machineClock').nextElementSibling.textContent='最近 '+ Math.max(1,Math.round((now-samples[0].time)/1000))+' 秒';
     trigger.hidden=false;
     $('#cpuBrief').textContent='CPU '+(row.cpu==null?'…':percent(row.cpu));
-    $('#gpuBrief').textContent=gpu?'GPU '+percent(row.gpu):'内存 '+percent(row.ram);
+    $('#gpuBrief').textContent=gpu?'GPU '+percent(row.gpu)+(row.vram!=null?' 显存'+percent(row.vram):''):'内存 '+percent(row.ram);
+    const warn=(row.gpu!=null&&row.gpu>=90)||(row.vram!=null&&row.vram>=90)||(row.ram!=null&&row.ram>=95);
+    trigger.classList.toggle('warn',!!warn);
+    trigger.title=warn?'本机性能（显存或占用偏高）':'本机性能';
     const rows=[plot('CPU','cpu',(data.cores||'?')+' 个逻辑处理器','accent'),
                 plot('内存','ram',pair(data.memory,1073741824),'accent2')];
     if(gpu) rows.push(plot('GPU','gpu',gpu.name+(gpu.temp!=null?' · '+gpu.temp+' °C':''),'ok'),
@@ -130,6 +161,7 @@
     }catch{
       $('#machineClock').textContent='暂时无法读取';
       $('#cpuBrief').textContent='离线';$('#gpuBrief').textContent='';
+      trigger.classList.remove('warn');
     }finally{busy=false;schedule();}
   }
   trigger.onclick=()=>{dialog.showModal();refresh();};

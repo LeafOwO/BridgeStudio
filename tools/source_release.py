@@ -10,27 +10,28 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGINS = ('agent_gateway annotations batch civitai_hub extractor gallery hello image intake lora lora_hub meta models preset prompt '
-           'creative_studio previz qqcollect qqinbox queue run setup status studio style tag_library toolflow viewer web workflow').split()
+           'creative_studio previz qqcollect qqinbox queue run setup status studio style tag_library toolflow viewer web workflow '
+           'console webui node_manager model_hub env_manager').split()
 GROUPS = {
     'plugins/creative_studio': 'README.md workspace.py assistant.py assistant_tools.py jobs.py vision.py',
     'plugins/creative_studio/static': 'index.html studio.css model.js canvas.js app.js assistant.js replies.js library.js',
     '.github/workflows': 'offline.yml',
     '': '.gitignore .gitattributes LICENSE 00-使用与维护手册.html 01-给AI的操作与维护指南.txt README.md CHANGELOG.md FOR_AI.md SECURITY.md THIRD_PARTY.md requirements.txt pyproject.toml 启动面板.cmd',
     'bin': 'agent.cmd comfyctl.cmd comfyctl-web.cmd galleryctl.cmd promptctl.cmd upgrade.cmd 允许手机访问.cmd',
-    'docs': 'README.md quickstart.md user.md features.md maintenance.md troubleshooting.md agent-gateway.md plugin-dev.md workers.md release.md upgrade.md ai-upgrade.md previz.md plugin-management.md workflow-adaptation.md',
+    'docs': 'README.md quickstart.md user.md features.md maintenance.md troubleshooting.md agent-gateway.md plugin-dev.md workers.md release.md upgrade.md ai-upgrade.md previz.md plugin-management.md workflow-adaptation.md kano-absorption.md',
     'py': 'main.py',
-    'py/agentbridge': '__init__.py capabilities_builtin.py cli.py comfy.py comfy_media.py web_access.py plugin_catalog.py config.py filelock.py output.py pathsafe.py plugins.py sqlite_util.py win_dpapi.py media_meta.py worker.py worker_child.py registry.py workflow_store.py ws.py tray.py node_catalog.py',
+    'py/agentbridge': '__init__.py capabilities_builtin.py cli.py comfy.py comfy_media.py web_access.py plugin_catalog.py config.py filelock.py output.py pathsafe.py plugins.py sqlite_util.py win_dpapi.py media_meta.py worker.py worker_child.py registry.py workflow_store.py ws.py tray.py node_catalog.py instances.py gitmirror.py tasks.py downloads.py plugin_logs.py hostinfo.py permissions.py plugin_settings.py plugin_packages.py remote.py node_ops.py models_ops.py env_ops.py env_snapshot.py recipe.py',
     'py/agentbridge/services': '__init__.py applog.py batch.py comfy_log.py gallery.py image.py lora.py meta.py models.py nodes.py presets.py progress.py prompt.py queue.py queue_memory.py run.py run_api.py setup.py workflow_fields.py status.py studio.py update.py web.py workflow.py',
     'web': 'server.py',
-    'web/static': 'index.html plugin-manage.js theme.css theme-panel.css theme.js jobs.css studio.css desk.css desk.js composer.css composer.js shell.js shell.css panel.css panel.js bridge-sdk.js core.js app.js gallery.js jobs.js presets-lora.js settings.js setup.js status.js shelf-keys.js workflow.js media-shelf.js media-shelf.css shelf-reroll.js shelf-reroll.css shelf-library.js shelf-library.css shelf-drag.js',
+    'web/static': 'index.html plugin-manage.js theme.css theme-panel.css theme.js jobs.css studio.css desk.css desk.js composer.css composer.js shell.js shell.css panel.css panel.js bridge-sdk.js core.js app.js gallery.js jobs.js presets-lora.js settings.js setup.js status.js shelf-keys.js workflow.js media-shelf.js media-shelf.css shelf-reroll.js shelf-reroll.css shelf-library.js shelf-library.css shelf-drag.js platform-ui.js platform-extra.css command-palette.js command-palette.css kano-extras.js',
     'workflows/_builtin': 'moss.json moss.api.json anima.json anima.api.json krea2.json krea2.api.json mimi_moss_k2.json mimi_moss_k2.api.json mimi_moss_k2.moss.api.json mimi_moss_k2.k2.api.json mimi_moss_k2_native.json mimi_moss_k2_native.api.json mimi_moss_k2_native.moss.api.json mimi_moss_k2_native.k2.api.json',
     'companions/desktop': 'Desktop.cs Service.cs Removal.cs RemovalFiles.cs RemovalPlan.cs build_removal.py app.manifest app.config build.py desktop_host.py README.md',
     'plugins/annotations': 'store.py translate.py',
     'plugins/annotations/static': 'index.html annotations.js annotations-page.js annotations.css',
-    'plugins/workflow': 'web_api.py',
+    'plugins/workflow': 'web_api.py meta.py',
     'plugins/run': 'web_api.py',
     'plugins/queue': 'web_api.py',
-    'plugins/gallery': 'web_api.py shelf.py folders.py sharing.py metadata.py reroll.py reroll_map.py',
+    'plugins/gallery': 'web_api.py shelf.py folders.py sharing.py metadata.py reroll.py reroll_map.py extra.py',
     'plugins/image': 'web_api.py',
     'plugins/models': 'web_api.py',
     'plugins/preset': 'web_api.py',
@@ -43,6 +44,11 @@ GROUPS = {
     'plugins/status': 'launcher.py metrics.py',
     'plugins/hello': 'README.md',
     'plugins/hello/wordstats': 'manifest.json plugin.py',
+    'plugins/webui/static': 'index.html app.css app.js',
+    'plugins/node_manager/static': 'index.html app.css app.js',
+    'plugins/model_hub/static': 'index.html app.css app.js',
+    'plugins/env_manager/static': 'index.html app.css app.js',
+    'plugins/console/static': 'index.html app.css app.js',
     'plugins/qqinbox': 'inbox.py receiver.py README.md',
     'plugins/qqinbox/static': 'index.html app.css app.js',
     'companions/astrbot_plugin_studio_inbox': 'main.py bridge.py _conf_schema.json metadata.yaml README.md',
@@ -75,7 +81,7 @@ GROUPS = {
     'tests': 'maintenance_smoke.py civitai_ui.test.cjs bridge-sdk.test.cjs shelf-keys.test.cjs test_builtin_workflows.py test_tray.py test_desktop_host_integration.py theme.test.cjs test_lorahub.py test_lorahub_catalog.py test_lorahub_files.py test_lorahub_manager.py test_lorahub_draft.py lorahub.test.cjs lorahub_draft.test.cjs run_release.py test_source.py test_studio.py test_assets.py test_rebuild.py test_workers.py test_plugin_package.py test_host.py test_intake_paths.py test_mix.py test_launcher.py test_inspector.py test_qqinbox.py test_qqreceiver.py test_astrbridge.py test_contribution.py test_inspect_media.py test_qqcollect.py test_qqcollect_http.py qqcollect.test.cjs studio.test.cjs qqinbox.test.cjs test_agent_gateway.py test_jobs.py jobs.test.cjs test_queue_memory.py test_annotations.py annotations.test.cjs test_desktop_lifecycle.py test_reroll_http.py test_reroll_mapping.py test_reroll_queue.py test_reroll_drafts.py reroll.test.cjs test_gallery_shelf.py test_gallery_folders.py test_gallery_metadata.py test_gallery_drag.py media-shelf.test.cjs shelf-library.test.cjs test_merged_host.py offline.py test_setup_flow.py test_toolflow_import.py test_core_utils.py test_static_gates.py test_style_recipe.py test_update.py update-ui.test.cjs test_tag_library.py tag-library.test.cjs intake-gen.test.cjs test_previz.py previz.test.cjs previz-golden.json setup-wizard.test.cjs qa-ui-regressions.test.cjs test_lora_presets_api.py plugin-manage-ui.test.cjs test_plugin_management.py',
     'plugins/civitai_hub/tests': 'test_assets_link.py test_buzz.py test_client.py test_daily.py test_generate.py test_http.py test_media.py test_proxy.py',
 }
-GROUPS['tests'] += ' test_group_files.py test_release_privacy.py'
+GROUPS['tests'] += ' test_group_files.py test_release_privacy.py test_instances.py test_gitmirror.py test_tasks_downloads.py test_plugin_platform.py test_workflow_gallery_extra.py test_console_webui.py test_update_notes.py test_node_ops.py test_model_hub.py test_env_ops.py kano-ui.test.cjs'
 GROUPS['tests'] += ' test_creative_studio.py creative.test.cjs'
 GROUPS['web/static'] += ' creative-bridge.js workspaces.js workspaces.css'
 GROUPS['web/static'] += ' studio-edits.js'

@@ -1,0 +1,716 @@
+"""统一模型下载队列（K-05）。
+
+- 仅允许下载到模型目录白名单（当前实例 models 根 / 配置 download_dirs）；
+- `.part` 临时文件 + 断点续传（Range）+ 完成后 SHA-256 校验再原子改名；
+- 支持暂停/继续/取消/重试；状态持久化到 `.state/downloads/jobs.json`；
+- 不记录请求头与凭据，日志与 API 不回显凭据。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from collections import OrderedDict
+from pathlib import Path
+
+from . import config
+from .output import CliError
+
+MAX_RECORDS = 100
+CHUNK = 64 * 1024
+MAX_REDIRECTS = 5
+_SHA = re.compile(r"^[a-f0-9]{64}\Z")
+_BAD_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+class _Cancelled(Exception):
+    pass
+
+
+_lock = threading.RLock()
+_jobs: "OrderedDict[str, dict]" = OrderedDict()
+_loaded = False
+_save_at = 0.0
+
+
+def reset_for_tests() -> None:
+    global _loaded, _save_at
+    with _lock:
+        for job in list(_jobs.values()):
+            ev = job.get("_cancel")
+            if ev is not None:
+                ev.set()
+            resume = job.get("_resume")
+            if resume is not None:
+                resume.set()
+        _jobs.clear()
+        _loaded = False
+        _save_at = 0.0
+
+
+def _now() -> float:
+    return time.time()
+
+
+def _bad(msg: str, hint: str = "") -> CliError:
+    return CliError("bad_param", msg, hint=hint)
+
+
+def allowed_roots() -> list[Path]:
+    cfg = config.load()
+    roots: list[Path] = []
+    comfy = str(cfg.get("comfy_dir") or "").strip()
+    if comfy:
+        try:
+            models = Path(comfy).expanduser().resolve() / "models"
+            roots.append(models)
+        except (OSError, ValueError):
+            pass
+    try:
+        lora = config.lora_dir()
+        if lora is not None:
+            roots.append(lora.parent)
+    except Exception:
+        pass
+    for extra in (cfg.get("download_dirs") or []):
+        if isinstance(extra, str) and extra.strip():
+            try:
+                roots.append(Path(extra).expanduser().resolve())
+            except (OSError, ValueError):
+                pass
+    out = []
+    seen = set()
+    for root in roots:
+        key = str(root).casefold()
+        if key not in seen:
+            seen.add(key)
+            out.append(root)
+    return out
+
+
+def _resolve_target(target_dir: Path, *, require_exists: bool = False) -> Path:
+    try:
+        resolved = Path(os.path.realpath(str(target_dir)))
+    except (OSError, ValueError):
+        raise _bad("目标目录无法解析")
+    if not any(resolved == root or _is_within(root, resolved) for root in allowed_roots()):
+        raise CliError("forbidden", "下载目录不在模型库白名单内",
+                       hint="请在实例 comfy_dir/models 下选择分类目录，或配置 download_dirs。")
+    if require_exists and not resolved.is_dir():
+        raise CliError("not_found", "下载目标目录不存在")
+    return resolved
+
+
+def _is_within(root: Path, target: Path) -> bool:
+    try:
+        return target == root or target.is_relative_to(root)
+    except ValueError:
+        return False
+
+
+def _clean_filename(name: str) -> str:
+    if not isinstance(name, str) or not name.strip():
+        raise _bad("文件名不能为空")
+    name = name.strip()
+    if len(name) > 180 or "/" in name or "\\" in name or name in (".", "..") or _BAD_NAME.search(name):
+        raise _bad("文件名不合法（不能包含路径分隔符或非法字符）")
+    if name.endswith((" ", ".")):
+        raise _bad("文件名不能以空格或点结尾")
+    if name.casefold() in {"con", "prn", "aux", "nul"} or re.match(r"^(com|lpt)[1-9]$", name, re.I):
+        raise _bad("文件名是系统保留名")
+    if name.startswith("."):
+        raise _bad("文件名不能以点开头")
+    return name
+
+
+def _valid_url(url: str) -> bool:
+    if not isinstance(url, str) or not url or len(url) > 2048 or any(c.isspace() or ord(c) < 32 for c in url):
+        return False
+    try:
+        u = urllib.parse.urlsplit(url)
+        if u.scheme not in ("http", "https") or not u.hostname:
+            return False
+        if u.username is not None or u.password is not None:
+            return False
+        return True
+    except ValueError:
+        return False
+
+
+def _redact_url(url: str) -> str:
+    try:
+        u = urllib.parse.urlsplit(url)
+        if not u.query:
+            return url
+        q = urllib.parse.parse_qsl(u.query, keep_blank_values=True)
+        clean = [(k, v if k.lower() not in ("token", "api_key", "key", "signature", "sig", "auth") else "<已隐藏>")
+                 for k, v in q]
+        return urllib.parse.urlunsplit((u.scheme, u.netloc, u.path, urllib.parse.urlencode(clean), ""))
+    except Exception:
+        return url
+
+
+def _public(job: dict) -> dict:
+    out = {k: v for k, v in job.items() if not k.startswith("_")}
+    total = job.get("bytes_total")
+    done = job.get("bytes_done") or 0
+    out["percent"] = round(min(100.0, 100.0 * done / total), 1) if total else None
+    out["url"] = _redact_url(job.get("url", ""))
+    return out
+
+
+def _state_path() -> Path:
+    return config.state_dir("downloads") / "jobs.json"
+
+
+def _save() -> None:
+    global _save_at
+    with _lock:
+        rows = []
+        for job in _jobs.values():
+            row = {k: v for k, v in job.items() if not k.startswith("_")}
+            rows.append(row)
+        data = {"version": 1, "jobs": rows[-MAX_RECORDS:]}
+        path = _state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                json.dump(data, fh, ensure_ascii=False, indent=2)
+            os.replace(tmp, path)
+        except OSError:
+            pass
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+        _save_at = time.monotonic()
+
+
+def _load() -> None:
+    global _loaded
+    if _loaded:
+        return
+    path = _state_path()
+    rows = []
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            if isinstance(data, dict) and isinstance(data.get("jobs"), list):
+                rows = data["jobs"]
+        except Exception:
+            rows = []
+    for row in rows[-MAX_RECORDS:]:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+            continue
+        job = {k: row.get(k) for k in (
+            "id", "url", "target_dir", "filename", "expected_sha256", "status", "bytes_done",
+            "bytes_total", "speed_bps", "eta_sec", "error", "error_code", "created_at",
+            "updated_at", "finished_at", "attempts", "checksum", "size_limit")}
+        job["bytes_done"] = int(job.get("bytes_done") or 0)
+        job["bytes_total"] = int(job["bytes_total"]) if job.get("bytes_total") is not None else None
+        job["attempts"] = int(job.get("attempts") or 1)
+        job["error"] = str(job.get("error") or "")
+        job["error_code"] = str(job.get("error_code") or "")
+        job["size_limit"] = int(job["size_limit"]) if job.get("size_limit") else None
+        if job["status"] in ("queued", "running", "paused"):
+            job["status"] = "failed"
+            job["error"] = "服务重启后下载已中断，可重试"
+            job["error_code"] = "interrupted"
+        job["_cancel"] = threading.Event()
+        job["_resume"] = threading.Event()
+        job["_resume"].set()
+        job["_thread"] = None
+        _jobs[job["id"]] = job
+    _loaded = True
+
+
+def _prune() -> None:
+    finished = [jid for jid, j in _jobs.items() if j["status"] in ("done", "failed", "cancelled")]
+    while len(finished) > MAX_RECORDS:
+        jid = finished.pop(0)
+        _jobs.pop(jid, None)
+
+
+def _active_count() -> int:
+    return sum(1 for j in _jobs.values() if j["status"] == "running")
+
+
+def _schedule() -> None:
+    with _lock:
+        if _active_count() >= max(1, int(config.load().get("download_max_concurrent") or 2)):
+            return
+        for job in _jobs.values():
+            if job["status"] == "queued" and job.get("_thread") is None:
+                thread = threading.Thread(target=_run, args=(job["id"],), name=f"bridge-dl-{job['id']}", daemon=True)
+                job["_thread"] = thread
+                job["status"] = "running"
+                job["updated_at"] = _now()
+                try:
+                    thread.start()
+                except Exception:
+                    job["status"] = "failed"
+                    job["error"] = "无法启动下载线程"
+                    job["_thread"] = None
+                break
+
+
+def enqueue(url: str, target_dir: str | Path, filename: str, *, expected_sha256: str | None = None,
+            headers: dict | None = None, size_limit: int | None = None, overwrite: bool = False) -> dict:
+    if not _valid_url(url):
+        raise _bad("下载地址必须是 http/https 且不能内嵌凭据")
+    clean_headers = {}
+    for k, v in (headers or {}).items():
+        if str(k).lower() not in ("authorization", "accept", "user-agent"):
+            raise _bad("不支持的请求头")
+        text = str(v)
+        if "\r" in text or "\n" in text or len(text) > 4096:
+            raise _bad("请求头不合法")
+        clean_headers[str(k)] = text
+    sha = None
+    if expected_sha256:
+        sha = str(expected_sha256).strip().lower()
+        if not _SHA.match(sha):
+            raise _bad("expected_sha256 必须是 64 位十六进制")
+    filename = _clean_filename(filename)
+    root = _resolve_target(Path(target_dir))
+    if not root.exists():
+        root.mkdir(parents=True, exist_ok=True)
+    final = root / filename
+    if final.exists() and not overwrite:
+        raise CliError("file_exists", f"目标文件已存在：{filename}", hint="换一个文件名或删除现有文件后重试。")
+    if size_limit is not None:
+        if type(size_limit) is not int or not 1 <= size_limit <= 200 * 1024 ** 3:
+            raise _bad("size_limit 不合法")
+    with _lock:
+        _load()
+        jid = uuid.uuid4().hex[:10]
+        now = _now()
+        job = {
+            "id": jid, "url": url, "target_dir": str(root), "filename": filename,
+            "expected_sha256": sha, "status": "queued", "bytes_done": 0, "bytes_total": None,
+            "speed_bps": 0, "eta_sec": None, "error": "", "error_code": "",
+            "created_at": now, "updated_at": now, "finished_at": None, "attempts": 1,
+            "checksum": None, "size_limit": size_limit, "overwrite": bool(overwrite),
+            "_cancel": threading.Event(), "_resume": threading.Event(), "_thread": None,
+            "_headers": clean_headers, "_restart_used": False,
+        }
+        job["_resume"].set()
+        _jobs[jid] = job
+        _prune()
+        _save()
+        _schedule()
+        return _public(job)
+
+
+def _fail(job: dict, code: str, message: str, *, cleanup: bool = False) -> None:
+    part = Path(job["target_dir"]) / (job["filename"] + ".part")
+    if cleanup:
+        try:
+            part.unlink(missing_ok=True)
+        except OSError:
+            pass
+    with _lock:
+        job["status"] = "failed"
+        job["error_code"] = code
+        job["error"] = message[:500]
+        job["_thread"] = None
+        job["updated_at"] = _now()
+        job["finished_at"] = job["updated_at"]
+        job["_resume"] = threading.Event()
+        _save()
+    _schedule()
+
+
+class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
+    def __init__(self, max_redirects=MAX_REDIRECTS):
+        super().__init__()
+        self.max_redirections = max_redirects
+
+    def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+        parsed = urllib.parse.urlsplit(newurl)
+        if parsed.scheme not in ("http", "https") or parsed.username is not None or parsed.password is not None:
+            raise urllib.error.HTTPError(newurl, code, "重定向地址不允许", hdrs, fp)
+        new = super().redirect_request(req, fp, code, msg, hdrs, newurl)
+        if new is not None:
+            old_host = urllib.parse.urlsplit(req.full_url).netloc.lower()
+            if parsed.netloc.lower() != old_host:
+                for name in ("Authorization",):
+                    if new.has_header(name):
+                        new.remove_header(name)
+        return new
+
+
+def _run(job_id: str) -> None:
+    with _lock:
+        job = _jobs.get(job_id)
+        if job is None:
+            return
+        url = job["url"]
+        target_dir = Path(job["target_dir"])
+        filename = job["filename"]
+        expected = job.get("expected_sha256")
+        size_limit = job.get("size_limit")
+        headers = dict(job.get("_headers") or {})
+        cancel = job["_cancel"]
+        resume = job["_resume"]
+    part = target_dir / (filename + ".part")
+    final = target_dir / filename
+
+    def check_cancel():
+        if cancel.is_set():
+            raise _Cancelled()
+
+    def wait_if_paused():
+        while not resume.is_set():
+            check_cancel()
+            time.sleep(0.1)
+            with _lock:
+                if job["status"] == "paused" or job["status"] == "running":
+                    pass
+            check_cancel()
+
+    try:
+        if size_limit and final.exists() and final.stat().st_size > size_limit:
+            _fail(job, "size_limit", "目标文件超过大小上限", cleanup=True)
+            return
+        offset = part.stat().st_size if part.exists() else 0
+        if offset and not expected and size_limit and offset > size_limit:
+            part.unlink(missing_ok=True)
+            offset = 0
+        req_headers = {"User-Agent": "BridgeStudio-downloader", "Accept": "*/*", "Accept-Encoding": "identity"}
+        req_headers.update(headers)
+        if offset:
+            req_headers["Range"] = f"bytes={offset}-"
+        req = urllib.request.Request(url, headers=req_headers, method="GET")
+        opener = urllib.request.build_opener(_GuardedRedirect())
+        try:
+            resp = opener.open(req, timeout=30)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 416 and offset and not job.get("_restart_used"):
+                part.unlink(missing_ok=True)
+                job["_restart_used"] = True
+                job["bytes_done"] = 0
+                _fail(job, "restarting", "续传范围失效，自动重新开始", cleanup=False)
+                # 重新入队一次
+                with _lock:
+                    job["status"] = "queued"
+                    job["error"] = ""
+                    job["error_code"] = ""
+                    job["finished_at"] = None
+                    job["attempts"] += 1
+                    job["_cancel"] = threading.Event()
+                    job["_resume"] = threading.Event()
+                    job["_resume"].set()
+                    _save()
+                _schedule()
+                return
+            code = f"http_{exc.code}"
+            msg = {401: "需要登录或令牌无效（401）", 403: "无权限下载（403）", 404: "文件不存在（404）"}.get(
+                exc.code, f"下载服务器返回 {exc.code}")
+            _fail(job, code, msg)
+            return
+        except Exception as exc:  # noqa: BLE001
+            _fail(job, "network", f"网络错误：{type(exc).__name__}")
+            return
+        with resp:
+            status = getattr(resp, "status", 200) or 200
+            final_url = resp.geturl()
+            if urllib.parse.urlsplit(final_url).scheme not in ("http", "https"):
+                _fail(job, "bad_redirect", "重定向到不允许的协议")
+                return
+            if status == 206 and offset:
+                content_range = resp.headers.get("Content-Range") or ""
+                m = re.match(r"bytes\s+(\d+)-(\d+)/(\d+|\*)", content_range)
+                if not m or int(m.group(1)) != offset:
+                    _fail(job, "bad_range", "服务器返回的续传范围不一致", cleanup=True)
+                    return
+                total = int(m.group(3)) if m.group(3).isdigit() else None
+                mode = "ab"
+            else:
+                offset = 0
+                cl = resp.headers.get("Content-Length")
+                total = int(cl) if cl and cl.isdigit() else None
+                mode = "wb"
+            if size_limit and total is not None and total > size_limit:
+                _fail(job, "size_limit", f"文件超过大小上限：{total} 字节")
+                return
+            remaining = (total - offset) if total is not None else None
+            try:
+                free = shutil.disk_usage(target_dir).free
+            except OSError:
+                free = None
+            if free is not None and remaining is not None and remaining > free:
+                _fail(job, "disk_space", f"磁盘空间不足：需要 {remaining} 字节，剩余 {free} 字节")
+                return
+            with _lock:
+                job["bytes_total"] = total
+                job["bytes_done"] = offset
+                job["status"] = "running"
+                job["updated_at"] = _now()
+            speed_window = []
+            with open(part, mode) as fh:
+                while True:
+                    wait_if_paused()
+                    check_cancel()
+                    chunk = resp.read(CHUNK)
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    offset += len(chunk)
+                    if size_limit and offset > size_limit:
+                        raise ValueError("size_limit")
+                    now = _now()
+                    speed_window.append((now, len(chunk)))
+                    while speed_window and now - speed_window[0][0] > 1.5:
+                        speed_window.pop(0)
+                    span = (speed_window[-1][0] - speed_window[0][0]) if len(speed_window) > 1 else 0
+                    speed = int(sum(x[1] for x in speed_window) / span) if span > 0.05 else 0
+                    with _lock:
+                        job["bytes_done"] = offset
+                        job["speed_bps"] = speed
+                        job["eta_sec"] = int((total - offset) / speed) if speed and total else None
+                        job["updated_at"] = now
+                    if time.monotonic() - _save_at > 1.0:
+                        _save()
+            check_cancel()
+    except _Cancelled:
+        try:
+            part.unlink(missing_ok=True)
+        except OSError:
+            pass
+        with _lock:
+            job["status"] = "cancelled"
+            job["error_code"] = ""
+            job["error"] = ""
+            job["_thread"] = None
+            job["updated_at"] = _now()
+            job["finished_at"] = job["updated_at"]
+            _save()
+        _schedule()
+        return
+    except ValueError:
+        _fail(job, "size_limit", "文件超过大小上限", cleanup=True)
+        return
+    except Exception as exc:  # noqa: BLE001
+        _fail(job, "io", f"写入或读取失败：{type(exc).__name__}: {exc}", cleanup=False)
+        return
+
+    # 校验并落盘
+    try:
+        actual_sha = None
+        if expected:
+            h = hashlib.sha256()
+            with open(part, "rb") as fh:
+                while True:
+                    chunk = fh.read(CHUNK)
+                    if not chunk:
+                        break
+                    h.update(chunk)
+            actual_sha = h.hexdigest()
+            if actual_sha != expected:
+                _fail(job, "sha_mismatch",
+                      f"SHA-256 校验失败：期望 {expected[:12]}…，实际 {actual_sha[:12]}…", cleanup=True)
+                return
+        if final.exists() and not job.get("overwrite"):
+            _fail(job, "file_exists", f"目标文件已存在：{filename}", cleanup=False)
+            return
+        os.replace(part, final)
+    except OSError as exc:
+        _fail(job, "io", f"保存文件失败：{type(exc).__name__}: {exc}")
+        return
+    with _lock:
+        job["status"] = "done"
+        job["checksum"] = "ok" if expected else "not_required"
+        job["bytes_done"] = final.stat().st_size if final.exists() else job["bytes_done"]
+        job["_thread"] = None
+        job["updated_at"] = _now()
+        job["finished_at"] = job["updated_at"]
+        _save()
+    _schedule()
+
+
+def list_downloads(*, include_finished: bool = True, limit: int = 100) -> list[dict]:
+    with _lock:
+        _load()
+        rows = []
+        for job in reversed(_jobs.values()):
+            if not include_finished and job["status"] in ("done", "failed", "cancelled"):
+                continue
+            rows.append(_public(job))
+            if len(rows) >= max(1, min(int(limit or 100), 200)):
+                break
+        return rows
+
+
+def get_download(job_id: str) -> dict | None:
+    with _lock:
+        _load()
+        job = _jobs.get(str(job_id or ""))
+        return _public(job) if job else None
+
+
+def _find(job_id: str) -> dict:
+    with _lock:
+        _load()
+        job = _jobs.get(str(job_id or ""))
+        if job is None:
+            raise CliError("not_found", f"下载任务不存在：{job_id}")
+        return job
+
+
+def pause(job_id: str) -> dict:
+    job = _find(job_id)
+    with _lock:
+        if job["status"] in ("done", "failed", "cancelled", "paused"):
+            return _public(job)
+        if job["status"] == "queued" and job.get("_thread") is None:
+            job["status"] = "paused"
+            job["updated_at"] = _now()
+            _save()
+            return _public(job)
+        job["_resume"].clear()
+        job["status"] = "paused"
+        job["speed_bps"] = 0
+        job["updated_at"] = _now()
+        _save()
+        return _public(job)
+
+
+def resume(job_id: str) -> dict:
+    job = _find(job_id)
+    with _lock:
+        if job["status"] not in ("paused", "failed"):
+            return _public(job)
+        if job["status"] == "failed" and job["error_code"] not in ("network", "io", "interrupted", "http_416"):
+            return _public(job)
+        if job["status"] == "failed":
+            job["error"] = ""
+            job["error_code"] = ""
+            job["finished_at"] = None
+            job["attempts"] += 1
+            if job.get("_cancel") is None or job["_cancel"].is_set():
+                job["_cancel"] = threading.Event()
+            job["_resume"] = threading.Event()
+            job["_resume"].set()
+            job["_thread"] = None
+        else:
+            job["_resume"].set()
+        job["status"] = "queued"
+        job["updated_at"] = _now()
+        _save()
+        _schedule()
+        return _public(job)
+
+
+def cancel(job_id: str) -> dict:
+    job = _find(job_id)
+    thread = None
+    with _lock:
+        if job["status"] in ("done", "failed", "cancelled"):
+            return _public(job)
+        cancel_ev = job.get("_cancel")
+        if cancel_ev is not None:
+            cancel_ev.set()
+        job["_resume"].set()
+        thread = job.get("_thread")
+        if thread is None:
+            # 尚未开始（queued/paused）：直接取消并清理临时文件
+            part = Path(job["target_dir"]) / (job["filename"] + ".part")
+            try:
+                part.unlink(missing_ok=True)
+            except OSError:
+                pass
+            job["status"] = "cancelled"
+            job["updated_at"] = _now()
+            job["finished_at"] = job["updated_at"]
+            _save()
+        else:
+            job["status"] = "cancelled"
+            job["updated_at"] = _now()
+            _save()
+    if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+        thread.join(timeout=3.0)
+    with _lock:
+        return _public(job)
+
+
+def retry(job_id: str) -> dict:
+    job = _find(job_id)
+    with _lock:
+        if job["status"] not in ("failed", "cancelled"):
+            raise CliError("bad_param", "只有失败或已取消的任务可以重试")
+        if job.get("_thread") is not None:
+            raise CliError("bad_param", "任务仍在运行")
+        job["error"] = ""
+        job["error_code"] = ""
+        job["finished_at"] = None
+        job["checksum"] = None
+        job["attempts"] = int(job.get("attempts") or 1) + 1
+        job["_cancel"] = threading.Event()
+        job["_resume"] = threading.Event()
+        job["_resume"].set()
+        job["status"] = "queued"
+        job["bytes_done"] = 0
+        job["updated_at"] = _now()
+        _save()
+        _schedule()
+        return _public(job)
+
+
+def remove_record(job_id: str) -> dict:
+    with _lock:
+        _load()
+        job = _jobs.get(str(job_id or ""))
+        if job is None:
+            raise CliError("not_found", "下载任务不存在")
+        if job["status"] in ("running", "queued", "paused"):
+            raise CliError("bad_param", "任务尚未结束，请先取消")
+        _jobs.pop(job["id"], None)
+        _save()
+        return {"id": job["id"], "removed": True}
+
+
+def clear_finished() -> dict:
+    with _lock:
+        _load()
+        ids = [jid for jid, j in _jobs.items() if j["status"] in ("done", "failed", "cancelled")]
+        for jid in ids:
+            _jobs.pop(jid, None)
+        _save()
+        return {"removed": len(ids)}
+
+
+def wait(job_id: str, timeout: float = 10.0) -> dict | None:
+    deadline = time.monotonic() + float(timeout)
+    while time.monotonic() < deadline:
+        job = get_download(job_id)
+        if job is None or job["status"] in ("done", "failed", "cancelled"):
+            return job
+        time.sleep(0.05)
+    return get_download(job_id)
+
+
+def shutdown() -> None:
+    """退出时取消进行中的任务并尽量清理临时文件。"""
+    with _lock:
+        for job in _jobs.values():
+            if job["status"] in ("running", "queued", "paused"):
+                ev = job.get("_cancel")
+                if ev is not None:
+                    ev.set()
+                res = job.get("_resume")
+                if res is not None:
+                    res.set()

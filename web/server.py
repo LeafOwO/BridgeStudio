@@ -36,7 +36,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "py"))
 
-from agentbridge import __version__, config, pathsafe, plugins, registry  # noqa: E402
+from agentbridge import __version__, config, downloads, gitmirror, instances, pathsafe, plugin_logs, plugin_packages, plugin_settings, plugins, registry, remote, tasks  # noqa: E402
 from agentbridge import tray as tray_mod  # noqa: E402
 from agentbridge.comfy import ComfyClient  # noqa: E402
 from agentbridge.output import CliError  # noqa: E402
@@ -104,6 +104,13 @@ ADMIN_ONLY_GET = {
     "/api/toolflow/v1/local-workflows",
     "/api/queue/memory",
     "/api/queue/memory/detail",
+    "/api/instances",
+    "/api/tasks",
+    "/api/downloads",
+    "/api/plugin-settings",
+    "/api/plugins/logs",
+    "/api/gitmirror",
+    "/api/remote/status",
 }
 
 # 需要按更小 body 上限处理的路由
@@ -116,7 +123,17 @@ SMALL_BODY_POST = {"/api/setup/import": MAX_SETUP_IMPORT_BODY, "/api/setup/save"
                    GALLERY_TICKET: 256 * 1024,
                    "/api/plugins/disable": MAX_PLUGIN_MANAGE_BODY,
                    "/api/plugins/enable": MAX_PLUGIN_MANAGE_BODY,
-                   "/api/plugins/uninstall": MAX_PLUGIN_MANAGE_BODY}
+                   "/api/plugins/uninstall": MAX_PLUGIN_MANAGE_BODY,
+                   "/api/plugins/reload": MAX_PLUGIN_MANAGE_BODY,
+                   "/api/plugins/rollback": MAX_PLUGIN_MANAGE_BODY,
+                   "/api/plugins/logs/clear": MAX_PLUGIN_MANAGE_BODY,
+                   "/api/plugins/install-local": 12 * 1024 * 1024,
+                   "/api/instances": MAX_PLUGIN_MANAGE_BODY,
+                   "/api/tasks": MAX_PLUGIN_MANAGE_BODY,
+                   "/api/downloads": 2 * 1024 * 1024,
+                   "/api/plugin-settings": 1024 * 1024,
+                   "/api/gitmirror": MAX_PLUGIN_MANAGE_BODY,
+                   "/api/remote/tunnel": MAX_PLUGIN_MANAGE_BODY}
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -859,7 +876,14 @@ def api_status(q):
     probe = _comfy_probe()
     up = bool(probe.get("up"))
     stats = probe.get("stats") or {}
-    d = {"comfy_url": c.base_url, "comfy_up": up, "version": __version__}
+    cfg_now = config.load()
+    inst_name = cfg_now.get("active_instance") or "default"
+    for item in cfg_now.get("instances") or []:
+        if isinstance(item, dict) and item.get("id") == inst_name:
+            inst_name = item.get("name") or inst_name
+            break
+    d = {"comfy_url": c.base_url, "comfy_up": up, "version": __version__,
+         "instance": {"id": cfg_now.get("active_instance") or "default", "name": inst_name}}
     d["local_launcher"] = (plugins.current_role() == "admin" and
                            plugins.is_loopback(plugins.current_remote()) and
                            any(c.plugin_id == "status" for c in plugins.discover()))
@@ -1016,6 +1040,395 @@ def api_plugins_enable(q, body):
 def api_plugins_uninstall(q, body):
     _require_plugin_admin()
     return ok(plugins.uninstall(_plugin_body(body, confirm=True)))
+
+
+# ---------------- 多实例 / 任务中心 / 下载队列 / 插件平台扩展 ----------------
+
+def _require_local_admin():
+    if not plugins.is_local_admin_context():
+        raise CliError("forbidden", "仅本机管理员可操作。")
+
+
+def _clear_comfy_cache():
+    with _timed_lock:
+        _timed_cache.clear()
+    with _media_lock:
+        _media_cache.clear()
+
+
+@route("GET", "/api/instances")
+def api_instances(q):
+    cfg = config.load()
+    active = None
+    for item in cfg.get("instances") or []:
+        if isinstance(item, dict) and item.get("id") == cfg.get("active_instance"):
+            active = item.get("id")
+    return ok({"instances": instances.list_instances(), "active": cfg.get("active_instance"),
+               "shared_model_dirs": instances.shared_model_dirs()})
+
+
+@route("POST", "/api/instances")
+def api_instances_post(q, body):
+    _require_local_admin()
+    if not isinstance(body, dict):
+        raise CliError("bad_param", "请求体必须是 JSON 对象")
+    action = body.get("action")
+    if action == "switch":
+        if set(body) != {"action", "id"}:
+            raise CliError("bad_param", "switch 只接受 action/id")
+        res = instances.switch_instance(body.get("id"))
+        _clear_comfy_cache()
+    elif action == "add":
+        if set(body) != {"action", "instance"} or not isinstance(body.get("instance"), dict):
+            raise CliError("bad_param", "add 需要 instance 对象")
+        res = instances.add_instance(body["instance"])
+    elif action == "update":
+        if set(body) != {"action", "id", "changes"} or not isinstance(body.get("changes"), dict):
+            raise CliError("bad_param", "update 需要 id 与 changes 对象")
+        res = instances.update_instance(body.get("id"), body["changes"])
+        if body.get("id") == config.load().get("active_instance"):
+            _clear_comfy_cache()
+    elif action == "delete":
+        if set(body) not in ({"action", "id"}, {"action", "id", "confirm"}):
+            raise CliError("bad_param", "delete 需要 id 与 confirm")
+        res = instances.delete_instance(body.get("id"), confirm=body.get("confirm") is True)
+        _clear_comfy_cache()
+    elif action == "set_shared_dirs":
+        if set(body) - {"action", "dirs", "scope"} or "dirs" not in body:
+            raise CliError("bad_param", "set_shared_dirs 需要 dirs（可带 scope）")
+        res = instances.set_shared_model_dirs(body.get("dirs"), scope=str(body.get("scope") or "global"))
+    else:
+        raise CliError("bad_param", "未知实例操作")
+    plugin_logs.log("host", "info", f"实例操作：{action}", category="instance")
+    return ok(res)
+
+
+api_instances_post.local_browser_only = True
+
+
+@route("GET", "/api/tasks")
+def api_tasks(q):
+    include_done = _first(q, "include_done") not in ("0", "false")
+    plugin = _first(q, "plugin") or None
+    limit = _int_param(q, "limit", 50, 1, 200)
+    rows = tasks.list_tasks(plugin=plugin, include_done=include_done, limit=limit)
+    active = sum(1 for t in tasks.list_tasks(include_done=False, limit=200))
+    return ok({"tasks": rows, "active": active})
+
+
+@route("POST", "/api/tasks")
+def api_tasks_post(q, body):
+    _require_local_admin()
+    if not isinstance(body, dict) or body.get("action") not in ("cancel", "clear"):
+        raise CliError("bad_param", "任务操作只支持 cancel / clear")
+    action = body.get("action")
+    if action == "clear":
+        if set(body) != {"action"}:
+            raise CliError("bad_param", "clear 不接受额外字段")
+        return ok(tasks.clear_done())
+    if set(body) != {"action", "id"} or not isinstance(body.get("id"), str) or not body["id"]:
+        raise CliError("bad_param", "cancel 需要任务 id")
+    try:
+        row = tasks.cancel(body["id"])
+    except KeyError:
+        raise CliError("not_found", "任务不存在") from None
+    except PermissionError as exc:
+        raise CliError("forbidden", str(exc)) from None
+    return ok(row)
+
+
+api_tasks_post.local_browser_only = True
+
+
+@route("GET", "/api/downloads")
+def api_downloads(q):
+    include_done = _first(q, "include_done") not in ("0", "false")
+    limit = _int_param(q, "limit", 100, 1, 200)
+    return ok({"downloads": downloads.list_downloads(include_finished=include_done, limit=limit),
+               "roots": [str(r) for r in downloads.allowed_roots()]})
+
+
+@route("POST", "/api/downloads")
+def api_downloads_post(q, body):
+    _require_local_admin()
+    if not isinstance(body, dict):
+        raise CliError("bad_param", "请求体必须是 JSON 对象")
+    action = body.get("action")
+    try:
+        if action == "enqueue":
+            allowed = {"action", "url", "target_dir", "filename", "expected_sha256", "headers", "overwrite", "size_limit"}
+            extra = set(body) - allowed
+            if extra:
+                raise CliError("bad_param", "enqueue 包含未知字段：" + ", ".join(sorted(extra)[:5]))
+            headers = body.get("headers")
+            if headers is not None and not isinstance(headers, dict):
+                raise CliError("bad_param", "headers 必须是对象")
+            res = downloads.enqueue(
+                body.get("url"), body.get("target_dir"), body.get("filename"),
+                expected_sha256=body.get("expected_sha256"), headers=headers,
+                overwrite=body.get("overwrite") is True, size_limit=body.get("size_limit"))
+        elif action == "pause" and set(body) == {"action", "id"}:
+            res = downloads.pause(body.get("id"))
+        elif action == "resume" and set(body) == {"action", "id"}:
+            res = downloads.resume(body.get("id"))
+        elif action == "cancel" and set(body) == {"action", "id"}:
+            res = downloads.cancel(body.get("id"))
+        elif action == "retry" and set(body) == {"action", "id"}:
+            res = downloads.retry(body.get("id"))
+        elif action == "remove" and set(body) == {"action", "id"}:
+            res = downloads.remove_record(body.get("id"))
+        elif action == "clear" and set(body) == {"action"}:
+            res = downloads.clear_finished()
+        else:
+            raise CliError("bad_param", "未知下载操作或参数不匹配")
+    except CliError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise CliError("bad_param", f"下载操作无效：{type(exc).__name__}") from None
+    return ok(res)
+
+
+api_downloads_post.local_browser_only = True
+
+
+@route("GET", "/api/plugin-settings")
+def api_plugin_settings(q):
+    pid = _first(q, "id")
+    if pid:
+        schema = plugins.settings_schema(pid)
+        return ok(plugin_settings.get_all(pid, schema))
+    return ok({"plugins": plugins.settings_overview()})
+
+
+@route("POST", "/api/plugin-settings")
+def api_plugin_settings_post(q, body):
+    _require_local_admin()
+    if not isinstance(body, dict) or not isinstance(body.get("id"), str) or not body["id"]:
+        raise CliError("bad_param", "缺少插件 id")
+    allowed = {"id", "values", "reset", "keys"}
+    if set(body) - allowed:
+        raise CliError("bad_param", "plugin-settings 包含未知字段")
+    pid = body["id"]
+    schema = plugins.settings_schema(pid)
+    if body.get("reset") is True:
+        result = plugin_settings.reset(pid, schema, body.get("keys"))
+    else:
+        if not isinstance(body.get("values"), dict):
+            raise CliError("bad_param", "缺少 values 对象")
+        result = plugin_settings.set_values(pid, schema, body["values"])
+    return ok(result)
+
+
+api_plugin_settings_post.local_browser_only = True
+
+
+@route("GET", "/api/plugins/logs")
+def api_plugins_logs(q):
+    _require_local_admin()
+    return ok({"items": plugin_logs.tail(plugin=_first(q, "plugin") or None,
+                                         level=_first(q, "level") or None,
+                                         category=_first(q, "category") or None,
+                                         limit=_int_param(q, "limit", 100, 1, 300)),
+               "stats": plugin_logs.stats()})
+
+
+@route("POST", "/api/plugins/logs/clear")
+def api_plugins_logs_clear(q, body):
+    _require_local_admin()
+    if body is None:
+        body = {}
+    if not isinstance(body, dict) or set(body) - {"plugin"}:
+        raise CliError("bad_param", "clear 只接受可选 plugin 字段")
+    plugin = body.get("plugin")
+    if plugin is not None and not isinstance(plugin, str):
+        raise CliError("bad_param", "plugin 必须是字符串")
+    return ok(plugin_logs.clear(plugin or None))
+
+
+api_plugins_logs_clear.local_browser_only = True
+
+
+@route("GET", "/api/plugins/diagnostics")
+def api_plugins_diagnostics(q):
+    _require_local_admin()
+    return ok(plugins.diagnose_plugins())
+
+
+@route("POST", "/api/plugins/reload")
+def api_plugins_reload(q, body):
+    _require_local_admin()
+    pid = _plugin_body(body)
+    res = plugins.reload_plugin(pid)
+    plugin_logs.log("host", "info", f"重新加载插件 {pid}：{'成功' if res.get('loaded') else '失败'}",
+                    category="plugin_manage")
+    return ok(res)
+
+
+api_plugins_reload.local_browser_only = True
+
+
+@route("POST", "/api/plugins/install-local")
+def api_plugins_install_local(q, body):
+    _require_local_admin()
+    if not isinstance(body, dict) or set(body) - {"archive_base64", "confirm", "upgrade"}:
+        raise CliError("bad_param", "请求字段不合法")
+    if body.get("confirm") is not True:
+        raise CliError("bad_param", "安装本地插件包需要 confirm: true")
+    import base64
+    import binascii
+    raw = body.get("archive_base64")
+    if not isinstance(raw, str) or not raw or len(raw) > 12 * 1024 * 1024:
+        raise CliError("bad_param", "缺少或不合法 archive_base64")
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError):
+        raise CliError("bad_param", "archive_base64 不是合法 base64") from None
+    upgrade = body.get("upgrade") is True
+    result = plugin_packages.install_local(data, confirm=True, upgrade=upgrade)
+    pid = result["id"]
+    with plugins.request_context(None, None):
+        plugins.discover(refresh=True)
+        err = next((e for e in plugins.errors() if e.get("dir") == pid), None)
+    if err:
+        # 加载失败不留半成品：新装直接移除，升级时回滚到上一版备份。
+        msg = plugins._public_error(err.get("error"))
+        try:
+            if upgrade and result.get("backup"):
+                plugin_packages.rollback_local(pid, confirm=True)
+                with plugins.request_context(None, None):
+                    plugins.discover(refresh=True)
+                plugin_packages.discard_registry_previous(pid)
+            else:
+                plugin_packages.discard_install(pid)
+                with plugins.request_context(None, None):
+                    plugins.discover(refresh=True)
+        except Exception:
+            pass
+        plugin_logs.log("host", "error", f"本地插件安装后加载失败：{pid}：{msg}", category="plugin_manage")
+        raise CliError("plugin_error", f"插件加载失败，已撤销安装：{msg}")
+    result["loaded"] = True
+    plugin_logs.log("host", "info", f"已安装本地插件 {pid} v{result.get('version')}", category="plugin_manage")
+    return ok(result)
+
+
+api_plugins_install_local.local_browser_only = True
+
+
+@route("POST", "/api/plugins/rollback")
+def api_plugins_rollback(q, body):
+    _require_local_admin()
+    pid = _plugin_body(body, confirm=True)
+    was_enabled = pid not in plugins._disabled_ids()
+    if was_enabled:
+        try:
+            plugins.set_enabled(pid, False)
+        except CliError:
+            pass
+    try:
+        res = plugin_packages.rollback_local(pid, confirm=True)
+    except Exception:
+        if was_enabled:
+            try:
+                plugins.set_enabled(pid, True)
+            except Exception:
+                pass
+        raise
+    loaded = {}
+    if was_enabled:
+        loaded = plugins.set_enabled(pid, True)
+    plugin_logs.log("host", "info", f"插件回滚：{pid} → {res.get('version')}", category="plugin_manage")
+    return ok({**res, "load": loaded})
+
+
+api_plugins_rollback.local_browser_only = True
+
+
+@route("GET", "/api/gitmirror")
+def api_gitmirror(q):
+    return ok({"config": gitmirror.get_config()})
+
+
+@route("POST", "/api/gitmirror")
+def api_gitmirror_post(q, body):
+    _require_local_admin()
+    if not isinstance(body, dict) or body.get("action") not in ("save", "test", "resolve"):
+        raise CliError("bad_param", "git 镜像操作只支持 save/test/resolve")
+    action = body.get("action")
+    if action == "save":
+        if set(body) != {"action", "config"} or not isinstance(body.get("config"), dict):
+            raise CliError("bad_param", "save 需要 config 对象")
+        return ok({"config": gitmirror.set_config(body["config"])})
+    if action == "test":
+        if set(body) != {"action", "url"}:
+            raise CliError("bad_param", "test 需要 url")
+        return ok(gitmirror.test_connectivity(body["url"], timeout=8.0))
+    if set(body) != {"action", "url"}:
+        raise CliError("bad_param", "resolve 需要 url")
+    return ok(gitmirror.resolve_git_url(body["url"]))
+
+
+api_gitmirror_post.local_browser_only = True
+
+
+@route("GET", "/api/remote/status")
+def api_remote_status(q):
+    cfg = config.load()
+    tunnel = remote.tunnel_status()
+    url = str(cfg.get("comfy_url") or "")
+    loopback = remote.url_loopback(url)
+    inst = None
+    for item in cfg.get("instances") or []:
+        if isinstance(item, dict) and item.get("id") == cfg.get("active_instance"):
+            inst = item
+            break
+    allowed = loopback or bool(cfg.get("allow_remote_comfy")) or bool(inst and inst.get("remote") is True)
+    out = {
+        "instance": cfg.get("active_instance"),
+        "url": url,
+        "loopback": loopback,
+        "allowed": allowed,
+        "tunnel": tunnel,
+    }
+    if not allowed:
+        out["probe"] = {"ok": False, "error_code": "remote_not_allowed",
+                        "message": "远端地址未显式允许（需要在实例开启 remote 或配置 allow_remote_comfy）"}
+    elif tunnel.get("configured") and not loopback and not tunnel.get("running"):
+        out["probe"] = {"ok": False, "error_code": "tunnel_not_ready",
+                        "message": "SSH 隧道尚未启动；启动隧道后再试"}
+    else:
+        out["probe"] = remote.probe(url, timeout=1.5)
+        if not out["probe"].get("ok") and tunnel.get("configured") and tunnel.get("running"):
+            out["probe"]["error_code"] = "tunnel_probe_failed"
+            out["probe"]["message"] = "SSH 隧道已启动但远端 ComfyUI 无响应"
+    return ok(out)
+
+
+@route("POST", "/api/remote/tunnel")
+def api_remote_tunnel(q, body):
+    _require_local_admin()
+    if not isinstance(body, dict) or body.get("action") not in ("start", "stop"):
+        raise CliError("bad_param", "隧道操作只支持 start/stop")
+    if set(body) - {"action", "instance", "confirm"}:
+        raise CliError("bad_param", "隧道请求包含未知字段")
+    iid = body.get("instance") if isinstance(body.get("instance"), str) else None
+    if body["action"] == "start":
+        if body.get("confirm") is not True:
+            raise CliError("bad_param", "启动 SSH 隧道需要 confirm: true")
+        return ok(remote.start_tunnel(iid, confirm=True))
+    return ok(remote.stop_tunnel(iid))
+
+
+api_remote_tunnel.local_browser_only = True
+
+
+@route("GET", "/api/ui-slots")
+def api_ui_slots(q):
+    return ok({"slots": plugins.ui_slots()})
+
+
+@route("GET", "/api/plugin_drops")
+def api_plugin_drops(q):
+    return ok({"drops": plugins.ui_drops()})
 
 
 @route("GET", "/api/me")
@@ -1429,6 +1842,21 @@ class Handler(BaseHTTPRequestHandler):
             payload,
         ))
 
+    def _local_browser_allowed(self, method: str, role: str | None) -> bool:
+        port = self.server.server_address[1]
+        host = loopback_host_header(self.headers, port)
+        origins = self.headers.get_all("Origin", [])
+        site_vals = self.headers.get_all("Sec-Fetch-Site", [])
+        return (
+            role == "admin"
+            and plugins.is_loopback(self.client_address[0])
+            and host is not None
+            and not is_proxied_headers(self.headers)
+            and site_vals in ([], ["same-origin"], ["none"])
+            and loopback_origin_ok(self.headers, host, method)
+            and (method != "POST" or origins == ["http://" + host])
+        )
+
     def _browser_check(self, parsed):
         """Bind a sensitive local POST to the live browser session, never a static token."""
         headers = self.headers
@@ -1526,6 +1954,9 @@ class Handler(BaseHTTPRequestHandler):
         handler = API.get((method, path))
         if handler:
             try:
+                if getattr(handler, "local_browser_only", False) and not self._local_browser_allowed(method, role):
+                    self._send(err("forbidden", "请从本机管理员面板操作。", status=403))
+                    return
                 with plugins.request_context(role, self.client_address[0]):
                     result = plugins.call_route(handler, qs, body)
                 self._send(result)
@@ -2040,6 +2471,10 @@ def _bind_host_problem(host: str) -> str:
 
 def main(host: str | None = None, port: int | None = None, open_browser: bool = False,
          tray: bool = False) -> int:
+    try:
+        config.ensure_migrated()
+    except Exception:
+        pass
     cfg = config.load()
     host = host or cfg.get("web_host") or "127.0.0.1"
     if port is None:
@@ -2130,6 +2565,18 @@ def main(host: str | None = None, port: int | None = None, open_browser: bool = 
     finally:
         try:
             queue_memory.stop()
+        except Exception:
+            pass
+        try:
+            downloads.shutdown()
+        except Exception:
+            pass
+        try:
+            tasks.cancel_all()
+        except Exception:
+            pass
+        try:
+            remote.stop_all()
         except Exception:
             pass
         if tray_icon is not None:

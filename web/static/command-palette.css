@@ -1,0 +1,9 @@
+.cp-overlay{position:fixed;inset:0;z-index:9999;background:rgba(5,10,14,.55);display:flex;align-items:flex-start;justify-content:center;padding-top:12vh}
+.cp-box{width:min(620px,92vw);background:#16252f;color:#e6eef5;border:1px solid #2d4554;border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.45);overflow:hidden}
+.cp-input{width:100%;box-sizing:border-box;border:0;border-bottom:1px solid #263a47;background:#0d171e;color:#e6eef5;padding:13px 15px;font-size:15px;outline:none}
+.cp-list{max-height:52vh;overflow:auto;padding:6px}
+.cp-row{display:flex;gap:10px;align-items:center;padding:9px 10px;border-radius:8px;cursor:pointer;font-size:14px}
+.cp-row.on,.cp-row:hover{background:#20394a}
+.cp-group{font-size:11px;color:#8fb0c7;min-width:52px}
+.cp-empty{padding:16px;color:#8fb0c7;text-align:center}
+@media (max-width:720px){.cp-overlay{display:none!important}}

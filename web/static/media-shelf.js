@@ -678,6 +678,8 @@
   function clearStage() {
     if (confirmState) closeConfirm(false);
     win.ShelfReroll?.clear();
+    if (typeof compareFlash !== 'undefined' && compareFlash) { clearInterval(compareFlash); compareFlash = null; }
+    var diffBox = el('shelfCompareDiff'); if (diffBox) { diffBox.hidden = true; diffBox.replaceChildren(); }
     el('shelfRerollOpen').onclick = null;
     const stage = el('shelfLightboxStage');
     release(stage.firstElementChild); stage.replaceChildren(); delete stage.dataset.unavailable;
@@ -686,7 +688,7 @@
   }
   const stageView = el('shelfLightboxStage');
   const compare = new Map();
-  let immersive = false, pointer = null, dx = 0, dy = 0, pair = null;
+  let immersive = false, pointer = null, dx = 0, dy = 0, pair = null, compareFlash = null;
   function fullscreen(value) {
     immersive = value;
     box.classList.toggle('ms-full', value);
@@ -804,9 +806,10 @@
     const images = items.map(item => media(item,true));
     const line = node('span','ms-wipe'), slider = node('input','ms-slider');
     slider.type = 'range'; slider.value = 50; slider.setAttribute('aria-label','分割位置');
-    pair = {items, panes, images, line, slider, side:false, single:-1, follow:false, index:0};
+    pair = {items, panes, images, line, slider, side:false, single:-1, follow:false, index:0, flash:false, flashIndex:0};
     session = {items,index:0,external:true};
     box.classList.add('ms-compare');
+    if (compareFlash) { clearInterval(compareFlash); compareFlash = null; }
     const draw = () => {
       pair.index = Math.max(0,pair.single);
       pair.views = panes.map(()=>({zoom:1,dx:0,dy:0,actual:false}));
@@ -818,13 +821,14 @@
         images[i].style.transform = 'translate(-50%, -50%)';
         images[i].style.position = 'absolute';
         images[i].style.left = images[i].style.top = '50%';
-        pane.hidden = pair.single>=0 && pair.single!==i;
+        pane.hidden = pair.flash ? i !== (pair.flashIndex || 0) : (pair.single>=0 && pair.single!==i);
         pane.replaceChildren(images[i],title);
       });
       stageView.classList.toggle('side', pair.side);
-      line.hidden = slider.hidden = follow.hidden = pair.side || pair.single>=0;
-      layout.textContent = pair.side || pair.single>=0 ? '擦除' : '并排';
-      singles.forEach((b,i)=>b.setAttribute('aria-pressed',String(pair.single===i)));
+      line.hidden = slider.hidden = pair.flash || pair.side || pair.single>=0;
+      if (follow) follow.hidden = pair.flash || pair.side || pair.single>=0;
+      layout.textContent = pair.flash ? '闪切' : (pair.side || pair.single>=0 ? '擦除' : '并排');
+      singles.forEach((b,i)=>b.setAttribute('aria-pressed',String(!pair.flash && pair.single===i)));
       slider.oninput(); fit();
     };
     slider.oninput = () => {
@@ -843,11 +847,70 @@
       follow.setAttribute('aria-pressed',String(pair.follow));
     });
     const swap = button('⇄','交换 A 和 B',() => { items.reverse(); images.reverse(); draw(); });
+    const flash = button('闪切','每 0.6 秒交替显示 A / B',() => {
+      pair.flash = !pair.flash;
+      flash.setAttribute('aria-pressed', String(pair.flash));
+      if (pair.flash) {
+        pair.side = false; pair.single = -1; pair.flashIndex = 0; draw();
+        compareFlash = setInterval(() => {
+          if (!pair || !pair.flash) return;
+          pair.flashIndex = (pair.flashIndex || 0) ^ 1;
+          panes.forEach((pane, i) => { pane.hidden = i !== pair.flashIndex; });
+        }, 600);
+      } else {
+        if (compareFlash) { clearInterval(compareFlash); compareFlash = null; }
+        draw();
+      }
+    });
     el('shelfDetailName').textContent = '双图对比';
-    const controls = node('div','ms-line ms-pair-tools'); controls.append(layout,swap,...singles,follow,slider);
+    const controls = node('div','ms-line ms-pair-tools'); controls.append(layout,swap,...singles,follow,slider,flash);
     el('shelfZoom').hidden = false;
     stageView.append(...panes,line,controls);
+    renderCompareDiff(items[0], items[1]);
     box.showModal(); draw(); stageView.focus();
+  }
+  async function renderCompareDiff(a, b) {
+    var host = el('shelfCompareDiff');
+    if (!host) return;
+    host.hidden = false;
+    host.replaceChildren();
+    host.append(node('div', 'hint', '正在比较已解析参数…'));
+    try {
+      var data = await post(base + 'diff', { a: ref(a), b: ref(b) });
+      host.replaceChildren();
+      var head = node('div', 'ms-line');
+      head.append(node('strong', '', '参数差异 · ' + data.changed + ' 项不同'));
+      var onlyDiff = true;
+      var table = node('table');
+      var tbody = doc.createElement('tbody');
+      var fill = function () {
+        tbody.replaceChildren();
+        var rows = onlyDiff ? (data.fields || []).filter(function (f) { return f.changed; }) : (data.fields || []);
+        if (!rows.length) {
+          var tr = node('tr');
+          var td = node('td', '', onlyDiff ? '已解析字段没有差异。' : '（没有已解析字段）');
+          td.colSpan = 3; tr.append(td); tbody.append(tr); return;
+        }
+        rows.forEach(function (f) {
+          var tr = node('tr', f.changed ? 'changed' : '');
+          tr.append(node('td', '', f.label || f.key), node('td', '', f.a || '—'), node('td', '', f.b || '—'));
+          tbody.append(tr);
+        });
+      };
+      var toggle = button('仅看差异', '在仅看差异与全部字段间切换', function () {
+        onlyDiff = !onlyDiff;
+        toggle.textContent = onlyDiff ? '仅看差异' : '显示全部';
+        fill();
+      });
+      var thead = node('tr');
+      thead.append(node('th', '', '字段'), node('th', '', 'A'), node('th', '', 'B'));
+      table.append(thead, tbody);
+      head.append(toggle);
+      host.append(head, table);
+      fill();
+    } catch (e) {
+      host.replaceChildren(node('div', 'hint', '参数差异读取失败：' + (e && e.message ? e.message : String(e))));
+    }
   }
   el('shelfCompare').onclick = startCompare;
   function updateCompare() {
@@ -969,6 +1032,29 @@
   el('shelfBatchTags').onclick = tagSelected;
   el('shelfBatchRecycle').onclick = () => runBatch('recycle', selection());
   el('shelfBatchRestore').onclick = () => runBatch('restore', selection());
+  async function batchFileAction(action) {
+    const items = selection().filter(versioned);
+    if (!items.length) { status('请先选择作品。', true); return; }
+    const payload = { action: action, items: items.map(ref), confirm: true };
+    if (action === 'rename') {
+      if (items.length !== 1) { status('重命名一次只能选一个文件。', true); return; }
+      payload.new_name = (el('shelfBatchNewName').value || '').trim();
+      if (!payload.new_name) { status('请填写新文件名（含扩展名）。', true); return; }
+    } else {
+      payload.target_rel = (el('shelfBatchTarget').value || '').trim();
+    }
+    const labelText = action === 'move' ? '移动' : (action === 'copy' ? '复制' : '重命名');
+    if (!win.confirm('确认' + labelText + '所选 ' + items.length + ' 个文件？目标同名文件会被拒绝覆盖。')) return;
+    try {
+      const res = await post(base + 'files', payload);
+      const failed = (res.results || []).filter(function (r) { return !r.ok; });
+      status(labelText + '完成：成功 ' + res.success + '，失败 ' + res.failed + (failed.length ? '（' + (failed[0].error || failed[0].code) + '）' : ''), res.failed > 0);
+      if (res.success > 0) await load(true);
+    } catch (e) { status(message(e), true); }
+  }
+  if (el('shelfBatchMove')) el('shelfBatchMove').onclick = () => batchFileAction('move');
+  if (el('shelfBatchCopy')) el('shelfBatchCopy').onclick = () => batchFileAction('copy');
+  if (el('shelfBatchRename')) el('shelfBatchRename').onclick = () => batchFileAction('rename');
   el('shelfDetailRecycle').onclick = () => current && runBatch('recycle',[current]);
   el('shelfDetailSave').onclick = () => saveEdit(false);
   el('shelfDetailClear').onclick = () => saveEdit(true);

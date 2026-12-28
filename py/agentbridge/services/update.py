@@ -31,8 +31,24 @@ _state = {
     "latest_version": None,
     "release_url": LATEST_RELEASE_URL,
     "checked_at": None,
+    "release_name": "",
+    "release_notes": "",
+    "published_at": "",
+    "assets": [],
+    "download_url": LATEST_RELEASE_URL,
 }
+_pending_details: dict = {}
 _thread: threading.Thread | None = None
+
+MAX_NOTES_CHARS = 2000
+MAX_ASSETS = 8
+MANUAL_UPDATE_STEPS = (
+    "先备份 config.json 与 .state 目录（保留配置、图库索引和插件数据）。",
+    "退出正在运行的 Bridge Studio（桌面端可从托盘菜单退出）。",
+    "解压新版本便携 zip 覆盖程序目录；不要删除 config.json、.state、workflows 等用户数据。",
+    "重新启动后到设置页确认版本号，必要时回滚到备份目录。",
+)
+MIRROR_HINT = "GitHub 下载缓慢时可在设置中配置 Git 镜像前缀或本机代理；本页只做版本提示，不会自动替换程序文件。"
 
 
 def parse_version(value) -> tuple[tuple[int, ...], str] | None:
@@ -70,7 +86,52 @@ def is_newer(latest, current) -> bool:
     return identifiers(lpre) > identifiers(rpre)
 
 
+def _plain_text(value, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = value.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
+    text = "\n".join(line.rstrip() for line in text.splitlines())
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    return text[:limit]
+
+
+def _release_details(payload: dict) -> dict:
+    notes = _plain_text(payload.get("body"), MAX_NOTES_CHARS)
+    name = _plain_text(payload.get("name"), 120)
+    published = payload.get("published_at")
+    if not isinstance(published, str) or len(published) > 40:
+        published = ""
+    assets = []
+    download_url = ""
+    raw_assets = payload.get("assets")
+    if isinstance(raw_assets, list):
+        for item in raw_assets[:MAX_ASSETS * 2]:
+            if not isinstance(item, dict):
+                continue
+            aname = _plain_text(item.get("name"), 160)
+            aurl = item.get("browser_download_url")
+            if not isinstance(aurl, str) or not aurl.startswith(PROJECT_URL + "/releases/download/") or len(aurl) > 500:
+                continue
+            asize = item.get("size")
+            if type(asize) is not int or asize < 0:
+                asize = 0
+            assets.append({"name": aname, "size": asize, "download_url": aurl})
+            if not download_url and aname.lower().endswith((".zip", ".7z")):
+                download_url = aurl
+            if len(assets) >= MAX_ASSETS:
+                break
+    return {
+        "release_name": name or "",
+        "release_notes": notes,
+        "published_at": published,
+        "assets": assets,
+        "download_url": download_url or LATEST_RELEASE_URL,
+    }
+
+
 def _fetch_latest_release() -> tuple[str, str]:
+    global _pending_details
     req = urllib.request.Request(
         LATEST_RELEASE_API,
         headers={
@@ -95,6 +156,7 @@ def _fetch_latest_release() -> tuple[str, str]:
     url = payload.get("html_url")
     if not isinstance(url, str) or not url.startswith(PROJECT_URL + "/"):
         url = LATEST_RELEASE_URL
+    _pending_details = _release_details(payload)
     return latest, url
 
 
@@ -113,6 +175,13 @@ def _snapshot_locked() -> dict:
         "release_url": _state["release_url"] if state == "ok" else LATEST_RELEASE_URL,
         "checked_at": _state["checked_at"],
         "message": UNREACHABLE_TEXT if state == "unreachable" else "",
+        "release_name": _state.get("release_name") if state == "ok" else "",
+        "release_notes": _state.get("release_notes") if state == "ok" else "",
+        "published_at": _state.get("published_at") if state == "ok" else "",
+        "assets": list(_state.get("assets") or []) if state == "ok" else [],
+        "download_url": (_state.get("download_url") or LATEST_RELEASE_URL) if state == "ok" else LATEST_RELEASE_URL,
+        "manual_steps": list(MANUAL_UPDATE_STEPS),
+        "mirror_hint": MIRROR_HINT,
     }
 
 
@@ -123,10 +192,11 @@ def status() -> dict:
 
 
 def _run_check() -> None:
-    global _thread
+    global _thread, _pending_details
     latest = None
     url = LATEST_RELEASE_URL
     ok = False
+    _pending_details = {}
     try:
         latest, url = _fetch_latest_release()
         ok = True
@@ -138,10 +208,21 @@ def _run_check() -> None:
             _state["status"] = "ok"
             _state["latest_version"] = latest
             _state["release_url"] = url
+            details = dict(_pending_details)
+            _state["release_name"] = details.get("release_name", "")
+            _state["release_notes"] = details.get("release_notes", "")
+            _state["published_at"] = details.get("published_at", "")
+            _state["assets"] = details.get("assets", [])
+            _state["download_url"] = details.get("download_url", url)
         else:
             _state["status"] = "unreachable"
             _state["latest_version"] = None
             _state["release_url"] = LATEST_RELEASE_URL
+            _state["release_name"] = ""
+            _state["release_notes"] = ""
+            _state["published_at"] = ""
+            _state["assets"] = []
+            _state["download_url"] = LATEST_RELEASE_URL
         _thread = None
         _lock.notify_all()
 
@@ -151,6 +232,11 @@ def _start_locked() -> None:
     _state["status"] = "checking"
     _state["latest_version"] = None
     _state["release_url"] = LATEST_RELEASE_URL
+    _state["release_name"] = ""
+    _state["release_notes"] = ""
+    _state["published_at"] = ""
+    _state["assets"] = []
+    _state["download_url"] = LATEST_RELEASE_URL
     thread = threading.Thread(target=_run_check, name="bridge-update-check", daemon=True)
     _thread = thread
     try:

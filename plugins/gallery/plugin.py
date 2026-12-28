@@ -33,7 +33,9 @@ def _favorite(p):
 def setup(ctx):
     from .web_api import HANDLERS
     from .shelf import register
+    from . import extra
     register(ctx)
+    extra.register(ctx)
     ctx.web_handlers = HANDLERS
     ctx.register_command(svc.register)
     add = ctx.register_capability

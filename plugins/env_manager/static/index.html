@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; object-src 'none'">
+  <title>环境管理 · Bridge Studio</title>
+  <link rel="stylesheet" href="app.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">⚙</span>
+      <h1>环境管理</h1>
+    </div>
+    <div class="grow" id="statusLine" role="status">读取本地环境…</div>
+    <button id="reloadAll" type="button" class="quiet">刷新全部</button>
+  </header>
+
+  <div id="notice" class="notice" role="alert" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <main class="layout">
+    <section class="card" id="healthSection">
+      <div class="card-head">
+        <h2>首次体检卡片</h2>
+        <div class="row">
+          <label class="check"><input type="checkbox" id="healthNetwork"> 同时探测 ComfyUI 服务</label>
+          <button id="healthBtn" type="button" class="primary">运行体检</button>
+        </div>
+      </div>
+      <p class="hint">只读检查配置、目录、Python、磁盘、显卡、工作流、LoRA 与更新状态，不写入任何文件。</p>
+      <div id="healthResult" class="list" aria-live="polite"></div>
+    </section>
+
+    <section class="card" id="envSection">
+      <div class="card-head">
+        <h2>Python 环境体检</h2>
+        <div class="row">
+          <label for="pythonSel" class="label">解释器</label>
+          <select id="pythonSel" aria-label="选择 Python 解释器"></select>
+          <button id="inspectBtn" type="button" class="primary">环境体检</button>
+        </div>
+      </div>
+      <p class="hint">在可探测的候选解释器中切换（comfy_python、ComfyUI 目录下的 venv、PATH）；不会自动修改环境。</p>
+      <div id="inspectResult" class="summary" aria-live="polite"></div>
+      <h3>问题与建议</h3>
+      <div id="issueList" class="list"></div>
+      <h3>加速组件候选</h3>
+      <p class="hint">按当前平台、Python 版本与 PyTorch/CUDA 状态判断兼容性；无 GPU 或 CPU 版 PyTorch 会标记为不适用。</p>
+      <div id="accelList" class="grid"></div>
+    </section>
+
+    <section class="card" id="packageSection">
+      <div class="card-head">
+        <h2>Python 包管理</h2>
+      </div>
+      <form id="pkgForm" class="form">
+        <div class="field">
+          <label for="pkgInput">包名规格（每行一个，支持 name==ver、&gt;= 等）</label>
+          <textarea id="pkgInput" rows="3" spellcheck="false" placeholder="requests==2.31.0&#10;torch&gt;=2.1"></textarea>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="pkgReqPath">或 requirements.txt 路径</label>
+            <input id="pkgReqPath" type="text" spellcheck="false" placeholder="留空则使用上面的包名规格">
+          </div>
+          <div class="field">
+            <label for="pkgIndex">索引地址（留空使用插件设置）</label>
+            <input id="pkgIndex" type="text" spellcheck="false" placeholder="https://pypi.org/simple">
+          </div>
+          <div class="field">
+            <label for="pkgProxy">临时代理（留空使用插件设置）</label>
+            <input id="pkgProxy" type="password" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:7890">
+          </div>
+          <div class="field">
+            <span class="label">安装选项</span>
+            <div class="row wrap">
+              <label class="check"><input type="checkbox" id="pkgForce"> 强制重装</label>
+              <label class="check"><input type="checkbox" id="pkgPre"> 允许预发布</label>
+              <label class="check"><input type="checkbox" id="pkgNoDeps"> 不安装依赖</label>
+              <label class="check"><input type="checkbox" id="pkgUpgrade"> 升级已有</label>
+              <label class="check"><input type="checkbox" id="pkgAllowDowngrade"> 允许降级</label>
+            </div>
+          </div>
+        </div>
+        <div class="row wrap">
+          <label class="check confirm"><input type="checkbox" id="pkgConfirm"> 我确认执行该写操作（会先自动创建环境快照）</label>
+        </div>
+        <div class="row wrap">
+          <button id="installBtn" type="submit" class="primary">安装</button>
+          <button id="installMissingBtn" type="button">安装体检缺失的包</button>
+          <button id="exportReqBtn" type="button" class="quiet">导出 requirements.txt</button>
+        </div>
+      </form>
+      <div class="field">
+        <label for="reqOut">导出的 requirements.txt</label>
+        <textarea id="reqOut" rows="4" readonly spellcheck="false"></textarea>
+        <div class="row"><button id="copyReqBtn" type="button" class="quiet">复制导出内容</button></div>
+      </div>
+      <hr>
+      <div class="field">
+        <label for="uninstallNames">卸载包名（逗号或换行分隔）</label>
+        <textarea id="uninstallNames" rows="2" spellcheck="false" placeholder="some-package"></textarea>
+        <div class="row wrap">
+          <label class="check confirm"><input type="checkbox" id="uninstallConfirm"> 确认卸载</label>
+          <button id="uninstallBtn" type="button">卸载</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" id="snapshotSection">
+      <div class="card-head">
+        <h2>环境快照</h2>
+        <div class="row">
+          <input id="snapNote" type="text" maxlength="200" placeholder="快照备注（可选）" aria-label="快照备注">
+          <button id="snapCreateBtn" type="button" class="primary">创建快照</button>
+        </div>
+      </div>
+      <p class="hint">快照只记录 ComfyUI 核心提交、自定义节点提交与 Python 包版本；恢复前会自动创建安全快照，多余节点会移入恢复目录而不是删除。</p>
+      <div id="snapshotList" class="list" aria-live="polite"></div>
+      <h3>对比结果</h3>
+      <div id="snapCompareResult" class="summary">尚未对比。</div>
+    </section>
+
+    <section class="card" id="recipeSection">
+      <div class="card-head">
+        <h2>可复现环境配方</h2>
+      </div>
+      <p class="hint">配方只包含公开元信息，不包含本机绝对路径、凭据或代理；模型只记录相对文件名与来源，不自动下载。</p>
+      <div class="row wrap">
+        <label class="check"><input type="checkbox" id="recIncludeModels" checked> 包含模型清单</label>
+        <label class="check"><input type="checkbox" id="recIncludeHashes"> 计算 SHA-256（可能较慢）</label>
+        <button id="recExportBtn" type="button" class="primary">导出配方</button>
+        <button id="recCopyBtn" type="button" class="quiet">复制配方 JSON</button>
+      </div>
+      <div class="field">
+        <label for="recOut">导出的配方</label>
+        <textarea id="recOut" rows="8" readonly spellcheck="false"></textarea>
+      </div>
+      <div class="field">
+        <label for="recIn">导入配方（粘贴配方 JSON）</label>
+        <textarea id="recIn" rows="8" spellcheck="false" placeholder='{"schema":1,"kind":"bridge-studio-env-recipe", ...}'></textarea>
+        <div class="row wrap">
+          <label class="check"><input type="checkbox" id="recAllowDowngrade"> 允许依赖降级</label>
+          <label class="check confirm"><input type="checkbox" id="recConfirm"> 确认导入（会按步骤切换版本并可能安装依赖）</label>
+          <button id="recImportBtn" type="button">应用配方</button>
+        </div>
+      </div>
+      <div id="recResult" class="summary"></div>
+    </section>
+
+    <section class="card" id="taskSection">
+      <div class="card-head">
+        <h2>后台任务</h2>
+        <button id="tasksRefreshBtn" type="button" class="quiet">刷新任务</button>
+      </div>
+      <div id="tasksList" class="list" aria-live="polite"></div>
+    </section>
+  </main>
+</body>
+</html>

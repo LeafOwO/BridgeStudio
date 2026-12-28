@@ -1,0 +1,14 @@
+{
+  "id": "webui",
+  "name": "ComfyUI 原生界面",
+  "version": "1.0.0",
+  "api": 2,
+  "min_framework_version": "0.21.8",
+  "entry": "plugin.py",
+  "description": "等待 ComfyUI 就绪、查看启动日志并在独立窗口打开原生 WebUI",
+  "author": "agent-bridge",
+  "group": "extension",
+  "permissions": {
+    "system": true
+  }
+}

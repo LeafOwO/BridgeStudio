@@ -1,0 +1,17 @@
+.slot-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.slot-btn{display:inline-flex;align-items:center;gap:4px}
+.update-notes{background:#0d171e;border:1px solid #243642;border-radius:8px;padding:10px;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.5;margin:8px 0}
+.update-steps{font-size:12px;line-height:1.6;color:#b9ccdb;padding-left:20px}
+.ms-diff{border-top:1px solid #263a47;padding:8px 12px;font-size:12px;max-height:180px;overflow:auto}
+.ms-diff table{border-collapse:collapse;width:100%}
+.ms-diff th,.ms-diff td{border:1px solid #2b4050;padding:4px 6px;vertical-align:top;white-space:pre-wrap;word-break:break-word}
+.ms-diff tr.changed td:first-child{color:#ffd28a}
+.ms-diff .ms-flash-btn[aria-pressed="true"]{outline:2px solid #3b9bb2}
+#pluginLogBox{background:#0d171e;border:1px solid #243642;border-radius:8px;padding:10px;max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12px}
+.plugin-settings-item{margin:10px 0;padding:10px;border:1px solid #263a47;border-radius:8px}
+.plugin-settings-item .row{margin:4px 0}
+.ps-field{display:flex;flex-direction:column;gap:4px;margin:6px 0}
+.ps-field label{font-size:12px;color:#b9ccdb}
+.ps-warning{color:#ffd28a;font-size:12px}
+#machineGpuSelect{background:#0d171e;color:#e6eef5;border:1px solid #2b4050;border-radius:6px;padding:3px 6px;font-size:12px}
+#machineTrigger.warn{outline:2px solid #e06666}

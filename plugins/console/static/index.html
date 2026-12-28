@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; object-src 'none'">
+<title>文件与终端</title>
+<link rel="stylesheet" href="app.css">
+</head><body>
+<main class="wrap">
+  <h1>文件与终端</h1>
+  <p class="hint">仅本机管理员可用；只允许在 ComfyUI 目录与状态数据目录内浏览。保存前会自动备份上一版并检查文件是否被外部修改。</p>
+  <section class="panel">
+    <div class="row">
+      <label for="root">根目录</label><select id="root"></select>
+      <button id="up" type="button">上一级</button>
+      <span id="cwd" class="cwd">/</span>
+    </div>
+    <div class="cols">
+      <div class="side">
+        <ul id="entries" class="entries" aria-label="目录内容"></ul>
+      </div>
+      <div class="main">
+        <div class="row"><strong id="fileName">未打开文件</strong><span id="fileInfo" class="hint"></span></div>
+        <textarea id="editor" spellcheck="false" placeholder="点击左侧文本文件开始编辑"></textarea>
+        <div class="row">
+          <label><input id="confirmSave" type="checkbox"> 确认写入（会备份旧版本）</label>
+          <button id="save" class="primary" type="button" disabled>保存</button>
+          <button id="reload" type="button">重新读取</button>
+          <button id="openTerminal" type="button">在目录打开系统终端</button>
+        </div>
+        <p id="status" role="status" class="hint"></p>
+      </div>
+    </div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body></html>

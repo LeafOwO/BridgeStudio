@@ -1,0 +1,12 @@
+body{margin:0;font-family:system-ui,"Microsoft YaHei",sans-serif;background:#101c23;color:#e6eef5}
+.wrap{max-width:900px;margin:0 auto;padding:18px}
+h1{font-size:20px;margin:0 0 6px}h2{font-size:15px;margin:0}
+.hint{color:#9fb3c8;font-size:13px;line-height:1.5}
+.card{background:#16252f;border:1px solid #263a47;border-radius:10px;padding:14px;margin:12px 0}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0}
+button{background:#233845;color:#e6eef5;border:1px solid #365060;border-radius:7px;padding:6px 12px;cursor:pointer}
+button.primary{background:#2b7a8c;border-color:#3b9bb2}
+button:disabled{opacity:.5;cursor:default}
+code{background:#0d171e;padding:2px 6px;border-radius:5px;word-break:break-all}
+pre{background:#0d171e;border:1px solid #22323e;border-radius:8px;padding:10px;max-height:360px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12px}
+select{background:#0d171e;color:#e6eef5;border:1px solid #2b4050;border-radius:6px;padding:5px}

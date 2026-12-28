@@ -193,6 +193,20 @@ def build_catalog(base, loaded, errors, disabled, *, valid_id, safe_dir, read_ma
             for p in ctx._panels:
                 panels.append({"id": _clean_text(p.get("id"), 64, "", scrub=True),
                                "title": _clean_text(p.get("title"), 40, "", scrub=True)})
+        from . import permissions as _perm
+        trusted = _perm.is_trusted(pid)
+        if ctx is not None:
+            perm_info = _perm.summary(ctx.permissions, trusted)
+            settings_count = len(ctx.settings_schema or [])
+            ui_slots = len(ctx._ui_slots)
+            drops = len(ctx._drops)
+        else:
+            raw_perms = meta.get("permissions") if isinstance(meta, dict) else None
+            perm_info = {"declared": isinstance(raw_perms, dict), "trusted": trusted, "permissions": {}}
+            raw_settings = meta.get("settings") if isinstance(meta, dict) else None
+            settings_count = len(raw_settings) if isinstance(raw_settings, list) else 0
+            ui_slots = 0
+            drops = 0
         item = {
             "id": pid,
             "name": _short_text(name, 80),
@@ -217,6 +231,12 @@ def build_catalog(base, loaded, errors, disabled, *, valid_id, safe_dir, read_ma
             "hooks": sum(len(v) for v in ctx._hooks.values()) if ctx is not None else 0,
             "panels": panels,
             "worker": ctx._worker.status() if ctx is not None and ctx._worker is not None else None,
+            "permissions": perm_info,
+            "permission_warning": ("" if trusted or perm_info["declared"] else
+                                   "未声明 permissions，高风险能力门面按最严格处理"),
+            "settings_count": settings_count,
+            "ui_slots": ui_slots,
+            "drops": drops,
         }
         out.append(item)
     out.sort(key=lambda x: x["id"])

@@ -1,0 +1,410 @@
+"""插件平台治理：声明式设置/权限门面/日志诊断/事件与服务/UI 贡献点/本地插件包。"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "tools")]
+import source_release  # noqa: E402
+
+TEMP = tempfile.TemporaryDirectory(dir=ROOT / "tests")
+unittest.addModuleCleanup(TEMP.cleanup)
+WORK = Path(TEMP.name)
+APP = WORK / "app"
+HOME = WORK / "home"
+HOME.mkdir()
+for _name, _data in source_release.collect().items():
+    _out = APP / _name
+    _out.parent.mkdir(parents=True, exist_ok=True)
+    _out.write_bytes(_data)
+
+
+def _write_plugin(pid, manifest, code):
+    folder = APP / "plugins" / pid
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    (folder / "plugin.py").write_text(code, encoding="utf-8")
+    return folder
+
+
+ALPHA_MANIFEST = {
+    "id": "alpha", "name": "Alpha 测试", "version": "1.0.0", "api": 2,
+    "min_framework_version": "0.21.8", "entry": "plugin.py", "description": "平台测试插件",
+    "permissions": {"fs": ["read"], "http": ["https://example.com"], "storage": True, "system": True},
+    "settings": [
+        {"id": "enabled", "label": "启用", "type": "boolean", "default": True},
+        {"id": "mode", "label": "模式", "type": "select",
+         "options": [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}], "default": "a"},
+        {"id": "count", "label": "数量", "type": "number", "default": 2, "min": 1, "max": 9, "integer": True},
+        {"id": "note", "label": "说明", "type": "string", "default": "",
+         "showWhen": {"field": "enabled", "equals": True}},
+    ],
+    "ui": {
+        "titlebar": [{"id": "alpha-btn", "label": "Alpha", "url": "/plugin/alpha/"}],
+        "status": [{"id": "alpha-status", "label": "A", "url": "/plugin/alpha/status"}],
+    },
+}
+ALPHA_CODE = '''
+def setup(ctx):
+    def ping(query=None, body=None):
+        ctx.emit("alpha:changed", {"n": True})
+        return {"settings": ctx.settings.get_all()}
+    def echo(query, body):
+        return {"echo": body}
+    ctx.register_route("GET", "/api/alpha/ping", ping)
+    ctx.register_route("POST", "/api/alpha/echo", echo)
+    ctx.provide_service("alpha.svc", {"version": "1"})
+    ctx.register_capability("alpha.ping", lambda p=None: {"pong": True}, title="Alpha Ping",
+                            kind="inventory", admin_only=True, scope="local")
+    ctx.register_ui_slot("titlebar", {"id": "alpha-runtime", "label": "Alpha 运行", "url": "/plugin/alpha/"})
+    ctx.register_drop({"id": "alpha-drop", "label": "Alpha 导入", "accept": [".json", "text/plain"],
+                       "url": "/api/alpha/echo"})
+'''
+GAMMA_MANIFEST = {
+    "id": "gamma", "name": "Gamma", "version": "1.0.0", "api": 2,
+    "min_framework_version": "0.21.8", "entry": "plugin.py",
+    "permissions": {"storage": True},
+}
+GAMMA_CODE = '''
+def setup(ctx):
+    def on_changed(payload):
+        ctx.store.update({"ping": payload.get("n") if isinstance(payload, dict) else payload})
+    ctx.on("alpha:changed", on_changed)
+    ctx.provide_service("gamma.svc", {"ok": True})
+    ctx.register_route("GET", "/api/gamma/status", lambda q: {"seen": ctx.store.get("ping")})
+    ctx.register_route("GET", "/api/gamma/consume", lambda q: {"svc": ctx.consume_service("alpha.svc")})
+'''
+BETA_MANIFEST = {
+    "id": "beta", "name": "Beta", "version": "1.0.0", "api": 2,
+    "min_framework_version": "0.21.8", "entry": "plugin.py",
+}
+BETA_CODE = '''
+def setup(ctx):
+    def write_attempt(query, body):
+        return ctx.facade.fs_write(str(body["path"]), "hello")
+    ctx.register_route("POST", "/api/beta/write", write_attempt)
+'''
+_write_plugin("alpha", ALPHA_MANIFEST, ALPHA_CODE)
+_write_plugin("gamma", GAMMA_MANIFEST, GAMMA_CODE)
+_write_plugin("beta", BETA_MANIFEST, BETA_CODE)
+
+for _key in list(os.environ):
+    if _key.startswith(("AGENT_BRIDGE_", "INTAKE_", "EXTRACTOR_", "TAG_LIBRARY_", "PREVIZ_")):
+        del os.environ[_key]
+os.environ.update(AGENT_BRIDGE_HOME=str(HOME), AGENT_BRIDGE_ROOT=str(APP))
+sys.path[:0] = [str(APP / "py"), str(APP / "web")]
+
+from agentbridge import config, permissions, plugin_logs, plugin_packages, plugin_settings, plugins, tasks  # noqa: E402
+from agentbridge.output import CliError  # noqa: E402
+import server  # noqa: E402
+
+
+def _route(ctx, method, path):
+    for m, p, fn in ctx._routes:
+        if m == method and p == path:
+            return fn
+    raise AssertionError(f"route missing: {method} {path}")
+
+
+def _api_data(result):
+    status, _headers, payload = result
+    data = json.loads(payload.decode("utf-8"))
+    return status, data
+
+
+def _zip_bytes(entries):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, data in entries:
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+class PluginPlatformTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with contextlib.redirect_stderr(io.StringIO()):
+            cls.loaded = plugins.discover(refresh=True)
+        assert not plugins.errors(), plugins.errors()
+        cls.by_id = {ctx.plugin_id: ctx for ctx in cls.loaded}
+
+    def test_catalog_permission_summary_and_untrusted_warning(self):
+        items = {item["id"]: item for item in plugins.catalog()}
+        alpha = items["alpha"]
+        self.assertTrue(alpha["permissions"]["declared"])
+        self.assertFalse(alpha["permissions"]["trusted"])
+        self.assertEqual(alpha["permissions"]["permissions"]["fs"], ["read"])
+        self.assertEqual(alpha["permissions"]["permissions"]["http"], ["https://example.com"])
+        self.assertEqual(alpha["settings_count"], 4)
+        self.assertEqual(alpha["ui_slots"], 3)
+        self.assertEqual(alpha["drops"], 1)
+        beta = items["beta"]
+        self.assertFalse(beta["permissions"]["declared"])
+        self.assertIn("未声明 permissions", beta["permission_warning"])
+        self.assertEqual(items["gallery"]["permissions"]["trusted"], True)
+        self.assertEqual(items["gallery"]["permission_warning"], "")
+
+    def test_settings_schema_validation_and_persistence(self):
+        bad_schemas = [
+            [{"id": "a", "label": "A", "type": "wat"}],
+            [{"id": "a", "label": "A", "type": "string", "unknown": 1}],
+            [{"id": "a", "label": "A", "type": "select"}],
+            [{"id": "a", "label": "A", "type": "select", "options": ["x"], "default": "y"}],
+            [{"id": "a", "label": "A", "type": "string"}, {"id": "a", "label": "B", "type": "string"}],
+            [{"id": "a", "label": "A", "type": "string", "showWhen": {"field": "missing", "equals": 1}}],
+            [{"id": "a", "label": "A", "type": "number", "min": 5, "max": 1}],
+        ]
+        for schema in bad_schemas:
+            with self.subTest(schema=schema), self.assertRaises(plugin_settings.SettingsSchemaError):
+                plugin_settings.validate_schema(schema)
+        schema = plugins.settings_schema("alpha")
+        defaults = plugin_settings.get_all("alpha", schema)["values"]
+        self.assertEqual(defaults, {"enabled": True, "mode": "a", "count": 2, "note": ""})
+        with self.assertRaises(CliError):
+            plugin_settings.set_values("alpha", schema, {"count": 99})
+        with self.assertRaises(CliError):
+            plugin_settings.set_values("alpha", schema, {"unknown": 1})
+        with self.assertRaises(CliError):
+            plugin_settings.set_values("alpha", schema, {"mode": "z"})
+        seen = []
+        plugin_settings.add_listener("alpha", seen.append)
+        try:
+            res = plugin_settings.set_values("alpha", schema, {"mode": "b", "count": 5, "note": "你好"})
+        finally:
+            plugin_settings.remove_listeners("alpha")
+        self.assertEqual(res["values"]["mode"], "b")
+        self.assertEqual(seen[-1]["count"], 5)
+        stored = HOME / ".state" / "plugin_settings" / "alpha.json"
+        self.assertTrue(stored.is_file())
+        raw = stored.read_text(encoding="utf-8")
+        self.assertFalse(raw.startswith("\ufeff"))
+        self.assertEqual(json.loads(raw)["values"]["mode"], "b")
+        self.assertNotIn("values", config.load())  # 不写入 config.json
+        plugin_settings.reset("alpha", schema, ["mode", "count", "note"])
+        self.assertEqual(plugin_settings.effective_values("alpha", schema)["mode"], "a")
+
+    def test_permissions_facade_denials_and_http_guard(self):
+        alpha = self.by_id["alpha"]
+        beta = self.by_id["beta"]
+        with self.assertRaises(permissions.PluginPermissionDenied) as ctx:
+            alpha.facade.fs_write(str(HOME / ".state" / "should-not-write.txt"), "x")
+        self.assertEqual(ctx.exception.code, "permission_denied")
+        logs = plugin_logs.tail(plugin="alpha", category="permission", limit=5)
+        self.assertTrue(logs and "fs:write" in logs[0]["message"])
+        with self.assertRaises(permissions.PluginPermissionDenied):
+            beta.facade.fs_read_text(str(APP / "config.json"))
+        with self.assertRaises(permissions.PluginPermissionDenied):
+            alpha.facade.http_request("https://evil.invalid/x")
+        with self.assertRaises(permissions.PluginPermissionDenied):
+            alpha.facade.python_run(["python", "-c", "print(1)"])
+        with self.assertRaises(permissions.PluginPermissionDenied):
+            beta.facade.metrics()
+
+        class Resp:
+            status = 200
+            headers = {"Content-Type": "application/json"}
+
+            def geturl(self):
+                return "https://example.com/api/v1"
+
+            def read(self, n=0):
+                return b'{"ok": true}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        class Opener:
+            def open(self, req, timeout=None):
+                return Resp()
+
+        with patch.object(permissions.urllib.request, "build_opener", return_value=Opener()):
+            data = alpha.facade.http_get_json("https://example.com/api/v1")
+        self.assertEqual(data, {"ok": True})
+
+    def test_events_services_ui_drops_and_reload(self):
+        alpha = self.by_id["alpha"]
+        gamma = self.by_id["gamma"]
+        with plugins.request_context("admin", "127.0.0.1"):
+            ping = _route(alpha, "GET", "/api/alpha/ping")
+            self.assertEqual(plugins.call_route(ping, {}), {"settings": plugin_settings.get_all("alpha", plugins.settings_schema("alpha"))["values"]})
+            status = _route(gamma, "GET", "/api/gamma/status")
+            self.assertIs(plugins.call_route(status, {})["seen"], True)
+            consume = _route(gamma, "GET", "/api/gamma/consume")
+            self.assertEqual(plugins.call_route(consume, {})["svc"], {"version": "1"})
+            slots = plugins.ui_slots()
+            self.assertEqual([s["id"] for s in slots if s["plugin_id"] == "alpha"],
+                             sorted(["alpha-btn", "alpha-status", "alpha-runtime"]))
+            self.assertTrue(any(d["id"] == "alpha-drop" and d["plugin_id"] == "alpha" for d in plugins.ui_drops()))
+            # 非本插件前缀/非法事件名被拒绝
+            with self.assertRaises(ValueError):
+                alpha.emit("beta:evil", {})
+            with self.assertRaises(ValueError):
+                alpha.on("not-an-event", lambda p: None)
+            # 数据路由：请求上下文中的角色/来源沿用宿主校验
+            with plugins.request_context("viewer", "127.0.0.1"):
+                with self.assertRaises(CliError) as ctx:
+                    plugins.call_capability("alpha.ping")
+                self.assertEqual(ctx.exception.code, "forbidden")
+
+            # 禁用 gamma 后：事件退订、路由与服务消失
+            with contextlib.redirect_stderr(io.StringIO()):
+                plugins.set_enabled("gamma", False)
+            self.assertEqual(_route(alpha, "GET", "/api/alpha/ping") and plugins.call_route(ping, {}), {"settings": plugin_settings.get_all("alpha", alpha.settings_schema)["values"]})
+            # gamma 不再接收事件
+            gamma.store.update({"ping": "stale"})
+            plugins.call_route(ping, {})
+            self.assertEqual(gamma.store.get("ping"), "stale")
+            self.assertFalse(any(r[1] == "/api/gamma/status" for r in plugins.all_routes()))
+            self.assertFalse(any(s["plugin"] == "gamma" for s in alpha.list_services()))
+            self.assertEqual([s for s in plugins.snapshot()["panels"] if s.get("plugin_id") == "gamma"], [])
+
+            # 重新加载 alpha：旧上下文退役，新上下文生效且路由不重复
+            old_alpha = alpha
+            old_root = old_alpha.root
+            res = plugins.reload_plugin("alpha")
+            self.assertTrue(res["loaded"], res)
+            new_alpha = next(c for c in plugins.discover() if c.plugin_id == "alpha")
+            self.assertIsNot(new_alpha, old_alpha)
+            routes = [r for r in plugins.all_routes() if r[1] == "/api/alpha/ping"]
+            self.assertEqual(len(routes), 1)
+            self.assertEqual([s["plugin_id"] for s in plugins.ui_slots()].count("alpha"), 3)
+            with contextlib.redirect_stderr(io.StringIO()):
+                plugins.set_enabled("gamma", True)
+            with plugins.request_context("admin", "127.0.0.1"):
+                ping = _route(new_alpha, "GET", "/api/alpha/ping")
+                plugins.call_route(ping, {})
+            gamma2 = next(c for c in plugins.discover() if c.plugin_id == "gamma")
+            self.assertIs(gamma2.store.get("ping"), True)
+            self.assertTrue(old_root.is_dir())
+
+    def test_logs_redaction_and_admin_only_routes(self):
+        alpha = self.by_id["alpha"]
+        alpha.log("调试 token=secret-1234567890 事件")
+        items = plugin_logs.tail(plugin="alpha", limit=5)
+        self.assertTrue(items)
+        self.assertNotIn("secret-1234567890", items[0]["message"])
+        with plugins.request_context("admin", "127.0.0.1"):
+            status, data = _api_data(server.api_plugins_logs({}))
+            self.assertEqual(status, 200)
+            self.assertTrue(any(row["plugin"] == "alpha" for row in data["data"]["items"]))
+            status, cleared = _api_data(server.api_plugins_logs_clear({}, {"plugin": "alpha"}))
+            self.assertEqual(status, 200)
+            self.assertGreaterEqual(cleared["data"]["cleared"], 1)
+        with plugins.request_context("viewer", "127.0.0.1"):
+            with self.assertRaises(CliError) as ctx:
+                server.api_plugins_logs({})
+            self.assertEqual(ctx.exception.code, "forbidden")
+
+    def test_manifest_errors_are_diagnostic_and_repairable(self):
+        bad = _write_plugin("badcfg", {
+            "id": "badcfg", "name": "Bad", "version": "1.0.0", "api": 2,
+            "min_framework_version": "0.21.8", "entry": "plugin.py",
+            "settings": [{"id": "x", "label": "X", "type": "string", "mystery": True}],
+        }, "def setup(ctx):\n    pass\n")
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                plugins.discover(refresh=True)
+            snap = plugins.snapshot()
+            err = next(e for e in snap["errors"] if e["dir"] == "badcfg")
+            self.assertEqual(err["category"], "manifest")
+            self.assertIn("repair", err)
+            row = next(x for x in snap["catalog"] if x["id"] == "badcfg")
+            self.assertEqual(row["status"], "error")
+            self.assertIn("settings", row["error"])
+        finally:
+            shutil.rmtree(bad, ignore_errors=True)
+            with contextlib.redirect_stderr(io.StringIO()):
+                plugins.discover(refresh=True)
+        self.assertFalse(any(e["dir"] == "badcfg" for e in plugins.errors()))
+
+    def test_plugin_package_malicious_rejections_and_rollback(self):
+        manifest = {"id": "third", "name": "Third", "version": "1.0.0", "api": 2,
+                    "min_framework_version": "0.21.8", "entry": "plugin.py",
+                    "permissions": {"storage": True}}
+        good = _zip_bytes([
+            ("manifest.json", json.dumps(manifest)),
+            ("plugin.py", "def setup(ctx):\n    ctx.register_route('GET', '/api/third/ping', lambda q: {'v': 1})\n"),
+        ])
+        with self.assertRaises(CliError):
+            plugin_packages.install_local(good, confirm=False)
+        with self.assertRaises(CliError):
+            plugin_packages.install_local(b"not-a-zip", confirm=True)
+        bad_cases = {
+            "traversal": _zip_bytes([("manifest.json", json.dumps(manifest)), ("../evil.txt", b"x")]),
+            "absolute": _zip_bytes([("manifest.json", json.dumps(manifest)), ("/evil.txt", b"x")]),
+            "backslash": _zip_bytes([("manifest.json", json.dumps(manifest)), ("sub\\evil.txt", b"x")]),
+            "missing_manifest": _zip_bytes([("plugin.py", "def setup(ctx): pass")]),
+            "bad_schema": _zip_bytes([
+                ("manifest.json", json.dumps(dict(manifest, settings=[{"id": "x", "label": "X", "type": "wat"}]))),
+                ("plugin.py", "def setup(ctx): pass"),
+            ]),
+            "builtin_override": _zip_bytes([
+                ("manifest.json", json.dumps(dict(manifest, id="gallery"))),
+                ("plugin.py", "def setup(ctx): pass"),
+            ]),
+        }
+        duplicate_buf = io.BytesIO()
+        with zipfile.ZipFile(duplicate_buf, "w") as zf:
+            zf.writestr("manifest.json", json.dumps(manifest))
+            zf.writestr("manifest.json", json.dumps(manifest))
+        bad_cases["duplicate"] = duplicate_buf.getvalue()
+        sym_buf = io.BytesIO()
+        with zipfile.ZipFile(sym_buf, "w") as zf:
+            zf.writestr("manifest.json", json.dumps(manifest))
+            info = zipfile.ZipInfo("link.txt")
+            info.external_attr = (0o120777 << 16)
+            zf.writestr(info, "target")
+        bad_cases["symlink"] = sym_buf.getvalue()
+        for label, data in bad_cases.items():
+            with self.subTest(label=label), self.assertRaises(CliError):
+                plugin_packages.install_local(data, confirm=True)
+        fake = zipfile.ZipInfo("enc.bin")
+        fake.flag_bits |= 0x1
+        with self.assertRaises(CliError):
+            plugin_packages._validate_entry(fake, set())
+
+        res = plugin_packages.install_local(good, confirm=True)
+        self.assertEqual(res["id"], "third")
+        self.assertTrue(res["installed"])
+        with contextlib.redirect_stderr(io.StringIO()):
+            plugins.discover(refresh=True)
+        self.assertIn("third", {c.plugin_id for c in plugins.discover()})
+        self.assertTrue(any(r[1] == "/api/third/ping" for r in plugins.all_routes()))
+
+        manifest2 = dict(manifest, version="1.1.0")
+        good2 = _zip_bytes([
+            ("manifest.json", json.dumps(manifest2)),
+            ("plugin.py", "def setup(ctx):\n    ctx.register_route('GET', '/api/third/ping', lambda q: {'v': 2})\n"),
+        ])
+        with self.assertRaises(CliError):
+            plugin_packages.install_local(good2, confirm=True)  # 默认不覆盖已安装
+        up = plugin_packages.install_local(good2, confirm=True, upgrade=True)
+        self.assertTrue(up["upgraded"])
+        with contextlib.redirect_stderr(io.StringIO()):
+            plugins.discover(refresh=True)
+        row = next(x for x in plugins.catalog() if x["id"] == "third")
+        self.assertEqual(row["version"], "1.1.0")
+        rb = plugin_packages.rollback_local("third", confirm=True)
+        self.assertEqual(rb["version"], "1.0.0")
+        with contextlib.redirect_stderr(io.StringIO()):
+            plugins.discover(refresh=True)
+        row = next(x for x in plugins.catalog() if x["id"] == "third")
+        self.assertEqual(row["version"], "1.0.0")
+        self.assertTrue((HOME / ".state" / "plugin_registry.json").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,56 @@
+{
+  "id": "env_manager",
+  "name": "环境管理",
+  "version": "1.0.0",
+  "api": 2,
+  "min_framework_version": "0.21.8",
+  "entry": "plugin.py",
+  "description": "Python 环境体检、依赖安装、加速组件候选、环境快照回滚与可复现配方",
+  "author": "agent-bridge",
+  "group": "core",
+  "permissions": {
+    "fs": ["read", "write"],
+    "python": true,
+    "git": true,
+    "http": ["https://raw.githubusercontent.com"],
+    "storage": true,
+    "system": true
+  },
+  "settings": [
+    {
+      "id": "index_url",
+      "label": "PyPI 索引地址",
+      "type": "string",
+      "default": "",
+      "placeholder": "https://pypi.org/simple",
+      "description": "安装或升级 Python 包时使用的索引地址；留空使用默认源。只接受无凭据的 http(s) 地址。",
+      "order": 10
+    },
+    {
+      "id": "proxy",
+      "label": "安装代理",
+      "type": "string",
+      "default": "",
+      "placeholder": "http://127.0.0.1:7890",
+      "description": "pip 安装时临时使用的代理地址（支持 http/https/socks5）；日志与错误不会回显凭据。",
+      "order": 20
+    },
+    {
+      "id": "skip_dependency_prep",
+      "label": "跳过启动前依赖准备",
+      "type": "boolean",
+      "default": false,
+      "description": "保留手动环境控制：启用后体检只提示问题，不自动安装依赖，也不阻塞启动流程。",
+      "order": 30
+    },
+    {
+      "id": "accelerator_manifest_url",
+      "label": "加速组件清单地址",
+      "type": "string",
+      "default": "",
+      "placeholder": "https://raw.githubusercontent.com/owner/repo/main/manifest.json",
+      "description": "可选的加速组件清单地址；只允许白名单来源，留空使用内置候选。",
+      "order": 40
+    }
+  ]
+}

@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>节点管理</title>
+  <link rel="stylesheet" href="./app.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <header class="mast">
+    <h1><span aria-hidden="true">🧩</span> 节点管理</h1>
+    <div class="head-right">
+      <span id="comfyBadge" class="badge">ComfyUI 检测中</span>
+      <button id="refreshBtn" type="button" class="primary">刷新状态</button>
+    </div>
+  </header>
+
+  <main>
+    <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
+
+    <section class="panel" aria-labelledby="nodesTitle">
+      <div class="panel-head">
+        <h2 id="nodesTitle">自定义节点</h2>
+        <div class="row">
+          <button id="updatesBtn" type="button">检查更新</button>
+          <button id="depsBtn" type="button">扫描依赖</button>
+        </div>
+      </div>
+      <p id="paths" class="muted"></p>
+      <p id="listSummary" class="muted"></p>
+      <div id="nodeList" class="node-list"></div>
+
+      <div id="taskBox" class="task" hidden>
+        <div class="row space">
+          <strong id="taskTitle"></strong>
+          <span id="taskStatus" class="badge"></span>
+        </div>
+        <progress id="taskProgress" max="100" value="0"></progress>
+        <p id="taskDetail" class="muted"></p>
+        <button id="taskCancel" type="button" class="danger" hidden>取消任务</button>
+      </div>
+
+      <div id="updatesResult" class="result" hidden></div>
+      <div id="depsResult" class="result" hidden></div>
+    </section>
+
+    <section class="panel" aria-labelledby="installTitle">
+      <h2 id="installTitle">Git 安装节点</h2>
+      <form id="installForm" autocomplete="off">
+        <div class="grid">
+          <label class="wide">仓库地址
+            <input id="repoUrl" type="url" maxlength="1024" placeholder="https://github.com/owner/repo" required>
+          </label>
+          <label>目录名（可选）
+            <input id="nodeName" type="text" maxlength="120" placeholder="从地址推导">
+          </label>
+          <label>分支（可选）
+            <input id="nodeBranch" type="text" maxlength="128" placeholder="main">
+          </label>
+          <label>标签（可选）
+            <input id="nodeTag" type="text" maxlength="128" placeholder="v1.2.3">
+          </label>
+          <label>克隆深度
+            <input id="nodeDepth" type="number" min="0" max="10000" step="1" placeholder="使用默认">
+          </label>
+        </div>
+        <div class="row space">
+          <label class="check"><input id="installConfirm" type="checkbox"> 我确认安装到 custom_nodes（不覆盖已有目录）</label>
+          <button id="installBtn" type="submit" class="primary">开始安装</button>
+        </div>
+      </form>
+      <p class="muted">安装前自动快照；若仓库含 requirements.txt，源码下载后自动安装依赖，依赖失败时可单独重试。</p>
+    </section>
+
+    <section class="panel" aria-labelledby="opsTitle">
+      <h2 id="opsTitle">回滚与依赖重试</h2>
+      <div class="ops-grid">
+        <form id="rollbackForm" autocomplete="off">
+          <h3>回滚节点</h3>
+          <label>节点名
+            <input id="rollbackName" type="text" maxlength="120" required>
+          </label>
+          <label>提交/标签（留空用上次版本）
+            <input id="rollbackCommit" type="text" maxlength="200" placeholder="上次记录的 previous_commit">
+          </label>
+          <label class="check"><input id="rollbackOverwrite" type="checkbox"> 允许覆盖本地修改</label>
+          <label class="check"><input id="rollbackConfirm" type="checkbox"> 我确认执行回滚</label>
+          <button type="submit" class="primary">回滚</button>
+        </form>
+        <form id="retryForm" autocomplete="off">
+          <h3>重试节点依赖</h3>
+          <label>节点名
+            <input id="retryName" type="text" maxlength="120" required>
+          </label>
+          <label class="check"><input id="retryConfirm" type="checkbox"> 我确认重新安装该节点 requirements.txt</label>
+          <button type="submit" class="primary">重试依赖</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="missingTitle">
+      <h2 id="missingTitle">缺失节点映射</h2>
+      <p class="muted">输入工作流中的缺失节点类名（每行或逗号分隔），按本地节点目录精确匹配，不猜测来源。</p>
+      <textarea id="missingInput" rows="4" maxlength="20000" placeholder="ClassNameA&#10;ClassNameB"></textarea>
+      <div class="row space">
+        <span class="muted">只读匹配本地目录条目</span>
+        <button id="mapBtn" type="button">匹配来源</button>
+      </div>
+      <div id="missingResult" class="result" hidden></div>
+    </section>
+
+    <section class="panel" aria-labelledby="startupTitle">
+      <h2 id="startupTitle">启动日志诊断</h2>
+      <p id="startupSummary" class="muted"></p>
+      <div id="startupResult" class="result"></div>
+    </section>
+
+    <section class="panel" aria-labelledby="catalogTitle">
+      <h2 id="catalogTitle">节点来源目录</h2>
+      <p id="catalogSummary" class="muted"></p>
+      <textarea id="catalogInput" rows="6" maxlength="200000" placeholder='{"https://github.com/owner/repo": {"nodes": ["ClassA", "ClassB"]}}'></textarea>
+      <div class="row space">
+        <label class="check"><input id="catalogConfirm" type="checkbox"> 我确认导入并替换本地节点目录</label>
+        <button id="catalogImportBtn" type="button">导入目录 JSON</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

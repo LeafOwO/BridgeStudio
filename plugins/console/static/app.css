@@ -1,0 +1,20 @@
+body{margin:0;font-family:system-ui,"Microsoft YaHei",sans-serif;background:#101c23;color:#e6eef5}
+.wrap{max-width:1180px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:0 0 6px}
+.hint{color:#9fb3c8;font-size:13px;line-height:1.5}
+.panel{background:#16252f;border:1px solid #263a47;border-radius:10px;padding:12px;margin-top:10px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.cols{display:flex;gap:12px;align-items:flex-start}
+.side{width:260px;max-height:66vh;overflow:auto;border:1px solid #263a47;border-radius:8px;background:#0d171e}
+.main{flex:1;min-width:0}
+.entries{list-style:none;margin:0;padding:4px}
+.entries li{padding:5px 8px;border-radius:6px;cursor:pointer;font-size:13px;display:flex;gap:6px;justify-content:space-between}
+.entries li:hover{background:#1c303c}
+.entries li.dir{color:#8fd3ff}
+.entries li .sz{color:#7f95a8;font-size:11px}
+.cwd{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#b9d0e0}
+textarea{width:100%;min-height:48vh;box-sizing:border-box;background:#0d171e;color:#dce9f3;border:1px solid #2b4050;border-radius:8px;padding:10px;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.5;white-space:pre;tab-size:2}
+button{background:#233845;color:#e6eef5;border:1px solid #365060;border-radius:7px;padding:6px 12px;cursor:pointer}
+button.primary{background:#2b7a8c;border-color:#3b9bb2}
+button:disabled{opacity:.5;cursor:default}
+select{background:#0d171e;color:#e6eef5;border:1px solid #2b4050;border-radius:6px;padding:5px}

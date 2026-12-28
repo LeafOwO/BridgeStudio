@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import __version__, config, pathsafe
+from . import permissions, plugin_logs, plugin_settings
 
 API_VERSION = 2
 
@@ -77,6 +78,13 @@ _discover_lock = threading.RLock()
 _plugin_limits = weakref.WeakValueDictionary()
 _loading = False
 _in_worker = False
+
+# 跨插件服务与事件（K-11）；插件退役时自动清理其提供/订阅。
+_services: dict[tuple[str, str], object] = {}
+_event_subs: dict[str, list[tuple["PluginContext", Callable]]] = {}
+_EVENT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*:[A-Za-z0-9_.-]{1,80}\Z")
+_UI_KINDS = ("titlebar", "status")
+_DROP_ACCEPT_RE = re.compile(r"^(?:\.[a-z0-9]{1,10}|[a-z0-9][a-z0-9.+-]*/[a-z0-9.+*-]{1,30})$")
 
 # Web 请求角色（admin / viewer / None）。contextvar 在 asyncio / 线程里都安全。
 _role_var: contextvars.ContextVar = contextvars.ContextVar("agentbridge_plugin_role", default=None)
@@ -547,6 +555,18 @@ def _move_plugin_directory(src, archive_root, base_name, had_manifest):
         raise
 
 
+def _error_category(exc: BaseException, text: str = "") -> str:
+    message = f"{exc} {text}"
+    if isinstance(exc, permissions.PluginPermissionDenied) or (
+            "permission" in message.lower() and "denied" in message.lower()):
+        return "permission"
+    if isinstance(exc, (permissions.ManifestError, plugin_settings.SettingsSchemaError)) or "清单" in message or "manifest" in message.lower():
+        return "manifest"
+    if isinstance(exc, (ImportError, ModuleNotFoundError, FileNotFoundError)):
+        return "module_load"
+    return "runtime"
+
+
 def _entry_error(plugin_id, text, kind, trace=""):
     return {"dir": plugin_id, "error": _public_error(text), "trace": _scrub_paths(trace)[:800], "kind": kind}
 
@@ -679,11 +699,17 @@ class PluginStore:
 
 
 class PluginContext:
-    def __init__(self, plugin_id: str, root: Path, manifest: dict):
+    def __init__(self, plugin_id: str, root: Path, manifest: dict, *,
+                 permissions_decl: dict | None = None, settings_schema: list[dict] | None = None,
+                 manifest_ui: dict | None = None):
         self.plugin_id = plugin_id
         self.root = root
         self.manifest = manifest
         self.store = PluginStore(plugin_id)
+        self.permissions = permissions_decl
+        self.settings_schema = settings_schema
+        self.facade = permissions.PluginFacade(self)
+        self.settings = plugin_settings.PluginSettings(self, settings_schema)
         self._worker = None
         self._retire_callbacks = []
         self._commands: list[Callable] = []
@@ -692,6 +718,12 @@ class PluginContext:
         self._hooks: dict[str, list[Callable]] = {}
         self._panels: list[dict] = []
         self._capabilities: list[dict] = []
+        self._ui_slots: list[dict] = []
+        self._drops: list[dict] = []
+        self._event_tokens: list[tuple[str, Callable]] = []
+        for kind in ("titlebar", "status"):
+            for item in (manifest_ui or {}).get(kind, []):
+                self._ui_slots.append({**item, "kind": kind})
 
     # ---- 扩展点 ----
     def shared_limiter(self, limit: int) -> threading.BoundedSemaphore:
@@ -778,6 +810,115 @@ class PluginContext:
         """注册钩子（before_run / after_run）。"""
         self._hooks.setdefault(name, []).append(fn)
 
+    # ---- 任务 / 下载（K-06 / K-05）----
+    def run_task(self, title: str, fn: Callable, *, subtitle: str = "", cancellable: bool = True,
+                 meta: dict | None = None) -> dict:
+        """在宿主任务中心后台执行 fn(handle)。"""
+        from . import tasks
+        return tasks.start(title, fn, subtitle=subtitle, plugin=self.plugin_id,
+                           cancellable=cancellable, meta=meta)
+
+    def enqueue_download(self, url: str, target_dir, filename: str, **kwargs) -> dict:
+        from . import downloads
+        return downloads.enqueue(url, target_dir, filename, **kwargs)
+
+    # ---- 服务 / 事件（K-11）----
+    def provide_service(self, name: str, provider: object) -> None:
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_.-]{0,80}", name):
+            raise ValueError(f"服务名不合法：{name!r}")
+        with _discover_lock:
+            _services[(name, self.plugin_id)] = provider
+
+    def consume_service(self, name: str, *, provider_plugin: str | None = None):
+        with _discover_lock:
+            if provider_plugin:
+                if (name, provider_plugin) not in _services:
+                    raise KeyError(f"没有插件 {provider_plugin} 提供服务 {name}")
+                return _services[(name, provider_plugin)]
+            matches = [obj for (svc, pid), obj in _services.items()
+                       if svc == name and any(c.plugin_id == pid for c in (_loaded or ()))]
+            if not matches:
+                raise KeyError(f"没有插件提供服务 {name}")
+            if len(matches) > 1:
+                raise ValueError(f"服务 {name} 有多个提供者，请指定 provider_plugin")
+            return matches[0]
+
+    def list_services(self) -> list[dict]:
+        with _discover_lock:
+            loaded_ids = {c.plugin_id for c in (_loaded or ())}
+            return sorted(({"name": svc, "plugin": pid} for (svc, pid) in _services if pid in loaded_ids),
+                          key=lambda x: (x["name"], x["plugin"]))
+
+    def emit(self, event: str, payload: dict | None = None) -> int:
+        event = str(event or "")
+        if not _EVENT_RE.match(event):
+            raise ValueError("事件名必须形如 pluginId:event")
+        if not event.startswith(self.plugin_id + ":"):
+            raise ValueError("事件名必须以本插件 id 为前缀")
+        with _discover_lock:
+            subs = list(_event_subs.get(event) or [])
+        delivered = 0
+        for ctx, fn in subs:
+            try:
+                fn(dict(payload) if isinstance(payload, dict) else payload)
+                delivered += 1
+            except Exception as exc:  # noqa: BLE001 - 订阅者失败不影响发布者
+                plugin_logs.log(ctx.plugin_id, "error", f"事件 {event} 处理失败：{type(exc).__name__}: {exc}",
+                                category="event")
+        return delivered
+
+    def on(self, event: str, fn: Callable):
+        event = str(event or "")
+        if not _EVENT_RE.match(event):
+            raise ValueError("事件名必须形如 pluginId:event")
+        if not callable(fn):
+            raise ValueError("事件处理程序不可调用")
+        with _discover_lock:
+            _event_subs.setdefault(event, []).append((self, fn))
+            self._event_tokens.append((event, fn))
+        return fn
+
+    # ---- 插件 UI 贡献点（K-23）----
+    def register_ui_slot(self, kind: str, item: dict) -> None:
+        if kind not in _UI_KINDS:
+            raise ValueError("UI 槽位 kind 只能是 titlebar 或 status")
+        clean = _validate_ui_item(self.plugin_id, kind, item)
+        if any(s["id"] == clean["id"] for s in self._ui_slots):
+            raise ValueError(f"UI 槽位 id 重复：{clean['id']}")
+        self._ui_slots.append(clean)
+
+    def register_drop(self, item: dict) -> None:
+        if not isinstance(item, dict):
+            raise ValueError("drop 规则必须是对象")
+        allowed = {"id", "label", "accept", "url"}
+        unknown = set(item) - allowed
+        if unknown:
+            raise ValueError("drop 规则含未知字段：" + ", ".join(sorted(unknown)[:5]))
+        did = str(item.get("id") or "").strip()
+        if not _PLUGIN_ID.match(did) or len(did) > 32:
+            raise ValueError("drop id 不合法")
+        if any(d["id"] == did for d in self._drops):
+            raise ValueError(f"drop id 重复：{did}")
+        label = str(item.get("label") or "").strip()
+        if not label or len(label) > 60 or _PLAIN.search(label):
+            raise ValueError("drop label 必须是 1..60 字纯文本")
+        accept = item.get("accept")
+        if isinstance(accept, str):
+            accept = [accept]
+        if not isinstance(accept, list) or not 1 <= len(accept) <= 20:
+            raise ValueError("drop accept 必须是 1..20 项列表")
+        clean_accept = []
+        for ext in accept:
+            if not isinstance(ext, str) or not _DROP_ACCEPT_RE.match(ext.lower()):
+                raise ValueError(f"drop accept 不支持：{str(ext)[:30]}")
+            clean_accept.append(ext.lower())
+        url = str(item.get("url") or "").strip()
+        own = f"/api/{self.plugin_id}/"
+        if not url.startswith(own) or ".." in url or len(url) > 200:
+            raise ValueError(f"drop url 必须以 {own} 开头")
+        self._drops.append({"id": did, "label": label, "accept": sorted(set(clean_accept)),
+                            "url": url, "method": "POST", "plugin_id": self.plugin_id})
+
     def register_capability(self, name: str, handler: Callable, *, title: str = "",
                             kind: str = "action", scope: str = "any",
                             admin_only: bool = False, path_keys=(),
@@ -844,10 +985,72 @@ class PluginContext:
         return is_loopback(current_remote())
 
     def log(self, msg: str) -> None:
-        print(f"[plugin:{self.plugin_id}] {msg}", file=sys.stderr)
+        entry = plugin_logs.log(self.plugin_id, "info", msg)
+        print(f"[plugin:{self.plugin_id}] {entry.get('message', '')}", file=sys.stderr)
 
     def __repr__(self) -> str:
         return f"<Plugin {self.plugin_id} v{self.manifest.get('version')}>"
+
+
+def _validate_ui_item(plugin_id: str, kind: str, item: dict) -> dict:
+    if not isinstance(item, dict):
+        raise ValueError("UI 槽位必须是对象")
+    allowed = {"id", "label", "url", "title", "order"}
+    unknown = set(item) - allowed
+    if unknown:
+        raise ValueError("UI 槽位含未知字段：" + ", ".join(sorted(unknown)[:5]))
+    iid = str(item.get("id") or "").strip()
+    if not _PLUGIN_ID.match(iid) or len(iid) > 32:
+        raise ValueError("UI 槽位 id 不合法")
+    label = str(item.get("label") or "").strip()
+    if not label or len(label) > 40 or _PLAIN.search(label):
+        raise ValueError("UI 槽位 label 必须是 1..40 字纯文本")
+    url = str(item.get("url") or "").strip()
+    own = f"/plugin/{plugin_id}"
+    if not (url == own or url.startswith(own + "/")) or ".." in url or len(url) > 300:
+        raise ValueError(f"UI 槽位 url 只能指向自身静态资源 {own}/")
+    title = str(item.get("title") or "").strip()
+    if len(title) > 80 or _PLAIN.search(title):
+        raise ValueError("UI 槽位 title 过长或含控制字符")
+    order = item.get("order", 100)
+    if type(order) is not int or not 0 <= order <= 10000:
+        raise ValueError("UI 槽位 order 必须是 0..10000 的整数")
+    out = {"id": iid, "label": label, "url": url, "order": order, "kind": kind,
+           "plugin_id": plugin_id}
+    if title:
+        out["title"] = title
+    return out
+
+
+def _validate_manifest_ui(manifest: dict, plugin_id: str) -> dict:
+    raw = manifest.get("ui")
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise permissions.ManifestError("清单 ui 必须是对象（titlebar/status 数组）")
+    unknown = set(raw) - set(_UI_KINDS)
+    if unknown:
+        raise permissions.ManifestError("清单 ui 含未知字段：" + ", ".join(sorted(unknown)[:5]))
+    out: dict = {}
+    for kind in _UI_KINDS:
+        items = raw.get(kind)
+        if items is None:
+            continue
+        if not isinstance(items, list) or len(items) > 16:
+            raise permissions.ManifestError(f"清单 ui.{kind} 必须是最多 16 项的数组")
+        seen = set()
+        clean = []
+        for item in items:
+            try:
+                entry = _validate_ui_item(plugin_id, kind, item)
+            except ValueError as exc:
+                raise permissions.ManifestError(f"清单 ui.{kind} 不合法：{exc}") from None
+            if entry["id"] in seen:
+                raise permissions.ManifestError(f"清单 ui.{kind} 的 id 重复：{entry['id']}")
+            seen.add(entry["id"])
+            clean.append(entry)
+        out[kind] = clean
+    return out
 
 
 def plugins_root() -> Path:
@@ -892,7 +1095,18 @@ def _prepare(directory: Path) -> tuple[PluginContext, Path]:
         raise ValueError("插件入口必须在自己的插件目录内")
     if mode == "process" and manifest.get("api") != API_VERSION:
         raise ValueError("execution=process 要求 api: 2")
-    return PluginContext(pid, directory, manifest), entry
+    try:
+        perms = permissions.validate_permissions(manifest.get("permissions"))
+        schema = plugin_settings.validate_schema(manifest.get("settings"))
+        ui = _validate_manifest_ui(manifest, pid)
+    except (permissions.ManifestError, plugin_settings.SettingsSchemaError) as exc:
+        raise ValueError(str(exc)) from None
+    ctx = PluginContext(pid, directory, manifest, permissions_decl=perms,
+                        settings_schema=schema, manifest_ui=ui)
+    if perms is None and not permissions.is_trusted(pid):
+        plugin_logs.log(pid, "warning", "未声明 permissions：按最严格权限处理，高风险门面将被拒绝",
+                        category="permission")
+    return ctx, entry
 
 
 def _package_keys(name: str) -> list[str]:
@@ -956,7 +1170,35 @@ def _publish_package(ctx: PluginContext) -> None:
         sys.modules.pop(key, None)
 
 
+def _cleanup_context_extras(ctx: PluginContext) -> None:
+    pid = getattr(ctx, "plugin_id", None)
+    if not isinstance(pid, str) or not pid:
+        return
+    try:
+        with _discover_lock:
+            for key in [k for k in _services if k[1] == pid]:
+                _services.pop(key, None)
+            for event in list(_event_subs):
+                kept = [(c, fn) for c, fn in _event_subs[event] if c is not ctx]
+                if kept:
+                    _event_subs[event] = kept
+                else:
+                    _event_subs.pop(event, None)
+        tokens = getattr(ctx, "_event_tokens", None)
+        if isinstance(tokens, list):
+            tokens.clear()
+        plugin_settings.remove_listeners(pid)
+        try:
+            from . import tasks
+            tasks.cancel_for_plugin(pid)
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
 def _retire(ctx: PluginContext, *, replaced: bool = False) -> None:
+    _cleanup_context_extras(ctx)
     worker_obj = getattr(ctx, "_worker", None)
     if worker_obj is not None:
         worker_obj.close()
@@ -1044,14 +1286,19 @@ def discover(refresh: bool = False) -> list[PluginContext]:
                         with _discover_lock:
                             if getattr(ctx._worker, "_children", None):
                                 _retiring_failed.add(ctx)
+                    error_text = f"{type(exc).__name__}: {exc}"
+                    category = _error_category(exc, error_text)
                     errors.append(
                         {
                             "dir": entry.name,
-                            "error": f"{type(exc).__name__}: {exc}",
+                            "error": error_text,
                             "trace": traceback.format_exc()[-800:],
                             "kind": "reload_fallback" if fallback is not None else "activate",
+                            "category": category,
                         }
                     )
+                    plugin_logs.log(entry.name, "error", error_text, category=category,
+                                    detail=traceback.format_exc()[-1500:])
                     action = "刷新失败，保留旧版" if fallback else "跳过"
                     print(f"[plugins] {action} {entry.name}: {exc}", file=sys.stderr)
             for pid, old in preserved.items():
@@ -1118,11 +1365,16 @@ def _activate_context(directory: Path, *, publish: bool = True):
                 with _discover_lock:
                     if getattr(ctx._worker, "_children", None):
                         _retiring_failed.add(ctx)
+            error_text = f"{type(exc).__name__}: {exc}"
+            category = _error_category(exc, error_text)
+            plugin_logs.log(Path(directory).name, "error", error_text, category=category,
+                            detail=traceback.format_exc()[-1500:])
             return None, {
                 "dir": Path(directory).name,
-                "error": f"{type(exc).__name__}: {exc}",
+                "error": error_text,
                 "trace": traceback.format_exc()[-1500:],
                 "kind": "activate",
+                "category": category,
             }
     finally:
         _loading = previous_loading
@@ -1364,12 +1616,22 @@ def snapshot() -> dict:
         for item in errors:
             if not isinstance(item, dict):
                 continue
-            errors_out.append({
+            err_text = _public_error(item.get("error"))
+            cat = _clean_text(item.get("category"), 32, "", scrub=True)
+            if not cat:
+                cat = "permission" if "权限" in err_text else ("manifest" if "清单" in err_text else "runtime")
+            entry = {
                 "dir": _clean_text(item.get("dir"), 64, "", scrub=True),
-                "error": _public_error(item.get("error")),
+                "error": err_text,
                 "trace": _clean_text(item.get("trace"), 800, "", scrub=True),
                 "kind": _clean_text(item.get("kind"), 32, "", scrub=True),
-            })
+                "category": cat,
+            }
+            if cat == "manifest":
+                entry["repair"] = "检查 manifest.json 的 settings/permissions/ui 字段格式与示例。"
+            elif cat == "permission":
+                entry["repair"] = "在 manifest.json 声明对应 permissions（fs/http/git/python/shell 等）。"
+            errors_out.append(entry)
         catalog = _build_catalog(base, loaded, errors, disabled)
         return {
             "plugins": _build_summary(loaded),
@@ -1546,5 +1808,133 @@ def run_hooks(name: str, payload: Any) -> Any:
     return payload
 
 
+def settings_schema(plugin_id: str) -> list[dict]:
+    """读取插件声明的 settings schema（已加载用内存对象，未加载读清单校验）。"""
+    if not isinstance(plugin_id, str) or not _PLUGIN_ID.match(plugin_id):
+        raise CliError("bad_param", "插件 ID 不合法")
+    for ctx in discover():
+        if ctx.plugin_id == plugin_id:
+            return list(ctx.settings_schema or [])
+    directory = _plugin_dir_path(plugin_id)
+    try:
+        manifest = _manifest_info(directory)
+        raw = manifest.get("settings") if isinstance(manifest, dict) else None
+        if raw is None:
+            return []
+        return plugin_settings.validate_schema(raw) or []
+    except (ValueError, plugin_settings.SettingsSchemaError) as exc:
+        raise CliError("bad_param", f"插件设置声明不合法：{exc}") from None
+
+
+def settings_overview() -> list[dict]:
+    """设置页用：列出所有声明了 settings 的插件及当前有效值。"""
+    loaded = {ctx.plugin_id: ctx for ctx in discover()}
+    out = []
+    for item in catalog():
+        pid = item.get("id")
+        if not isinstance(pid, str):
+            continue
+        schema = None
+        ctx = loaded.get(pid)
+        if ctx is not None:
+            schema = list(ctx.settings_schema or [])
+        elif item.get("settings_count"):
+            try:
+                directory = _plugin_dir_path(pid)
+                manifest = _manifest_info(directory)
+                schema = plugin_settings.validate_schema(manifest.get("settings")) or []
+            except Exception:
+                schema = None
+        if not schema:
+            continue
+        info = plugin_settings.get_all(pid, schema)
+        out.append({
+            "id": pid,
+            "name": item.get("name") or pid,
+            "status": item.get("status", ""),
+            "schema": schema,
+            "values": info["values"],
+            "saved": info["saved"],
+            "error": info["error"],
+        })
+    out.sort(key=lambda x: x["id"])
+    return out
+
+
 def summary() -> list[dict]:
     return _build_summary(discover())
+
+
+def reload_plugin(plugin_id: str) -> dict:
+    """重新加载单个已启用插件：退役旧上下文后从同目录激活新上下文。"""
+    global _loaded, _errors
+    if not isinstance(plugin_id, str) or not _PLUGIN_ID.match(plugin_id):
+        raise CliError("bad_param", "插件 ID 不合法")
+    with _manage_lock, _discover_lock:
+        _retry_retiring_failed()
+        if _loaded is None:
+            discover()
+        loaded = list(_loaded or [])
+        if plugin_id in _disabled_ids():
+            raise CliError("bad_param", "插件已关闭，请先启用再重新加载")
+        directory, _ = _plugin_dir(plugin_id, require_manifest_id=True)
+        old = next((c for c in loaded if c.plugin_id == plugin_id), None)
+        if old is not None:
+            ok, msg, trace = _retire_context(old, replaced=False)
+            if not ok:
+                _errors = _replace_error(_set_close_failed(plugin_id, trace, _error_for(plugin_id)))
+                raise CliError("plugin_error", "停止插件失败，请重试关闭或重启服务")
+        candidate, err = _activate_context(directory)
+        if candidate is None:
+            _loaded = [c for c in loaded if c.plugin_id != plugin_id]
+            entry = dict(err or _entry_error(plugin_id, "插件重新加载失败", "activate"))
+            entry["dir"] = plugin_id
+            _errors = _replace_error(entry)
+            return {"id": plugin_id, "loaded": False, "error": _public_error(entry.get("error"))}
+        new_loaded = [c for c in loaded if c.plugin_id != plugin_id]
+        new_loaded.append(candidate)
+        _loaded = sorted(new_loaded, key=lambda c: c.plugin_id)
+        _errors = [e for e in _errors if e.get("dir") != plugin_id]
+        return {"id": plugin_id, "loaded": True, "version": candidate.manifest.get("version", "")}
+
+
+def ui_slots() -> list[dict]:
+    """当前已加载插件贡献的顶栏/状态槽位（插件禁用/卸载后自动消失）。"""
+    out = []
+    for ctx in discover():
+        for item in ctx._ui_slots:
+            row = dict(item)
+            row["plugin_id"] = ctx.plugin_id
+            out.append(row)
+    out.sort(key=lambda x: (int(x.get("order", 100)), x["plugin_id"], x["id"]))
+    return out
+
+
+def ui_drops() -> list[dict]:
+    out = []
+    for ctx in discover():
+        for item in ctx._drops:
+            out.append(dict(item))
+    out.sort(key=lambda x: (x["plugin_id"], x["id"]))
+    return out
+
+
+def route_owner(method: str, path: str) -> str | None:
+    for ctx in discover():
+        for m, p, _fn in ctx._routes:
+            if m == method and p == path:
+                return ctx.plugin_id
+    return None
+
+
+def diagnose_plugins() -> dict:
+    """插件中心诊断摘要：加载错误 + 日志统计 + 本地包注册表。"""
+    from . import plugin_logs, plugin_packages
+    snap = snapshot()
+    return {
+        "errors": snap.get("errors", []),
+        "logs": plugin_logs.stats(),
+        "packages": plugin_packages.registry_snapshot().get("packages", {}),
+        "slots": len(ui_slots()),
+        "drops": len(ui_drops()),
+    }

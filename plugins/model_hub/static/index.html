@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>模型库</title>
+  <link rel="stylesheet" href="./app.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <header class="mast">
+    <div>
+      <h1>模型库</h1>
+      <p class="muted">分类扫描、共享只读目录、哈希查重、整理回收站、Civitai / HuggingFace 市场与统一下载队列。</p>
+    </div>
+    <div class="row">
+      <span class="badge" id="accessBadge">本机管理员</span>
+      <button id="refreshAll" type="button">刷新全部</button>
+    </div>
+  </header>
+
+  <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
+
+  <main>
+    <section id="librarySection" class="panel" aria-labelledby="libraryHeading">
+      <div class="sectionHead">
+        <h2 id="libraryHeading">本地模型</h2>
+        <span id="modelSummary" class="muted"></span>
+      </div>
+      <div class="toolbar">
+        <label>分类<select id="categoryFilter"><option value="">全部分类</option></select></label>
+        <label class="grow">搜索<input id="modelQuery" type="search" maxlength="120" placeholder="名称或相对路径"></label>
+        <label class="check"><input id="showShared" type="checkbox" checked>包含只读共享目录</label>
+        <button id="reloadModels" type="button" class="primary">刷新模型</button>
+        <button id="hashSelected" type="button">计算所选哈希</button>
+        <button id="hashAll" type="button">计算全部哈希</button>
+        <button id="findDuplicates" type="button">查找重复</button>
+      </div>
+
+      <div id="rootsBox" class="roots" aria-label="模型根目录"></div>
+
+      <div class="batchBar">
+        <span id="selectedCount">已选 0 项</span>
+        <label class="check"><input id="selectAll" type="checkbox">全选当前结果</label>
+        <label>目标子目录<input id="targetSubdir" maxlength="120" placeholder="如 loras/sdxl"></label>
+        <label class="check"><input id="moveConfirm" type="checkbox">确认移动</label>
+        <button id="moveSelected" type="button">移动所选</button>
+        <label class="check"><input id="trashConfirm" type="checkbox">确认移入回收站</label>
+        <button id="trashSelected" type="button" class="danger">移入回收站</button>
+      </div>
+
+      <p id="libraryNote" class="muted" role="status"></p>
+
+      <div class="tableWrap">
+        <table id="modelTable">
+          <thead>
+            <tr>
+              <th><span class="sr">选择</span></th>
+              <th>名称</th>
+              <th>分类</th>
+              <th>大小</th>
+              <th>来源</th>
+              <th>标记</th>
+              <th>元数据</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="modelRows"></tbody>
+        </table>
+      </div>
+      <div class="row center">
+        <button id="loadMoreModels" type="button" hidden>显示更多</button>
+      </div>
+      <div id="duplicatesBox" class="resultBox" hidden></div>
+    </section>
+
+    <section id="tasksSection" class="panel" aria-labelledby="tasksHeading">
+      <div class="sectionHead">
+        <h2 id="tasksHeading">后台任务</h2>
+        <span class="muted">最近 20 条（模型库）</span>
+      </div>
+      <div id="taskList" class="list"></div>
+    </section>
+
+    <section id="civitaiSection" class="panel" aria-labelledby="civitaiHeading">
+      <h2 id="civitaiHeading">Civitai 市场</h2>
+      <form id="civitaiForm" class="toolbar" autocomplete="off">
+        <label class="grow">关键词<input id="civitaiQuery" type="search" maxlength="120" placeholder="模型名或关键词"></label>
+        <label>类型<select id="civitaiType"><option value="">全部类型</option></select></label>
+        <label>排序<select id="civitaiSort">
+          <option value="Most Downloaded">Most Downloaded</option>
+          <option value="Highest Rated">Highest Rated</option>
+          <option value="Newest">Newest</option>
+        </select></label>
+        <label>Civitai 令牌（可选）<input id="civitaiToken" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" placeholder="仅本次请求使用"></label>
+        <button type="submit" class="primary">搜索 Civitai</button>
+      </form>
+
+      <div class="toolbar">
+        <button id="matchSelected" type="button">按所选本地模型哈希匹配</button>
+        <label>本地模型 ID<input id="matchModelId" maxlength="64" placeholder="扫描项 ID"></label>
+        <button id="matchById" type="button">按 ID 匹配</button>
+        <label>SHA-256<input id="matchSha" maxlength="64" placeholder="64 位十六进制"></label>
+        <button id="matchBySha" type="button">按 SHA-256 匹配</button>
+      </div>
+
+      <p id="civitaiNote" class="muted" role="status"></p>
+      <div id="matchResult" class="resultBox" hidden></div>
+      <div id="civitaiResults" class="list"></div>
+      <button id="civitaiNext" type="button" hidden>下一页</button>
+    </section>
+
+    <section id="hfSection" class="panel" aria-labelledby="hfHeading">
+      <h2 id="hfHeading">HuggingFace 市场</h2>
+      <form id="hfForm" class="toolbar" autocomplete="off">
+        <label class="grow">关键词<input id="hfQuery" type="search" maxlength="120" placeholder="仓库名或关键词"></label>
+        <label class="check"><input id="hfMirror" type="checkbox" checked>使用 hf-mirror.com</label>
+        <button type="submit" class="primary">搜索 HuggingFace</button>
+      </form>
+      <p id="hfNote" class="muted" role="status"></p>
+      <div id="hfResults" class="list"></div>
+      <div id="hfFilesBox" class="resultBox" hidden>
+        <h3 id="hfFilesTitle"></h3>
+        <div id="hfFiles" class="list"></div>
+      </div>
+    </section>
+
+    <section id="downloadSection" class="panel" aria-labelledby="downloadHeading">
+      <h2 id="downloadHeading">发起下载</h2>
+      <form id="downloadForm" autocomplete="off">
+        <div class="toolbar">
+          <label>来源<select id="dlProvider">
+            <option value="civitai">Civitai</option>
+            <option value="hf">HuggingFace</option>
+            <option value="direct">直链</option>
+          </select></label>
+          <label>目标分类<select id="dlCategory"></select></label>
+          <label class="grow">文件名<input id="dlFilename" maxlength="180" placeholder="model.safetensors"></label>
+          <label>期望 SHA-256（可选）<input id="dlSha" maxlength="64" placeholder="64 位十六进制"></label>
+        </div>
+        <div id="dlCivitaiFields" class="toolbar">
+          <label>版本 ID<input id="dlVersionId" inputmode="numeric" maxlength="18" placeholder="Civitai model version id"></label>
+          <label>Civitai 令牌（可选）<input id="dlToken" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" placeholder="仅本次请求使用，不保存"></label>
+        </div>
+        <div id="dlHfFields" class="toolbar" hidden>
+          <label>仓库<input id="dlRepo" maxlength="200" placeholder="owner/repo"></label>
+          <label class="grow">文件路径<input id="dlPath" maxlength="512" placeholder="subdir/model.safetensors"></label>
+          <label>revision<input id="dlRevision" maxlength="100" value="main"></label>
+          <label class="check"><input id="dlMirror" type="checkbox" checked>使用镜像</label>
+        </div>
+        <div id="dlDirectFields" class="toolbar" hidden>
+          <label class="grow">下载地址<input id="dlUrl" maxlength="2048" placeholder="https://..."></label>
+        </div>
+        <div class="toolbar">
+          <label class="check"><input id="dlConfirm" type="checkbox">确认入队下载</label>
+          <button type="submit" class="primary">加入下载队列</button>
+        </div>
+      </form>
+      <p id="dlNote" class="muted" role="status"></p>
+    </section>
+
+    <section id="queueSection" class="panel" aria-labelledby="queueHeading">
+      <div class="sectionHead">
+        <h2 id="queueHeading">下载队列</h2>
+        <button id="refreshDownloads" type="button">刷新</button>
+      </div>
+      <div class="row">
+        <label class="check"><input id="clearConfirm" type="checkbox">确认清空已完成</label>
+        <button id="clearFinished" type="button">清空已完成</button>
+      </div>
+      <p id="queueNote" class="muted" role="status"></p>
+      <div id="downloadList" class="list"></div>
+    </section>
+  </main>
+</body>
+</html>

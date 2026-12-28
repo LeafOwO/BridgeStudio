@@ -1,0 +1,59 @@
+{
+  "id": "model_hub",
+  "name": "模型库",
+  "description": "统一模型库：分类扫描、只读共享目录、哈希查重、整理回收站、Civitai/HuggingFace 市场与统一下载队列",
+  "version": "1.0.0",
+  "api": 2,
+  "min_framework_version": "0.21.8",
+  "entry": "plugin.py",
+  "group": "extension",
+  "permissions": {
+    "fs": ["read", "write"],
+    "http": [
+      "https://civitai.com",
+      "https://civitai.red",
+      "https://huggingface.co",
+      "https://hf-mirror.com"
+    ],
+    "storage": true,
+    "system": true
+  },
+  "settings": [
+    {
+      "id": "default_category",
+      "label": "默认下载分类",
+      "type": "select",
+      "default": "checkpoints",
+      "options": [
+        "checkpoints",
+        "diffusion_models",
+        "text_encoders",
+        "loras",
+        "vae",
+        "controlnet",
+        "upscale_models",
+        "embeddings",
+        "clip_vision",
+        "style_models",
+        "audio_encoders",
+        "ipadapter",
+        "other"
+      ],
+      "description": "下载表单默认选中的模型分类目录。"
+    },
+    {
+      "id": "hf_mirror",
+      "label": "HuggingFace 使用镜像",
+      "type": "boolean",
+      "default": true,
+      "description": "开启后搜索与下载默认使用 hf-mirror.com，仍可逐次切换。"
+    },
+    {
+      "id": "auto_union_roots",
+      "label": "默认包含共享模型目录",
+      "type": "boolean",
+      "default": true,
+      "description": "扫描时默认合并当前实例附加目录与全局只读共享模型目录。"
+    }
+  ]
+}

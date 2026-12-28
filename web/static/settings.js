@@ -115,6 +115,28 @@ function renderUpdate(d){
   if(curEl) curEl.textContent = d.current_version || curEl.textContent || '—';
   if(latestEl) latestEl.textContent = latest;
   if(hintEl) hintEl.textContent = hint;
+  const releaseEl = $('#updateRelease');
+  const notesEl = $('#updateNotes');
+  const stepsEl = $('#updateSteps');
+  const nameEl = $('#updateReleaseName');
+  const mirrorEl = $('#updateMirrorHint');
+  const dlBtn = $('#updateDownload');
+  if(releaseEl){
+    const hasRelease = status === 'ok' && !!(d.release_name || d.release_notes || (Array.isArray(d.manual_steps) && d.manual_steps.length));
+    releaseEl.hidden = !hasRelease;
+    if(nameEl) nameEl.textContent = d.release_name || (d.latest_version ? ('v' + d.latest_version) : '');
+    if(notesEl) notesEl.textContent = d.release_notes || '';
+    if(mirrorEl) mirrorEl.textContent = d.mirror_hint || '';
+    if(stepsEl && typeof document.createElement === 'function' && typeof stepsEl.replaceChildren === 'function'){
+      stepsEl.replaceChildren();
+      (Array.isArray(d.manual_steps) ? d.manual_steps : []).forEach(text => {
+        const li = document.createElement('li');
+        li.textContent = text;
+        stepsEl.append(li);
+      });
+    }
+    if(dlBtn) dlBtn.hidden = !(status === 'ok' && d.download_url);
+  }
   const btn = $('#updateCheck');
   if(btn){
     btn.disabled = updateBusy || status === 'checking';
@@ -144,6 +166,7 @@ async function loadUpdate(trigger=false){
     data.current_version = curEl ? curEl.textContent : '';
   }
   renderUpdate(data);
+  if(data && data.download_url) updateDownloadUrl = data.download_url;
   if(data.status === 'checking'){
     updatePollCount += 1;
     if(updatePollCount <= 20) updatePollTimer = setTimeout(()=>loadUpdate(false), 700);
@@ -161,10 +184,22 @@ function openProjectPage(){
   window.open(url, '_blank', 'noopener,noreferrer');
 }
 
+let updateDownloadUrl = UPDATE_PROJECT_URL;
+function openUpdateDownloadPage(){
+  const url = updateDownloadUrl || UPDATE_PROJECT_URL;
+  if(window.BridgeSDK && typeof window.BridgeSDK.safeOpen === 'function'){
+    if(window.BridgeSDK.safeOpen(url, {allowExternal:true})) return;
+    return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
 const updateCheckBtn = $('#updateCheck');
 if(updateCheckBtn) updateCheckBtn.onclick = () => loadUpdate(true);
 const updateProjectBtn = $('#updateOpenProject');
 if(updateProjectBtn) updateProjectBtn.onclick = openProjectPage;
+const updateDownloadBtn = $('#updateDownload');
+if(updateDownloadBtn) updateDownloadBtn.onclick = openUpdateDownloadPage;
 
 // ---------- 设置页 ----------
 // 等宿主完成面板注册；只用本机权限信号，不查询插件的账号接口。
@@ -441,10 +476,10 @@ $('#feOpenToolflow').onclick = () => {
   const nav = document.getElementById?.('settingsGroups');
   if (!nav?.parentElement?.querySelectorAll) return;
   const sections = [
-    ['常规', ['experience','themePicker','updateCard']],
+    ['常规', ['envHealthCard','instanceManagerCard','gitMirrorCard','experience','themePicker','updateCard']],
     ['工作流与模型', ['defWfSel','lmToggle','feOpenToolflow']],
     ['图库', ['shortcutCard']],
-    ['插件与账号', ['pluginManageCard','civitaiAccountCard']],
+    ['插件与账号', ['pluginManageCard','pluginSettingsCard','civitaiAccountCard']],
     ['维护', ['cfgBox','devToggle']]
   ];
   const buttons = sections.map(([label, ids], index) => {
