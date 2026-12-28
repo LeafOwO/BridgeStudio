@@ -3,7 +3,7 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
 const NODE_TYPE = "ImageMetaInspector";
-const VERSION = "3.6";
+const VERSION = "3.7";
 const RUNTIME_KEY = "__imiRuntime";
 const REPORT_PATH = "/image_meta_inspector/report";
 const FRAMEWORK_PATH = "/image_meta_inspector/framework";
@@ -98,6 +98,7 @@ function graphNodes() {
 
 function createRuntime() {
   let probeCache = { ts: 0, data: null };
+  let hoveredNode = null;
 
   function getWidget(node, name) {
     const ws = node && node.widgets ? node.widgets : [];
@@ -601,7 +602,7 @@ function createRuntime() {
       const data = await frameworkCall({ action: 'scan', image });
       if (!active()) return;
       if (!data?.temporary || data.image !== image || !/^[a-f0-9]{64}$/.test(data.content_id)) {
-        throw new Error('扫描信息不匹配，请确认节点后端已升级到 3.6');
+        throw new Error('扫描信息不匹配，请确认节点后端已升级到 3.7');
       }
       const libs = choicesFor(data);
       st.scan = data;
@@ -793,6 +794,159 @@ function createRuntime() {
     scheduleRead(node, typeof delay === "number" ? delay : 200);
   }
 
+  // ---------------------------------------------------------------- 粘贴 / 拖入图片
+
+  const IMAGE_MIME_ALLOW = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"]);
+  const IMAGE_NAME_RE = /\.(png|jpe?g|webp|bmp|gif)$/i;
+
+  function isImageFile(file) {
+    if (!file) return false;
+    const type = String(file.type || "").toLowerCase();
+    if (type.startsWith("image/")) return IMAGE_MIME_ALLOW.has(type);
+    return IMAGE_NAME_RE.test(String(file.name || ""));
+  }
+
+  function clipboardImages(data) {
+    const out = [];
+    if (!data) return out;
+    try {
+      for (const item of Array.from(data.items || [])) {
+        if (item && item.kind === "file") {
+          const file = typeof item.getAsFile === "function" ? item.getAsFile() : null;
+          if (isImageFile(file)) out.push(file);
+        }
+      }
+    } catch (e) {
+      /* 某些浏览器读 items 会抛错，继续走 files 兜底 */
+    }
+    if (!out.length) {
+      try {
+        for (const file of Array.from(data.files || [])) {
+          if (isImageFile(file)) out.push(file);
+        }
+      } catch (e) {
+        /* 忽略 */
+      }
+    }
+    return out;
+  }
+
+  function isEditableTarget(target) {
+    return target instanceof HTMLTextAreaElement ||
+      (target instanceof HTMLElement && target.isContentEditable) ||
+      (target instanceof HTMLInputElement && !["button", "checkbox", "file", "hidden", "image", "radio", "range", "reset", "submit"].includes(target.type));
+  }
+
+  // 优先级：当前悬停/选中的本节点 > 鼠标停留过面板的本节点 > 被选中的本节点。
+  // 若当前节点是别的图片节点（如 LoadImage），交回前端默认粘贴逻辑，不抢它的图。
+  function pasteTargetNode() {
+    const nodes = graphNodes();
+    const cur = app.canvas?.current_node;
+    if (cur && cur.type !== NODE_TYPE) {
+      const otherImage = cur.previewMediaType === "image" || (Array.isArray(cur.imgs) && cur.imgs.length > 0);
+      if (otherImage) return null;
+    }
+    if (cur && cur.type === NODE_TYPE && nodes.includes(cur)) return cur;
+    if (hoveredNode && nodes.includes(hoveredNode)) return hoveredNode;
+    const selected = Object.values(app.canvas?.selected_nodes || {}).filter((n) => n && n.type === NODE_TYPE && nodes.includes(n));
+    return selected.length ? selected[selected.length - 1] : null;
+  }
+
+  async function ingestImageFile(node, file, source = "粘贴") {
+    const widget = getWidget(node, "image");
+    if (!widget) {
+      setStatus(node, `${source}失败：节点缺少 image 控件`, "err");
+      return;
+    }
+    if (node.isUploading) {
+      setStatus(node, `正在上传另一张图片，${source}已忽略`, "");
+      return;
+    }
+    // A pending upload belongs to this graph and selection, not just a reusable node id.
+    const graph = app.graph;
+    const workflow = app.workflowManager?.activeWorkflow;
+    const original = widget.value;
+    const current = () => graph === app.graph && workflow === app.workflowManager?.activeWorkflow &&
+      graphNodes().includes(node) && getWidget(node, 'image') === widget && widget.value === original;
+    node.isUploading = true;
+    setStatus(node, `正在上传${source}图片…`, "");
+    try {
+      const body = new FormData();
+      body.append("image", file, file.name || "clipboard.png");
+      body.append("type", "input");
+      const res = await api.fetchApi("/upload/image", { method: "POST", body });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json().catch(() => ({}));
+      if (!current()) return;
+      if (!data?.name) throw new Error("上传响应缺少文件名");
+      const path = data.subfolder ? `${data.subfolder}/${data.name}` : data.name;
+      const values = widget.options?.values;
+      if (Array.isArray(values) && !values.includes(path)) values.push(path);
+      const old = widget.value;
+      widget.value = path;
+      try {
+        widget.callback?.call(widget, path);
+      } catch (e) {
+        console.warn("[ImageMetaInspector] image widget callback failed:", e);
+      }
+      try {
+        node.onWidgetChanged?.(widget.name, path, old, widget);
+        if (app.workflowManager?.activeWorkflow === workflow) workflow?.changeTracker?.captureCanvasState?.();
+      } catch (e) {
+        /* 记录工作流改动失败不影响解析 */
+      }
+      setStatus(node, `已${source}图片：${data.name}`, "ok");
+    } catch (e) {
+      if (current()) setStatus(node, `${source}图片失败：${e?.message || e}`, "err");
+    } finally {
+      node.isUploading = false;
+    }
+  }
+
+  function handlePaste(event) {
+    if (!event || event.defaultPrevented || event.__imiHandled) return;
+    const data = event.clipboardData;
+    const files = clipboardImages(data);
+    if (!files.length) return;
+    const node = pasteTargetNode();
+    if (!node) return;
+    // 可编辑控件里如果剪贴板同时带文本（例如从网页复制图文），让浏览器走普通文本粘贴。
+    let text = "";
+    try {
+      text = String(data.getData?.("text/plain") || "").trim();
+    } catch (e) {
+      text = "";
+    }
+    if (isEditableTarget(event.target) && text) return;
+    event.__imiHandled = true;
+    event.preventDefault();
+    event.stopImmediatePropagation?.();
+    void ingestImageFile(node, files[0], "粘贴");
+  }
+
+  function bindNodeSurface(node) {
+    const wrap = node.__imiWrap;
+    if (!wrap || wrap.__imiBound) return;
+    wrap.__imiBound = true;
+    wrap.addEventListener("pointerenter", () => { hoveredNode = node; });
+    wrap.addEventListener("pointerleave", () => { if (hoveredNode === node) hoveredNode = null; });
+    wrap.addEventListener("dragover", (event) => {
+      const types = Array.from(event.dataTransfer?.types || []);
+      if (!types.includes("Files")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    });
+    wrap.addEventListener("drop", (event) => {
+      const files = Array.from(event.dataTransfer?.files || []).filter(isImageFile);
+      if (!files.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      hoveredNode = node;
+      void ingestImageFile(node, files[0], "拖入");
+    });
+  }
+
   // ---------------------------------------------------------------- 推送
 
   function resolveNodes(nodeId) {
@@ -926,6 +1080,7 @@ function createRuntime() {
 
   function attachPanel(node) {
     buildPanel(node);
+    bindNodeSurface(node);
     let widget = null;
     try {
       widget = node.addDOMWidget?.("imi_panel", "IMI_PANEL", node.__imiWrap, {
@@ -994,6 +1149,7 @@ function createRuntime() {
   function unmount(node) {
     clearTimeout(node.__imiMountTimer);
     clearTimeout(node.__imiSizeTimer);
+    if (hoveredNode === node) hoveredNode = null;
     if (node.__imiResize && node.onResize === node.__imiResize) node.onResize = node.__imiPrevResize;
     node.__imiResize = node.__imiPrevResize = node.__imiUploadBtn = null;
     clearTimeout(node.__metaInspectorTimer);
@@ -1115,7 +1271,12 @@ function createRuntime() {
     onExecuted,
     onWidgetChanged,
     handlePush,
+    handlePaste,
     resolveNodes,
+    // 纯逻辑入口同时暴露给离线回归测试与面板调试。
+    isImageFile,
+    pasteTargetNode,
+    bindNodeSurface,
   };
 }
 
@@ -1123,6 +1284,15 @@ function createRuntime() {
 
 window[RUNTIME_KEY] = createRuntime();
 window.__imiVersion = VERSION;
+
+if (!window.__imiPasteBound) {
+  window.__imiPasteBound = true;
+  // 捕获阶段先于 ComfyUI 核心的粘贴处理：只有剪贴板里是图片、且目标是本节点时才接管，
+  // 其余情况原样放行（文本、工作流 JSON、别的图片节点都不受影响）。
+  window.addEventListener("paste", (event) => {
+    window[RUNTIME_KEY]?.handlePaste?.(event);
+  }, true);
+}
 
 if (!window.__imiBound) {
   window.__imiBound = true;

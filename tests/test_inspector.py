@@ -12,6 +12,7 @@ import socket
 import struct
 import sys
 import tempfile
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -157,7 +158,7 @@ class InspectorTests(unittest.TestCase):
 
     def test_independent_node_and_routes(self):
         n = self.node
-        self.assertEqual(self.package.__version__, "3.6")
+        self.assertEqual(self.package.__version__, "3.7")
         self.assertEqual(self.package.WEB_DIRECTORY, "./web")
         self.assertEqual(list(self.package.NODE_CLASS_MAPPINGS), ["ImageMetaInspector"])
         inspector = self.package.NODE_CLASS_MAPPINGS["ImageMetaInspector"]
@@ -174,7 +175,7 @@ class InspectorTests(unittest.TestCase):
         n.register_routes()
         self.assertEqual(len(self.server.routes), 5)
         status, hello = self.route("hello")
-        self.assertEqual((status, hello["data"]["version"]), (200, "3.6"))
+        self.assertEqual((status, hello["data"]["version"]), (200, "3.7"))
         self.assertEqual(hello["data"]["outputs"], list(inspector.RETURN_NAMES))
         self.assertEqual(self.route("report", {"image": NAME})[1]["positive"], "paper boat")
         self.assertTrue(self.route("push", {"prompt": "test"})[1]["broadcast"])
@@ -214,6 +215,375 @@ class InspectorTests(unittest.TestCase):
         self.assertTrue(self.node.request_allowed(SimpleNamespace(
             headers={"Host": "127.0.0.1:8188", "Origin": "http://127.0.0.1:8188",
                      "Content-Type": "application/json"}, method="POST", remote="127.0.0.1")))
+
+    def test_moss_layout_prompt_keeps_bbox(self):
+        P = self.node.P
+        layout = json.dumps({
+            "summary": {"caption": "scene"},
+            "items": [{"label": "character", "caption": "girl", "bbox": [-10, -20, 30, 40]}],
+            "bbox_coord_space": "abs_centralized", "bbox_format": "yxyx",
+        }, ensure_ascii=False, separators=(",", ":"))
+        self.assertEqual(P._json_prompt_text(layout), layout)
+        self.assertEqual(P._json_prompt_text('{"positive_full":"1girl, solo"}'), "1girl, solo")
+        graph = {
+            "1": {"class_type": "PrimitiveStringMultiline", "inputs": {"value": layout}},
+            "2": {"class_type": "JoinStringMulti",
+                  "inputs": {"inputcount": 2, "delimiter": " ", "string_1": "quality", "string_2": ["1", 0]}},
+            "3": {"class_type": "CLIPTextEncode", "inputs": {"text": ["2", 0]}},
+            "4": {"class_type": "KSampler", "inputs": {
+                "model": ["3", 0], "positive": ["3", 0], "negative": ["3", 0],
+                "seed": 1, "steps": 1, "cfg": 1.0, "sampler_name": "euler",
+                "scheduler": "simple", "denoise": 1.0, "latent_image": ["3", 0]}},
+        }
+        report = P.parse_comfy_prompt(graph)
+        self.assertIn('"bbox":[-10,-20,30,40]', report["positive"])
+        self.assertIn('"bbox_format":"yxyx"', report["positive"])
+
+    @staticmethod
+    def _prompt_graph(ctype, inputs):
+        return {
+            "1": {"class_type": ctype, "inputs": inputs},
+            "2": {"class_type": "CLIPTextEncode", "inputs": {"text": ["1", 0]}},
+            "3": {"class_type": "KSampler", "inputs": {
+                "model": ["2", 0], "positive": ["2", 0], "negative": ["2", 0],
+                "seed": 1, "steps": 1, "cfg": 1.0, "sampler_name": "euler",
+                "scheduler": "simple", "denoise": 1.0, "latent_image": ["2", 0]}},
+        }
+
+    def test_json_prompt_formats_and_roles(self):
+        P = self.node.P
+        layout = json.dumps({
+            "summary": {"caption": "scene"},
+            "items": [{"label": "character", "caption": "girl", "bbox": [-10, -20, 30, 40]}],
+            "bbox_coord_space": "abs_centralized", "bbox_format": "yxyx",
+        }, ensure_ascii=False, separators=(",", ":"))
+        wrapped = json.dumps({"positive": "good prompt", "negative": "lowres, blurry"})
+        self.assertEqual(P._json_prompt_text(wrapped, role="positive"), "good prompt")
+        self.assertEqual(P._json_prompt_text(wrapped, role="negative"), "lowres, blurry")
+        self.assertEqual(P._json_prompt_text(json.dumps({"positive": layout})), layout)
+        # 旧版纯 caption 外壳仍展平；未知 JSON 与 bbox 行表原样保留，不静默丢
+        self.assertEqual(P._json_prompt_text('{"summary":{"caption":"scene"},"items":[{"caption":"girl"}]}'),
+                         "scene, girl")
+        self.assertEqual(P._json_prompt_text('{"foo":[1,2]}'), '{"foo":[1,2]}')
+        rows = '[{"id":"obj_1","bbox":[1,2,3,4],"desc":"cat"}]'
+        self.assertEqual(P._json_prompt_text(rows), rows)
+        # 未知 JSON 在 _strip_lora_tags 中同样原样保留（不剥 <lora:...>、不折叠空白）
+        unknown_json = '{"foo":"a  b","x":"<lora:foo:1>"}'
+        self.assertEqual(P._strip_lora_tags(unknown_json), unknown_json)
+        self.assertEqual(P._strip_lora_tags("  " + unknown_json + "  "), unknown_json)
+        # 端到端 analyze_metadata 不把未知 JSON 改写
+        graph = self._prompt_graph("CLIPTextEncode", {"text": unknown_json})
+        report = P.analyze_metadata({"prompt": json.dumps(graph)})
+        self.assertEqual(report["positive"], unknown_json)
+
+    def test_strip_lora_tags_deep_json_and_recursion_guard(self):
+        P = self.node.P
+        deep = "[" * 20000 + "]" * 20000
+        self.assertEqual(P._strip_lora_tags(deep), deep)
+        self.assertEqual(P._json_prompt_text(deep), deep)
+        # 深层 JSON 提示词走 analyze_metadata 也不抛 RecursionError
+        graph = self._prompt_graph("CLIPTextEncode", {"text": deep})
+        report = P.analyze_metadata({"prompt": json.dumps(graph)})
+        self.assertEqual(report["positive"], deep)
+
+    def test_split_caption_rows_preserves_behavior_and_stays_linear(self):
+        P = self.node.P
+        caption = 'two cats [{"id":"a","bbox":[100,100,300,300],"desc":"cat [left]"}]'
+        prompt, rows = P._split_caption_rows(caption)
+        self.assertEqual(prompt, "two cats")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["id"], "a")
+        self.assertEqual(rows[0]["desc"], "cat [left]")
+        prompt, rows = P._split_caption_rows("a [b] subject, [not json]")
+        self.assertEqual(prompt, "a [b] subject, [not json]")
+        self.assertEqual(rows, [])
+        # Flux3PromptBuilderKJ 的 import_caption 仍可走拆分并还原 bbox 行表
+        flux_ins = {
+            "width": 1024, "height": 1024, "prompt": "", "import_mode": "when empty",
+            "import_caption": caption, "references": {}, "elements_data": "",
+        }
+        positive = P.parse_comfy_prompt(self._prompt_graph("Flux3PromptBuilderKJ", flux_ins))["positive"]
+        self.assertTrue(positive.startswith("two cats "))
+        restored = json.loads(positive[len("two cats "):])
+        self.assertEqual(restored[0]["id"], "a")
+        self.assertEqual(restored[0]["bbox"], [100, 100, 300, 300])
+        # 大量 '[' 的输入在线性时间返回且不抛错（旧实现 O(n²) 反复 json.loads）
+        hostile = "[" * 10000 + "]" * 10000
+        started = time.perf_counter()
+        prompt, rows = P._split_caption_rows(hostile)
+        elapsed = time.perf_counter() - started
+        self.assertIsInstance(rows, list)
+        self.assertEqual(prompt, "")
+        self.assertLess(elapsed, 0.8)
+        # 所有后缀都非法时同样快速返回
+        broken = "prompt " + "[" * 6000 + "x" + "]" * 6000
+        started = time.perf_counter()
+        prompt, rows = P._split_caption_rows(broken)
+        broken_elapsed = time.perf_counter() - started
+        self.assertEqual((prompt, rows), (broken, []))
+        self.assertLess(broken_elapsed, 0.8)
+
+    def test_moss_layout_nodes_reconstruct_bbox(self):
+        P = self.node.P
+        state = {"version": 1, "width": 1024, "height": 1024, "summary": "scene cap",
+                 "summary_extra": {"canvas": "single"},
+                 "items": [
+                     {"id": "a", "label": "character", "caption": "girl",
+                      "bbox": [100, 200, 300, 500], "tags": ["t1"]},
+                     {"id": "b", "label": "text", "caption": "sign", "text": "HELLO",
+                      "bbox": [0, 0, 100, 50]}]}
+        report = P.parse_comfy_prompt(self._prompt_graph("MOSS_Layout_Editor",
+                                                         {"layout_state": json.dumps(state)}))
+        layout = json.loads(report["positive"])
+        self.assertEqual((layout["bbox_coord_space"], layout["bbox_format"]), ("abs_centralized", "yxyx"))
+        self.assertEqual(layout["items"][0]["bbox"], [-312, -412, -12, -212])
+        self.assertEqual(layout["items"][1]["text"], "HELLO")
+        self.assertEqual(layout["summary"], {"canvas": "single", "caption": "scene cap"})
+
+        kj_ins = {
+            "width": 1000, "height": 500, "prompt": "scene", "meta": "m1,m2", "canvas": "single",
+            "output_format": "compact", "import_mode": "when empty", "import_json": "",
+            "elements_data": json.dumps([
+                {"x": 0.1, "y": 0.2, "w": 0.2, "h": 0.4, "type": "character", "desc": "hero", "tags": "a,b"},
+                {"x": 0.5, "y": 0.5, "w": 0.1, "h": 0.1, "type": "obj", "desc": "cup"}]),
+        }
+        layout = json.loads(P.parse_comfy_prompt(self._prompt_graph("MossImagePromptBuilderKJ", kj_ins))["positive"])
+        self.assertEqual([it["bbox"] for it in layout["items"]], [[-150, -400, 50, -200], [0, 0, 50, 100]])
+        self.assertEqual([it["label"] for it in layout["items"]], ["character", "object"])
+        self.assertEqual(layout["summary"], {"meta": ["m1", "m2"], "canvas": "single", "caption": "scene"})
+
+        cbb = {"class_type": "CreateBoundingBoxes", "inputs": {
+            "width": 1000, "height": 500,
+            "editor_state": [
+                {"x": 100, "y": 100, "width": 200, "height": 100,
+                 "metadata": {"type": "obj", "desc": "cat", "palette": ["#ff0000"]}},
+                {"x": 500, "y": 250, "width": 100, "height": 50,
+                 "metadata": {"type": "text", "desc": "sign", "text": "HI"}}]}}
+        graph = self._prompt_graph("MOSSImageLayoutPrompt", {
+            "prompt": "two things", "element": ["9", 2], "width": 1000, "height": 500, "character_boxes": "1"})
+        graph["9"] = cbb
+        layout = json.loads(P.parse_comfy_prompt(graph)["positive"])
+        self.assertEqual([it["label"] for it in layout["items"]], ["character", "text"])
+        self.assertEqual(layout["items"][0]["bbox"], [-150, -400, -50, -200])
+        self.assertEqual(layout["items"][1]["text"], "HI")
+
+    def test_flux3_and_ideogram_layout_nodes(self):
+        P = self.node.P
+        cbb = {"class_type": "CreateBoundingBoxes", "inputs": {
+            "width": 1000, "height": 500,
+            "editor_state": [
+                {"x": 100, "y": 100, "width": 200, "height": 100, "metadata": {"type": "obj", "desc": "cat"}},
+                {"x": 500, "y": 250, "width": 100, "height": 50,
+                 "metadata": {"type": "text", "desc": "sign", "text": "HI"}}]}}
+        graph = self._prompt_graph("Flux3LayoutPrompt", {"prompt": "two things", "element": ["9", 2]})
+        graph["9"] = cbb
+        positive = P.parse_comfy_prompt(graph)["positive"]
+        self.assertTrue(positive.startswith("two things "))
+        rows = json.loads(positive[len("two things "):])
+        self.assertEqual(rows[0], {"id": "obj_1", "bbox": [200, 100, 400, 300], "desc": "cat"})
+        self.assertEqual(rows[1]["desc"], 'sign "HI"')
+
+        flux_ins = {
+            "width": 1024, "height": 1024, "prompt": "put <a> into <b>", "import_mode": "when empty",
+            "import_caption": "", "references": {"ref_1": ["9", 0], "ref_2": None},
+            "elements_data": json.dumps([
+                {"id": "a", "view": 1, "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2, "desc": "cat"},
+                {"id": "a", "view": 0, "x": 0.5, "y": 0.5, "w": 0.2, "h": 0.2, "desc": "cat in box"}]),
+        }
+        positive = P.parse_comfy_prompt(self._prompt_graph("Flux3PromptBuilderKJ", flux_ins))["positive"]
+        rows = json.loads(positive.split(" ", 4)[-1])
+        self.assertEqual(rows[0]["from"], "ref_image_0")
+        self.assertEqual((rows[0]["src_bbox"], rows[0]["tgt_bbox"]), ([100, 100, 300, 300], [500, 500, 700, 700]))
+
+        ideo_ins = {
+            "width": 1024, "height": 1024, "high_level_description": "a poster", "background": "beach",
+            "style": {"style": "none"}, "aesthetics": "", "lighting": "", "medium": "",
+            "style_palette_data": "", "import_mode": "when empty", "import_json": "",
+            "output_format": "compact", "coord_mode": "normalized", "bbox_order": "yx",
+            "elements_data": json.dumps([
+                {"x": 0.1, "y": 0.2, "w": 0.2, "h": 0.3, "type": "obj", "desc": "lighthouse",
+                 "palette": ["#aabbcc"]},
+                {"x": 0.5, "y": 0.5, "w": 0.2, "h": 0.1, "type": "text", "text": "SALE", "desc": "banner"}]),
+        }
+        caption = json.loads(P.parse_comfy_prompt(self._prompt_graph("Ideogram4PromptBuilderKJ", ideo_ins))["positive"])
+        self.assertEqual(caption["high_level_description"], "a poster")
+        elements = caption["compositional_deconstruction"]["elements"]
+        self.assertEqual(elements[0]["bbox"], [200, 100, 500, 300])
+        self.assertEqual(elements[0]["color_palette"], ["#AABBCC"])
+        self.assertEqual(elements[1]["text"], "SALE")
+
+        core_ins = {"high_level_description": "hi", "background": "bg",
+                    "style": {"style": "art_style", "art_style": "ink"}, "aesthetics": "muted",
+                    "lighting": "soft", "medium": "illustration", "color_palette": ["#112233"],
+                    "element": [{"type": "obj", "bbox": [100, 200, 300, 400], "desc": "cat"}]}
+        caption = json.loads(P.parse_comfy_prompt(self._prompt_graph("BuildJsonPromptIdeogram", core_ins))["positive"])
+        self.assertEqual(caption["style_description"]["art_style"], "ink")
+        self.assertEqual(caption["compositional_deconstruction"]["elements"][0]["bbox"], [100, 200, 300, 400])
+
+    def test_custom_prompt_node_inputs(self):
+        P = self.node.P
+        self.assertEqual(P.parse_comfy_prompt(self._prompt_graph("DF_Text_Box", {"Text": "dragon in sky"}))["positive"],
+                         "dragon in sky")
+        graph = {
+            "1": {"class_type": "PrimitiveStringMultiline", "inputs": {"value": "1girl, solo"}},
+            "2": {"class_type": "PrimitiveStringMultiline", "inputs": {"value": "solo, red dress"}},
+            "3": {"class_type": "AnimaV6PromptAssemble",
+                  "inputs": {"main": ["1", 0], "supplement": ["2", 0], "mode": "合并去重"}},
+            "4": {"class_type": "CLIPTextEncode", "inputs": {"text": ["3", 0]}},
+            "5": {"class_type": "KSampler", "inputs": {
+                "model": ["4", 0], "positive": ["4", 0], "negative": ["4", 0],
+                "seed": 1, "steps": 1, "cfg": 1.0, "sampler_name": "euler",
+                "scheduler": "simple", "denoise": 1.0, "latent_image": ["4", 0]}},
+        }
+        self.assertEqual(P.parse_comfy_prompt(graph)["positive"], "1girl, solo, red dress")
+
+        graph = {
+            "1": {"class_type": "PrimitiveStringMultiline", "inputs": {"value": "pos text"}},
+            "2": {"class_type": "easy negative", "inputs": {"negative": "lowres, bad hands"}},
+            "3": {"class_type": "CLIPTextEncode", "inputs": {"text": ["1", 0]}},
+            "4": {"class_type": "CLIPTextEncode", "inputs": {"text": ["2", 0]}},
+            "5": {"class_type": "KSampler", "inputs": {
+                "model": ["1", 0], "positive": ["3", 0], "negative": ["4", 0],
+                "seed": 1, "steps": 1, "cfg": 1.0, "sampler_name": "euler",
+                "scheduler": "simple", "denoise": 1.0, "latent_image": ["1", 0]}},
+        }
+        report = P.parse_comfy_prompt(graph)
+        self.assertEqual((report["positive"], report["negative"]), ("pos text", "lowres, bad hands"))
+
+        self.assertEqual(P.parse_comfy_prompt(self._prompt_graph(
+            "K2EditorialBuilder", {"k2ed_提示词": "K2 long prompt", "随机种子": 1}))["positive"], "K2 long prompt")
+
+        composer = {"text_1": "red dress", "text_2": "smile", "text_in_opt": "extra", "active": True}
+        positive = P.parse_comfy_prompt(self._prompt_graph("promptComposerTextMultiple", composer))["positive"]
+        self.assertTrue(all(part in positive for part in ("red dress", "smile", "extra")))
+
+        state = {"version": 1, "width": 1024, "height": 1024, "summary": "scene",
+                 "items": [{"label": "object", "caption": "cup", "bbox": [100, 100, 200, 200]}]}
+        graph = self._prompt_graph("LLM_Prompt_Formatter",
+                                   {"user_text": "make it pretty", "layout": ["9", 0]})
+        graph["9"] = {"class_type": "MOSS_Layout_Editor", "inputs": {"layout_state": json.dumps(state)}}
+        positive = P.parse_comfy_prompt(graph)["positive"]
+        self.assertIn("make it pretty", positive)
+        self.assertIn('"bbox":[-412,-412,-312,-312]', positive)
+
+        join_graph = {
+            "1": {"class_type": "PrimitiveStringMultiline", "inputs": {"value": "a cat"}},
+            "2": {"class_type": "PrimitiveStringMultiline",
+                  "inputs": {"value": '[{"id":"obj_1","bbox":[1,2,3,4],"desc":"cat"}]'}},
+            "3": {"class_type": "JoinStringMulti",
+                  "inputs": {"inputcount": 2, "delimiter": " ", "return_list": False,
+                             "string_1": ["1", 0], "string_2": ["2", 0]}},
+            "4": {"class_type": "CLIPTextEncode", "inputs": {"text": ["3", 0]}},
+            "5": {"class_type": "KSampler", "inputs": {
+                "model": ["4", 0], "positive": ["4", 0], "negative": ["4", 0],
+                "seed": 1, "steps": 1, "cfg": 1.0, "sampler_name": "euler",
+                "scheduler": "simple", "denoise": 1.0, "latent_image": ["4", 0]}},
+        }
+        self.assertIn('"bbox":[1,2,3,4]', P.parse_comfy_prompt(join_graph)["positive"])
+
+    def test_zml_chinese_model_key_and_lora_loader_data(self):
+        P = self.node.P
+        layout = json.dumps({
+            "summary": {"caption": "scene"},
+            "items": [{"label": "character", "caption": "girl", "bbox": [-10, -20, 30, 40]}],
+            "bbox_coord_space": "abs_centralized", "bbox_format": "yxyx",
+        }, ensure_ascii=False, separators=(",", ":"))
+        entries = {"entries": [
+            {"item_type": "folder", "name": "画风"},
+            {"item_type": "lora", "lora_name": "Moss/画风/a.safetensors",
+             "weight": 0.4, "clip_weight": 0.45, "enabled": True},
+            {"item_type": "lora", "lora_name": "Moss/画风/off.safetensors",
+             "weight": 1, "clip_weight": 1, "enabled": False},
+            {"item_type": "lora", "lora_name": "Moss/工具/b.safetensors",
+             "weight": -2, "clip_weight": -1, "enabled": True},
+        ]}
+        graph = {
+            "183": {"class_type": "UNETLoader", "inputs": {
+                "unet_name": "moss_image_heal_bf16.safetensors", "weight_dtype": "default"}},
+            "185": {"class_type": "CLIPLoader", "inputs": {
+                "clip_name": "qwen.safetensors", "type": "moss_image", "device": "default"}},
+            "186": {"class_type": "ZmlPowerLoraLoader", "inputs": {
+                "lora_loader_data": json.dumps(entries, ensure_ascii=False),
+                "model": ["183", 0], "clip": ["185", 0]}},
+            "254": {"class_type": "ZmlLoraLoaderModelOnly", "inputs": {
+                "lora_名称": "Moss/工具/单lora.safetensors", "模型_强度": 0.7, "模型": ["186", 0]}},
+            "187": {"class_type": "promptComposerTextMultiple", "inputs": {
+                "text_1": "", "text_2": "", "text_3": layout, "weight_1": 1.0, "active": True}},
+            "190": {"class_type": "CLIPTextEncode", "inputs": {"text": ["187", 0], "clip": ["185", 0]}},
+            "191": {"class_type": "CLIPTextEncode", "inputs": {"text": "blur", "clip": ["185", 0]}},
+            "194": {"class_type": "KSampler", "inputs": {
+                "seed": 7, "steps": 35, "cfg": 4.0, "sampler_name": "euler",
+                "scheduler": "sgm_uniform", "denoise": 1.0, "model": ["254", 0],
+                "positive": ["190", 0], "negative": ["191", 0], "latent_image": ["211", 0]}},
+            "211": {"class_type": "EmptyLatentImage", "inputs": {
+                "width": 64, "height": 64, "batch_size": 1}},
+        }
+        report = P.parse_comfy_prompt(graph)
+        self.assertEqual(report["positive"], layout)
+        self.assertEqual(report["models"], ["moss_image_heal_bf16.safetensors"])
+        by_name = {l["name"]: (l["model_weight"], l["clip_weight"]) for l in report["loras"]}
+        self.assertEqual(by_name, {
+            "Moss/画风/a.safetensors": (0.4, 0.45),
+            "Moss/工具/b.safetensors": (-2.0, -1.0),
+            "Moss/工具/单lora.safetensors": (0.7, 0.7),
+        })
+        names = [l["name"] for l in report["loras"]]
+        self.assertEqual(len(names), 3)
+        self.assertEqual(len(names), len(set(names)))
+        zml_single = next(l for l in report["loras"]
+                          if l["name"] == "Moss/工具/单lora.safetensors")
+        self.assertEqual(zml_single["origin"], "zml_lora_model_only")
+        self.assertFalse(report.get("other_loras"))
+
+    def test_workflow_named_widgets_and_classification(self):
+        P = self.node.P
+        layout = json.dumps({
+            "summary": {"caption": "cap"},
+            "items": [{"label": "object", "caption": "cup", "bbox": [-10, -20, 30, 40]}],
+            "bbox_coord_space": "abs_centralized", "bbox_format": "yxyx",
+        }, ensure_ascii=False, separators=(",", ":"))
+        workflow = {"nodes": [
+            {"id": 1, "type": "PrimitiveStringMultiline", "mode": 0,
+             "widgets_values": [layout], "widgets_values_named": {"value": layout}, "inputs": []},
+            {"id": 2, "type": "CLIPTextEncode", "mode": 0,
+             "widgets_values": [""], "widgets_values_named": {"text": ""},
+             "inputs": [{"name": "text", "link": 1, "type": "STRING"}]},
+            {"id": 3, "type": "KSampler", "mode": 0,
+             "widgets_values": [1, "fixed", 8, 1.0, "euler", "simple", 1.0],
+             "widgets_values_named": {"seed": 1, "steps": 8, "cfg": 1.0,
+                                      "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0},
+             "inputs": [{"name": "positive", "link": 2, "type": "CONDITIONING"},
+                        {"name": "negative", "link": 2, "type": "CONDITIONING"},
+                        {"name": "model", "link": 3, "type": "MODEL"},
+                        {"name": "latent_image", "link": 2, "type": "LATENT"}]},
+            {"id": 4, "type": "UNETLoader", "mode": 0,
+             "widgets_values": ["moss_image_sft_int8_convrot.safetensors", "default"],
+             "widgets_values_named": {"unet_name": "moss_image_sft_int8_convrot.safetensors",
+                                      "weight_dtype": "default"}, "inputs": []},
+            {"id": 5, "type": "CLIPLoader", "mode": 0,
+             "widgets_values": ["qwen3.5_9b_int8_convrot.safetensors", "moss_image", "default"],
+             "widgets_values_named": {"clip_name": "qwen3.5_9b_int8_convrot.safetensors",
+                                      "type": "moss_image", "device": "default"}, "inputs": []},
+        ], "links": [[1, 1, 0, 2, 0, "STRING"], [2, 2, 0, 3, 0, "CONDITIONING"],
+                    [3, 4, 0, 3, 0, "MODEL"]]}
+        report = P.analyze_metadata({"workflow": json.dumps(workflow)}, size=(1024, 1024))
+        self.assertEqual(report["source"], "comfy-workflow")
+        self.assertIn('"bbox":[-10,-20,30,40]', report["positive"])
+        self.assertEqual(report["base_model"], "moss_image_sft_int8_convrot.safetensors")
+        self.assertEqual(report["family"], "MOSS-Image")
+        self.assertEqual(P.category_line(report), "ComfyUI 工作流 · 方图 1024×1024 · MOSS-Image · 无 LoRA · 1 段采样")
+
+        state = {"version": 1, "width": 1024, "height": 1024, "summary": "cap",
+                 "items": [{"label": "object", "caption": "cup", "bbox": [100, 100, 300, 300]}]}
+        layout_state = json.dumps(state)
+        workflow = {"nodes": [
+            {"id": 1, "type": "MOSS_Layout_Editor", "mode": 0,
+             "widgets_values": [layout_state, ""], "widgets_values_named": {"layout_state": layout_state},
+             "inputs": []},
+        ], "links": []}
+        parsed = P.parse_comfy_workflow(workflow)
+        self.assertIn('"bbox_coord_space":"abs_centralized"', parsed["positive"])
+        self.assertIn('"bbox":[-412,-412,-212,-212]', parsed["positive"])
 
     def test_scan_confirm_contract(self):
         scan = self.scan(temporary=False, path="ignored", data_b64="ignored")

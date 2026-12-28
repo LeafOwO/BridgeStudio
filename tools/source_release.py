@@ -83,6 +83,7 @@ GROUPS = {
 }
 GROUPS['tests'] += ' test_group_files.py test_release_privacy.py test_instances.py test_gitmirror.py test_tasks_downloads.py test_plugin_platform.py test_workflow_gallery_extra.py test_console_webui.py test_update_notes.py test_node_ops.py test_model_hub.py test_env_ops.py kano-ui.test.cjs'
 GROUPS['tests'] += ' test_creative_studio.py creative.test.cjs'
+GROUPS['tests'] += ' inspector-ui.test.cjs'
 GROUPS['web/static'] += ' creative-bridge.js workspaces.js workspaces.css'
 GROUPS['web/static'] += ' studio-edits.js'
 GROUPS['py/agentbridge/services'] += ' studio_edits.py'

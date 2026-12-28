@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import json
+import math
 import os
 import re
 import struct
@@ -192,9 +193,12 @@ def _decode_text(blob: bytes) -> str:
 
 
 def _strip_lora_tags(text: str) -> str:
-    if text.lstrip().startswith(("{", "[")):
-        return text.strip()
-    cleaned = re.sub(r"[ \t]+", " ", LORA_TAG_RE.sub(" ", text))
+    # 以 { 或 [ 开头的 JSON 提示词（结构化布局、已知/未知 JSON）一律原样保留：
+    # 不做空白归一或 LoRA 标签剥离，也不递归解析，避免深层 JSON 触发 RecursionError。
+    raw = str(text or "")
+    if raw.lstrip().startswith(("{", "[")):
+        return raw.strip()
+    cleaned = re.sub(r"[ \t]+", " ", LORA_TAG_RE.sub(" ", raw))
     cleaned = re.sub(r"^[\s,;:\-]+", "", cleaned)
     return cleaned.strip(" ,;\n")
 
@@ -746,16 +750,761 @@ def _text_part_keys(ins: dict) -> list[str]:
     return [k for _, k in sorted(numbered)] + [k for _, k in sorted(lettered)]
 
 
+# ---- 提示词文本 / 结构化 JSON 识别 ----
+
+PROMPT_JSON_GEOMETRY_KEYS = ("bbox", "box", "bounds", "bounding_box", "rect", "xyxy",
+                             "src_bbox", "tgt_bbox", "coordinates")
+PROMPT_JSON_LAYOUT_ITEM_KEYS = ("label", "bbox", "text", "tags", "palette", "type", "desc",
+                                "color_palette", "from", "src_bbox", "tgt_bbox")
+POSITIVE_WRAPPER_KEYS = ("positive_full", "positive", "positive_prompt")
+NEGATIVE_WRAPPER_KEYS = ("negative_full", "negative", "negative_prompt", "neg")
+GENERIC_WRAPPER_KEYS = ("prompt", "text", "caption", "caption_text", "description", "content", "instruction")
+GENERIC_TEXT_KEYS = {
+    "populated_text", "text", "string", "value", "text_g", "text_l", "clip_l", "clip_g", "t5xxl",
+    "prompt", "caption", "caption_text", "text_input", "user_text", "prompt_text",
+    "textbox", "text_box", "main", "supplement", "instruction", "description", "content",
+}
+POSITIVE_TEXT_KEYS = {"positive", "positive_prompt", "positive_full"}
+NEGATIVE_TEXT_KEYS = {"negative", "negative_prompt", "negative_full", "neg"}
+
+
+def _has_geometry(item: Any) -> bool:
+    return isinstance(item, dict) and any(k in item for k in PROMPT_JSON_GEOMETRY_KEYS)
+
+
+def _is_structured_prompt_obj(obj: Any) -> bool:
+    """JSON 对象/数组本身是否为结构化提示词（布局/bbox/行表），而不是文本外壳。"""
+    if isinstance(obj, list):
+        return any(_has_geometry(it) for it in obj if isinstance(it, dict))
+    if not isinstance(obj, dict):
+        return False
+    # MOSS-Image（编译 abs_centralized/yxyx 或草稿 abs/xyxy）与 Ideogram 4 的 Caption JSON
+    if any(k in obj for k in ("bbox_coord_space", "bbox_format", "compositional_deconstruction")):
+        return True
+    if "style_description" in obj and "high_level_description" in obj:
+        return True
+    if "version" in obj and "width" in obj and "height" in obj and isinstance(obj.get("items"), list):
+        return True                                    # MOSS Layout Editor 的 layout_state
+    summary, items = obj.get("summary"), obj.get("items")
+    if isinstance(items, list):
+        if any(_has_geometry(it) for it in items if isinstance(it, dict)):
+            return True
+        if isinstance(summary, dict) and any(
+                isinstance(it, dict) and any(k in it for k in PROMPT_JSON_LAYOUT_ITEM_KEYS) for it in items):
+            return True
+        if items and "width" in obj and "height" in obj:
+            return True
+    for key in ("elements", "regions", "boxes", "objects", "rows"):
+        value = obj.get(key)
+        if isinstance(value, list) and any(_has_geometry(it) for it in value if isinstance(it, dict)):
+            return True
+    return False
+
+
+def _looks_like_structured_prompt(text: str) -> bool:
+    raw = (text or "").strip()
+    if not raw or raw[0] not in "{[":
+        return False
+    try:
+        obj = json.loads(raw)
+    except (TypeError, ValueError, RecursionError):
+        return False
+    return _is_structured_prompt_obj(obj)
+
+
+def _legacy_json_caption_text(obj: dict) -> str:
+    """旧版 summary/items 纯 caption 外壳（没有 bbox/label 等结构字段）的展平。"""
+    parts: list[str] = []
+    summary = obj.get("summary")
+    if isinstance(summary, dict):
+        meta = summary.get("meta")
+        if isinstance(meta, list):
+            parts += [m.strip() for m in meta if isinstance(m, str) and m.strip()]
+        caption = summary.get("caption")
+        if isinstance(caption, str) and caption.strip():
+            parts.append(caption.strip())
+    items = obj.get("items")
+    if isinstance(items, list):
+        for item in items:
+            caption = item.get("caption") if isinstance(item, dict) else None
+            if isinstance(caption, str) and caption.strip():
+                parts.append(caption.strip())
+    return ", ".join(dict.fromkeys(parts))
+
+
+def _compact_json(obj: Any) -> str:
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def _json_arg(value: Any) -> Any:
+    if isinstance(value, str) and value.strip().startswith(("{", "[")):
+        try:
+            return json.loads(value)
+        except (TypeError, ValueError):
+            return None
+    return value
+
+
+def _json_list(value: Any) -> list:
+    parsed = _json_arg(value)
+    return parsed if isinstance(parsed, list) else []
+
+
+def _palette_upper(colors: Any) -> list[str]:
+    if isinstance(colors, dict):
+        colors = colors.values()
+    if not isinstance(colors, list):
+        return []
+    return [str(c).upper() for c in colors if isinstance(c, str) and c.strip()]
+
+
+def _nested_prompt_text(value: Any, role: str, depth: int = 0) -> str:
+    if isinstance(value, (dict, list)):
+        if _is_structured_prompt_obj(value):
+            return _compact_json(value)
+        return ""
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if text.startswith(("{", "[")) and depth < 4:
+        inner = _json_prompt_text(text, role=role, depth=depth + 1)
+        if inner:
+            return inner
+    return text
+
+
+def _json_prompt_text(raw: str, role: str = "positive", depth: int = 0) -> str:
+    """JSON 文本 → 提示词正文。
+
+    - 结构化提示词（MOSS/Ideogram/FLUX 3 等布局、bbox、行表）原样保留，不展平；
+    - 文本外壳 JSON（Anima positive_full、composer 等）按角色取正文（negative 取 negative）；
+    - 认不出的 JSON 原样保留，不能静默丢。
+    """
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    try:
+        obj = json.loads(text)
+    except (TypeError, ValueError, RecursionError):
+        return text
+    if not isinstance(obj, dict):
+        return text
+    if _is_structured_prompt_obj(obj):
+        return text
+    keys = NEGATIVE_WRAPPER_KEYS if role == "negative" else POSITIVE_WRAPPER_KEYS
+    for key in keys:
+        if key in obj:
+            chunk = _nested_prompt_text(obj.get(key), role, depth)
+            if chunk:
+                return chunk
+    if role == "positive":
+        legacy = _legacy_json_caption_text(obj)
+        if legacy:
+            return legacy
+    for key in GENERIC_WRAPPER_KEYS:
+        if key in obj:
+            chunk = _nested_prompt_text(obj.get(key), role, depth)
+            if chunk:
+                return chunk
+    return text
+
+
+def _prompt_input_kind(key: str, role: str) -> str:
+    """输入键 → 'text'（普通文本字段）/ 'prompt_key'（插件提示词键）/ ''（忽略）。
+
+    positive 链不吃 negative 字样字段，反之亦然，避免正负向串台。
+    """
+    low = key.lower()
+    if role == "negative":
+        if low in NEGATIVE_TEXT_KEYS:
+            return "prompt_key"
+        if low in POSITIVE_TEXT_KEYS:
+            return ""
+    else:
+        if low in NEGATIVE_TEXT_KEYS:
+            return ""
+        if low in POSITIVE_TEXT_KEYS:
+            return "prompt_key"
+    if low in GENERIC_TEXT_KEYS:
+        return "text"
+    if "提示词" in key or re.search(r"(?i)(prompt|caption|instruction)", key):
+        if role == "negative":
+            if "positive" in low:
+                return ""
+        elif "negative" in low:
+            return ""
+        return "prompt_key"
+    if low.endswith("_text") or low.startswith("text_"):
+        return "text"
+    return ""
+
+
+# ---- bbox / 布局提示词节点的离线还原（节点输出不落在元数据里，只能从自身输入重建） ----
+
+def _moss_bbox_from_draft(box: Any, width: int, height: int) -> list | None:
+    if not isinstance(box, (list, tuple)) or len(box) != 4:
+        return None
+    try:
+        x1, y1, x2, y2 = (float(v) for v in box)
+    except (TypeError, ValueError):
+        return None
+    if not (x1 < x2 and y1 < y2):
+        return None
+    hx, hy = width // 2, height // 2
+    return [math.floor(round(y1, 9)) - hy, math.floor(round(x1, 9)) - hx,
+            math.ceil(round(y2, 9)) - hy, math.ceil(round(x2, 9)) - hx]
+
+
+def _moss_bbox_from_fraction(box: dict, width: int, height: int) -> list[int]:
+    vals = []
+    for key in ("x", "y", "w", "h"):
+        try:
+            vals.append(float(box.get(key, 0.0) or 0.0))
+        except (TypeError, ValueError):
+            vals.append(0.0)
+    x, y, w, h = vals
+    x1, x2 = sorted((x, x + w))
+    y1, y2 = sorted((y, y + h))
+    x1, y1, x2, y2 = (max(0.0, min(1.0, v)) for v in (x1, y1, x2, y2))
+    hx, hy = width // 2, height // 2
+    return [math.floor(round(y1 * height, 9)) - hy, math.floor(round(x1 * width, 9)) - hx,
+            math.ceil(round(y2 * height, 9)) - hy, math.ceil(round(x2 * width, 9)) - hx]
+
+
+def _str_list(value: Any) -> list[str]:
+    if isinstance(value, str):
+        parsed = _json_arg(value)
+        value = parsed if isinstance(parsed, list) else re.split(r"[,\n]", value)
+    if not isinstance(value, list):
+        return []
+    return [v.strip() for v in value if isinstance(v, str) and v.strip()]
+
+
+def _moss_layout_from_state(state: Any) -> str:
+    """MOSS_Layout_Editor 的 layout_state（abs/xyxy 草稿）→ 节点输出的 abs_centralized/yxyx JSON。"""
+    obj = _json_arg(state)
+    if not isinstance(obj, dict):
+        return ""
+    width, height = _int(obj.get("width")), _int(obj.get("height"))
+    items = obj.get("items")
+    if not width or not height or not isinstance(items, list):
+        return ""
+    extra = obj.get("summary_extra") if isinstance(obj.get("summary_extra"), dict) else {}
+    summary: dict[str, Any] = {}
+    for key in ("meta", "canvas"):
+        if key in extra:
+            summary[key] = extra[key]
+    caption = obj.get("summary")
+    if isinstance(caption, str):
+        summary["caption"] = caption.strip()
+    if "palette" in extra:
+        summary["palette"] = extra["palette"]
+    out_items = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        label = item.get("label") if item.get("label") in ("character", "object", "text") else "object"
+        bbox = _moss_bbox_from_draft(item.get("bbox"), width, height)
+        if bbox is None:
+            continue
+        entry: dict[str, Any] = {"label": label, "caption": str(item.get("caption") or "")}
+        if label == "text":
+            entry["text"] = str(item.get("text") or "")
+        for key in ("tags", "palette"):
+            if isinstance(item.get(key), list) and item[key]:
+                entry[key] = item[key]
+        entry["bbox"] = bbox
+        out_items.append(entry)
+    if not out_items:
+        return ""
+    return _compact_json({"summary": summary, "items": out_items,
+                          "bbox_coord_space": "abs_centralized", "bbox_format": "yxyx"})
+
+
+def _moss_layout_from_kj(ins: dict, nodes: dict[str, dict] | None = None, seen: set[str] | None = None,
+                         depth: int = 0, flags: dict[str, bool] | None = None) -> str:
+    width, height = _int(ins.get("width")) or 0, _int(ins.get("height")) or 0
+    prompt = _input_text(nodes, ins.get("prompt"), seen=seen, depth=depth, flags=flags).strip()
+    boxes = _json_list(ins.get("elements_data"))
+    import_mode = str(ins.get("import_mode") or "when empty")
+    imported = _json_arg(_input_text(nodes, ins.get("import_json"), seen=seen, depth=depth, flags=flags))
+    if (isinstance(imported, dict) and isinstance(imported.get("items"), list)
+            and (import_mode == "always" or not boxes) and _is_structured_prompt_obj(imported)):
+        return _compact_json(imported)
+    if not boxes or not width or not height:
+        return prompt.strip()
+    items = []
+    for box in boxes:
+        if not isinstance(box, dict) or box.get("nobbox"):
+            continue
+        btype = box.get("type")
+        label = btype if btype in ("character", "object", "text") else "object"
+        entry: dict[str, Any] = {"label": label, "caption": str(box.get("desc") or "")}
+        if label == "text":
+            entry["text"] = str(box.get("text") or "")
+        tags = _str_list(box.get("tags"))
+        if tags:
+            entry["tags"] = tags
+        palette = _str_list(box.get("palette"))
+        if palette:
+            entry["palette"] = palette
+        entry["bbox"] = _moss_bbox_from_fraction(box, width, height)
+        items.append(entry)
+    if not items:
+        return prompt.strip()
+    summary: dict[str, Any] = {}
+    meta = _str_list(ins.get("meta"))
+    if meta:
+        summary["meta"] = meta
+    canvas = ins.get("canvas")
+    if canvas in ("single", "multi_panel", "collage"):
+        summary["canvas"] = canvas
+    if prompt.strip():
+        summary["caption"] = prompt.strip()
+    palette = _str_list(ins.get("style_palette_data"))
+    if palette:
+        summary["palette"] = palette
+    layout = {"summary": summary, "items": items, "bbox_coord_space": "abs_centralized", "bbox_format": "yxyx"}
+    if ins.get("output_format") == "pretty":
+        return json.dumps(layout, ensure_ascii=False, indent=4)
+    return _compact_json(layout)
+
+
+def _elements_from_boxes(raw: Any, width: int, height: int) -> list[dict]:
+    """CreateBoundingBoxes 的 editor_state / elements / bboxes 值 → 0-1000 网格元素列表。"""
+    if isinstance(raw, dict):
+        raw = [raw]
+    if (isinstance(raw, list) and raw and isinstance(raw[0], list) and not _is_link(raw)):
+        raw = raw[0]
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        if isinstance(item.get("bbox"), (list, tuple)) and len(item["bbox"]) == 4:
+            etype = "text" if item.get("type") == "text" else "obj"
+            el: dict[str, Any] = {"type": etype, "bbox": list(item["bbox"]), "desc": str(item.get("desc") or "")}
+            if etype == "text":
+                el["text"] = str(item.get("text") or "")
+            pal = item.get("color_palette") or item.get("palette")
+            if pal:
+                el["color_palette"] = _palette_upper(pal)[:5]
+            out.append(el)
+            continue
+        if all(k in item for k in ("x", "y")) and any(k in item for k in ("width", "w", "height", "h")) and width and height:
+            try:
+                x = float(item.get("x") or 0)
+                y = float(item.get("y") or 0)
+                bw = float(item.get("width", item.get("w", 0)) or 0)
+                bh = float(item.get("height", item.get("h", 0)) or 0)
+            except (TypeError, ValueError):
+                continue
+            if max(x + bw, y + bh) <= 1.0 and (width > 1 or height > 1):
+                fx, fy, fw, fh = x, y, bw, bh
+            else:
+                fx, fy, fw, fh = x / width, y / height, bw / width, bh / height
+            grid = lambda v: max(0, min(1000, round(v * 1000)))
+            bbox = [grid(fy), grid(fx), grid(fy + fh), grid(fx + fw)]
+            meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else item
+            etype = "text" if meta.get("type") == "text" else "obj"
+            el = {"type": etype, "bbox": bbox, "desc": str(meta.get("desc") or "")}
+            if etype == "text":
+                el["text"] = str(meta.get("text") or "")
+            pal = meta.get("palette") or meta.get("color_palette")
+            if pal:
+                el["color_palette"] = _palette_upper(pal)[:5]
+            out.append(el)
+    return out
+
+
+def _resolve_elements(nodes: dict[str, dict] | None, value: Any, width: int, height: int,
+                      seen: set[str] | None = None, depth: int = 0) -> list[dict]:
+    if isinstance(value, str):
+        return _elements_from_boxes(_json_arg(value), width, height)
+    if isinstance(value, list) and not _is_link(value):
+        return _elements_from_boxes(value, width, height)
+    if not _is_link(value) or not nodes or depth > 8:
+        return []
+    nid = value[0]
+    if seen is not None and nid in seen:
+        return []
+    node = nodes.get(nid) or {}
+    if str(node.get("class_type") or "") == "CreateBoundingBoxes":
+        ins = node.get("inputs") or {}
+        W = _int(ins.get("width")) or width
+        H = _int(ins.get("height")) or height
+        for key in ("editor_state", "bboxes"):
+            els = _resolve_elements(None, ins.get(key), W, H, seen, depth + 1)
+            if els:
+                return els
+    return []
+
+
+def _moss_layout_from_core(ins: dict, nodes: dict[str, dict] | None,
+                           seen: set[str] | None, depth: int, flags: dict[str, bool] | None = None) -> str:
+    prompt = _input_text(nodes, ins.get("prompt"), seen=seen, depth=depth, flags=flags).strip()
+    width, height = _int(ins.get("width")) or 0, _int(ins.get("height")) or 0
+    elements = _resolve_elements(nodes, ins.get("element"), width, height, seen, depth + 1)
+    if not elements or not width or not height:
+        return prompt.strip()
+    characters = {int(i) for i in re.findall(r"\d+", str(ins.get("character_boxes") or ""))}
+    items = []
+    for i, el in enumerate(elements):
+        label = "text" if el.get("type") == "text" else ("character" if i + 1 in characters else "object")
+        item: dict[str, Any] = {"label": label, "caption": str(el.get("desc") or "")}
+        if label == "text":
+            item["text"] = str(el.get("text") or "")
+        if el.get("color_palette"):
+            item["palette"] = el["color_palette"]
+        bbox = el.get("bbox")
+        if not (isinstance(bbox, (list, tuple)) and len(bbox) == 4):
+            continue
+        try:
+            y0, x0, y1, x1 = (float(v) for v in bbox)
+        except (TypeError, ValueError):
+            continue
+        item["bbox"] = [math.floor(round(y0 * height / 1000, 9)) - height // 2,
+                        math.floor(round(x0 * width / 1000, 9)) - width // 2,
+                        math.ceil(round(y1 * height / 1000, 9)) - height // 2,
+                        math.ceil(round(x1 * width / 1000, 9)) - width // 2]
+        items.append(item)
+    if not items:
+        return prompt.strip()
+    layout = {"summary": {"caption": prompt.strip()}, "items": items,
+              "bbox_coord_space": "abs_centralized", "bbox_format": "yxyx"}
+    return _compact_json(layout)
+
+
+def _norm_bbox_grid(box: dict, sx: int, sy: int, order: str = "yx") -> list[int]:
+    try:
+        x, y, w, h = (float(box.get(k, 0.0) or 0.0) for k in ("x", "y", "w", "h"))
+    except (TypeError, ValueError):
+        x = y = w = h = 0.0
+
+    def cx(v: float) -> int:
+        return max(0, min(sx, round(v * sx)))
+
+    def cy(v: float) -> int:
+        return max(0, min(sy, round(v * sy)))
+
+    ymin, xmin, ymax, xmax = cy(y), cx(x), cy(y + h), cx(x + w)
+    if ymin > ymax:
+        ymin, ymax = ymax, ymin
+    if xmin > xmax:
+        xmin, xmax = xmax, xmin
+    return [xmin, ymin, xmax, ymax] if order == "xy" else [ymin, xmin, ymax, xmax]
+
+
+def _ideogram_dump(caption: dict, output_format: Any) -> str:
+    if output_format == "pretty":
+        return json.dumps(caption, ensure_ascii=False, indent=4)
+    return _compact_json(caption)
+
+
+def _ideogram4_prompt_from_kj(ins: dict) -> str:
+    width, height = _int(ins.get("width")) or 0, _int(ins.get("height")) or 0
+    boxes = _json_list(ins.get("elements_data"))
+    import_mode = str(ins.get("import_mode") or "when empty")
+    imported = _json_arg(ins.get("import_json"))
+    if isinstance(imported, dict) and (import_mode == "always" or not boxes):
+        return _ideogram_dump(imported, ins.get("output_format"))
+    coord_mode = str(ins.get("coord_mode") or "normalized")
+    border = "xy" if str(ins.get("bbox_order") or "yx") == "xy" else "yx"
+    sx, sy = (width, height) if coord_mode == "absolute" else (1000, 1000)
+    caption: dict[str, Any] = {}
+    high = ins.get("high_level_description")
+    if isinstance(high, str) and high.strip():
+        caption["high_level_description"] = high
+    style = ins.get("style")
+    kind = style.get("style", "none") if isinstance(style, dict) else "none"
+    if kind != "none":
+        sd: dict[str, Any] = {"aesthetics": ins.get("aesthetics") or "", "lighting": ins.get("lighting") or ""}
+        if kind == "photo":
+            sd["photo"] = style.get("photo", "")
+            sd["medium"] = ins.get("medium") or ""
+        else:
+            sd["medium"] = ins.get("medium") or ""
+            sd["art_style"] = style.get("art_style", "")
+        palette = _palette_upper(_str_list(ins.get("style_palette_data")))
+        if palette:
+            sd["color_palette"] = palette
+        caption["style_description"] = sd
+    elements = []
+    for box in boxes:
+        if not isinstance(box, dict):
+            continue
+        etype = "text" if box.get("type") == "text" else "obj"
+        elem: dict[str, Any] = {"type": etype}
+        if not box.get("nobbox"):
+            elem["bbox"] = _norm_bbox_grid(box, sx, sy, border)
+        if etype == "text":
+            elem["text"] = box.get("text", "")
+        elem["desc"] = box.get("desc", "")
+        palette = _palette_upper(box.get("palette", []))[:5]
+        if palette:
+            elem["color_palette"] = palette
+        elements.append(elem)
+    caption["compositional_deconstruction"] = {"background": ins.get("background") or "", "elements": elements}
+    return _ideogram_dump(caption, ins.get("output_format"))
+
+
+def _ideogram4_prompt_from_core(ins: dict, nodes: dict[str, dict] | None,
+                                seen: set[str] | None, depth: int, flags: dict[str, bool] | None = None) -> str:
+    width, height = _int(ins.get("width")) or 0, _int(ins.get("height")) or 0
+    elements_raw = _resolve_elements(nodes, ins.get("element"), width, height, seen, depth + 1)
+    caption: dict[str, Any] = {}
+    high = _input_text(nodes, ins.get("high_level_description"), seen=seen, depth=depth, flags=flags)
+    if high.strip():
+        caption["high_level_description"] = high
+    style = ins.get("style")
+    kind = style.get("style", "none") if isinstance(style, dict) else "none"
+    if kind != "none":
+        sd = {"aesthetics": ins.get("aesthetics") or "", "lighting": ins.get("lighting") or ""}
+        if kind == "photo":
+            sd["photo"] = style.get("photo", "")
+            sd["medium"] = ins.get("medium") or ""
+        else:
+            sd["medium"] = ins.get("medium") or ""
+            sd["art_style"] = style.get("art_style", "")
+        palette = _palette_upper(ins.get("color_palette"))
+        if palette:
+            sd["color_palette"] = palette
+        caption["style_description"] = sd
+    elements = []
+    for el in elements_raw:
+        item: dict[str, Any] = {"type": el.get("type", "obj")}
+        if "bbox" in el:
+            item["bbox"] = el["bbox"]
+        if el.get("type") == "text":
+            item["text"] = el.get("text", "")
+        item["desc"] = el.get("desc", "")
+        if el.get("color_palette"):
+            item["color_palette"] = el["color_palette"]
+        elements.append(item)
+    caption["compositional_deconstruction"] = {
+        "background": _input_text(nodes, ins.get("background"), seen=seen, depth=depth, flags=flags),
+        "elements": elements,
+    }
+    return _compact_json(caption)
+
+
+def _grid_box_1000(bb: Any) -> dict | None:
+    if not isinstance(bb, (list, tuple)) or len(bb) != 4:
+        return None
+    try:
+        y1, x1, y2, x2 = (float(v) / 1000 for v in bb)
+    except (TypeError, ValueError):
+        return None
+    return {"x": min(x1, x2), "y": min(y1, y2), "w": abs(x2 - x1), "h": abs(y2 - y1)}
+
+
+def _flux3_rows_from_boxes(boxes: list, slots: list[int]) -> list[dict]:
+    rank = {k: i for i, k in enumerate(slots)}
+    order, src, tgt = [], {}, {}
+    for b in boxes:
+        if not isinstance(b, dict) or b.get("nobbox"):
+            continue
+        view = int(b.get("view") or 0)
+        if view and view not in rank:
+            continue
+        rid = str(b.get("id") or "")
+        if rid not in src and rid not in tgt:
+            order.append(rid)
+        (src if view else tgt).setdefault(rid, b)
+    rows = []
+    for rid in order:
+        s, t = src.get(rid), tgt.get(rid)
+        desc = (t or {}).get("desc") or (s or {}).get("desc") or ""
+        if slots:
+            rows.append({"id": rid, "from": f"ref_image_{rank[int(s['view'])]}" if s else "target",
+                         "src_bbox": _norm_bbox_grid(s, 1000, 1000) if s else None,
+                         "tgt_bbox": _norm_bbox_grid(t, 1000, 1000) if t else None, "desc": desc})
+        elif t:
+            rows.append({"id": rid, "bbox": _norm_bbox_grid(t, 1000, 1000), "desc": desc})
+    return rows
+
+
+def _find_trailing_json_array_start(text: str) -> int:
+    """线性扫描定位「以文本末尾 ] 结束」的 JSON 数组起始下标，避免逐后缀 json.loads。"""
+    if not text or text[-1] != "]":
+        return -1
+    stack: list[tuple[str, int]] = []
+    pairs = {"]": "[", "}": "{"}
+    in_str = False
+    escaped = False
+    last = len(text) - 1
+    for idx, ch in enumerate(text):
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "[{":
+            stack.append((ch, idx))
+        elif ch in "]}":
+            if stack and stack[-1][0] == pairs[ch]:
+                open_ch, start = stack.pop()
+                if idx == last:
+                    return start if open_ch == "[" else -1
+            else:
+                # prompt 文本里的孤立括号不应影响末尾 JSON 数组的配对
+                stack.clear()
+    if in_str:
+        return -1
+    return -1
+
+def _split_caption_rows(text: str) -> tuple[str, list]:
+    raw = str(text or "")
+    stripped = raw.rstrip()
+    if not stripped.endswith("]"):
+        return raw.strip(), []
+    tried: set[int] = set()
+    candidates: list[int] = []
+    start = _find_trailing_json_array_start(stripped)
+    if start >= 0:
+        candidates.append(start)
+        tried.add(start)
+    # 兜底：括号扫描被 prompt 里不成对的引号干扰时，只尝试末尾附近少量 '['，
+    # 每次尝试都由 json.loads 完整解析后缀，但总次数固定，保持线性复杂度。
+    extra = 0
+    for i in range(len(stripped) - 1, -1, -1):
+        if stripped[i] != "[" or i in tried:
+            continue
+        candidates.append(i)
+        tried.add(i)
+        extra += 1
+        if extra >= 8:
+            break
+    for i in candidates:
+        try:
+            rows = json.loads(stripped[i:])
+        except (TypeError, ValueError, RecursionError):
+            continue
+        if isinstance(rows, list):
+            return stripped[:i].rstrip(), rows
+    return raw.strip(), []
+
+
+def _flux3_boxes_from_rows(rows: list) -> list[dict]:
+    boxes = []
+    for i, r in enumerate(rows):
+        if not isinstance(r, dict):
+            continue
+        base = {"id": str(r.get("id") or f"obj_{i + 1}"), "desc": str(r.get("desc") or "")}
+        origin = str(r.get("from") or "")
+        src = _grid_box_1000(r.get("src_bbox"))
+        if src and origin.startswith("ref_image_") and origin[10:].isdigit():
+            boxes.append({**src, **base, "view": int(origin[10:]) + 1})
+        tgt = _grid_box_1000(r["tgt_bbox"] if "tgt_bbox" in r else r.get("bbox"))
+        if tgt:
+            boxes.append({**tgt, **base, "view": 0})
+    return boxes
+
+
+def _flux3_prompt_from_kj(ins: dict, nodes: dict[str, dict] | None = None, seen: set[str] | None = None,
+                          depth: int = 0, flags: dict[str, bool] | None = None) -> str:
+    prompt = _input_text(nodes, ins.get("prompt"), seen=seen, depth=depth, flags=flags)
+    boxes = _json_list(ins.get("elements_data"))
+    import_caption = _input_text(nodes, ins.get("import_caption"), seen=seen, depth=depth, flags=flags)
+    import_mode = str(ins.get("import_mode") or "when empty")
+    if import_caption.strip() and (import_mode == "always" or not boxes):
+        prompt, rows = _split_caption_rows(import_caption)
+        boxes = _flux3_boxes_from_rows(rows)
+    refs = ins.get("references")
+    slots = []
+    if isinstance(refs, dict):
+        for name, ref in refs.items():
+            k = str(name).rsplit("_", 1)[-1]
+            if ref is not None and k.isdigit():
+                slots.append(int(k))
+    rows = _flux3_rows_from_boxes(boxes, sorted(slots))
+    return (f"{prompt.rstrip()} {json.dumps(rows, ensure_ascii=False)}" if rows else prompt.strip()).strip()
+
+
+def _flux3_layout_from_core(ins: dict, nodes: dict[str, dict] | None,
+                           seen: set[str] | None, depth: int, flags: dict[str, bool] | None = None) -> str:
+    prompt = _input_text(nodes, ins.get("prompt"), seen=seen, depth=depth, flags=flags).strip()
+    elements = _resolve_elements(nodes, ins.get("element"), 0, 0, seen, depth + 1)
+    rows = []
+    for i, el in enumerate(elements):
+        desc = str(el.get("desc") or "")
+        if el.get("type") == "text" and el.get("text"):
+            desc = f'{desc} "{el["text"]}"'.strip()
+        rows.append({"id": f"obj_{i + 1}", "bbox": el.get("bbox"), "desc": desc})
+    if not rows:
+        return prompt.strip()
+    return f"{prompt.rstrip()} {json.dumps(rows, ensure_ascii=False)}".strip()
+
+
+def _input_text(nodes: dict[str, dict] | None, value: Any, role: str = "positive",
+                seen: set[str] | None = None, depth: int = 0, flags: dict[str, bool] | None = None) -> str:
+    """字符串输入值或连线输入 → 文本（连线时顺着同一条提示词链回溯）。"""
+    if _is_link(value) and nodes:
+        sub, _ = _collect_text(nodes, value, seen, depth + 1, flags, role)
+        return " ".join(s.strip() for s in sub if s and s.strip())
+    return value if isinstance(value, str) else ""
+
+
+def _anima_assemble_prompt(ins: dict, nodes: dict[str, dict] | None,
+                           seen: set[str] | None, depth: int, role: str = "positive") -> str:
+    main = _input_text(nodes, ins.get("main"), role, seen, depth).strip().rstrip(",")
+    sup = _input_text(nodes, ins.get("supplement"), role, seen, depth).strip().rstrip(",")
+    mode = str(ins.get("mode") or "追加到末尾")
+    if mode == "仅透传 main" or not sup:
+        return main
+    if mode == "追加到末尾":
+        return f"{main}, {sup}" if main else sup
+    seen_tags, out = set(), []
+    for chunk in (main, sup):
+        for tag in chunk.split(","):
+            tag = tag.strip()
+            if tag and tag.lower() not in seen_tags:
+                seen_tags.add(tag.lower())
+                out.append(tag)
+    return ", ".join(out)
+
+
+def _flux3_bbox_editutils_prompt(ins: dict) -> str:
+    rows = _json_list(ins.get("bbox_rows"))
+    return json.dumps(rows, ensure_ascii=False) if rows else ""
+
+
+def _custom_prompt_node(ctype: str, ins: dict, role: str, nodes: dict[str, dict] | None,
+                        seen: set[str] | None, depth: int, flags: dict[str, bool] | None = None) -> str:
+    if role == "negative":
+        return ""
+    if ctype == "MOSS_Layout_Editor":
+        return _moss_layout_from_state(ins.get("layout_state"))
+    if ctype == "MossImagePromptBuilderKJ":
+        return _moss_layout_from_kj(ins, nodes, seen, depth, flags)
+    if ctype == "MOSSImageLayoutPrompt":
+        return _moss_layout_from_core(ins, nodes, seen, depth, flags)
+    if ctype == "Flux3LayoutPrompt":
+        return _flux3_layout_from_core(ins, nodes, seen, depth, flags)
+    if ctype == "Flux3PromptBuilderKJ":
+        return _flux3_prompt_from_kj(ins, nodes, seen, depth, flags)
+    if ctype == "Ideogram4PromptBuilderKJ":
+        return _ideogram4_prompt_from_kj(ins)
+    if ctype == "BuildJsonPromptIdeogram":
+        return _ideogram4_prompt_from_core(ins, nodes, seen, depth, flags)
+    if ctype in ("AnimaMossPromptAssemble", "AnimaV6PromptAssemble"):
+        return _anima_assemble_prompt(ins, nodes, seen, depth, role)
+    if ctype == "Flux3KleinBBox_EditUtils":
+        return _flux3_bbox_editutils_prompt(ins)
+
+
 _LAYOUT_KEYS = ("layout_json", "json_prompt", "prompt_json", "bbox_prompt", "bbox_json", "layout", "moss_prompt")
 
 
-def _json_prompt_text(raw: str) -> str:
-    # Keep the original token stream, including large numbers, escapes and unknown fields.
-    return raw.strip()
-
-
-def _layout_input(inputs, negative):
-    for key in (*_LAYOUT_KEYS, "negative" if negative else "positive", "text", "prompt", "value", "string"):
+def _layout_input(inputs, negative=False):
+    """显式布局字段（MossBBox.layout_json 等）→ 原始 JSON 文本；提示词字段交给 _collect_text 按角色解析。"""
+    for key in _LAYOUT_KEYS:
         value = inputs.get(key)
         if isinstance(value, dict):
             return json.dumps(value, ensure_ascii=False)
@@ -765,10 +1514,12 @@ def _layout_input(inputs, negative):
 
 
 def _collect_text(nodes: dict[str, dict], link: Any, seen: set[str] | None = None, depth: int = 0,
-                  flags: dict[str, bool] | None = None) -> tuple[list[str], bool]:
+                  flags: dict[str, bool] | None = None,
+                  role: str = "positive") -> tuple[list[str], bool]:
     """顺着条件链收集文本段；JoinString* 会按 delimiter 拼好。
 
     flags 回传兜底来源（temp_str_fallback），供上层在 notes 里标注。
+    role: positive / negative —— 决定 JSON 外壳取哪侧字段，正负向输入不串台。
     """
     seen = seen if seen is not None else set()
     segs: list[str] = []
@@ -789,14 +1540,18 @@ def _collect_text(nodes: dict[str, dict], link: Any, seen: set[str] | None = Non
     if "ConditioningZeroOut" in ctype:
         for val in ins.values():
             if _is_link(val):
-                sub, z = _collect_text(nodes, val, seen, depth + 1, flags)
+                sub, z = _collect_text(nodes, val, seen, depth + 1, flags, role)
                 segs += sub
                 zeroed = zeroed or z
         return segs, True
 
+    built = _custom_prompt_node(ctype, ins, role, nodes, seen, depth, flags)
+    if built:
+        segs.append(built.strip())
+        return segs, zeroed
+
     low = ctype.lower()
-    negative = bool(flags and flags.get("negative"))
-    layout = _layout_input(ins, negative)
+    layout = _layout_input(ins, role == "negative")
     if layout:
         return [layout], False
     if ("join" in low and "string" in low) or "concatenate" in low:
@@ -804,12 +1559,12 @@ def _collect_text(nodes: dict[str, dict], link: Any, seen: set[str] | None = Non
         for key in _text_part_keys(ins):
             val = ins[key]
             if _is_link(val):
-                sub, z = _collect_text(nodes, val, seen, depth + 1, flags)
+                sub, z = _collect_text(nodes, val, seen, depth + 1, flags, role)
                 zeroed = zeroed or z
                 if sub and sub[0].strip():
                     parts.append(sub[0].strip())
             elif isinstance(val, str) and val.strip():
-                chunk = _json_prompt_text(val) if val.lstrip().startswith("{") else val.strip()
+                chunk = _json_prompt_text(val, role) if val.lstrip().startswith(("{", "[")) else val.strip()
                 if chunk:
                     parts.append(chunk)
         delim = ins.get("delimiter")
@@ -821,41 +1576,28 @@ def _collect_text(nodes: dict[str, dict], link: Any, seen: set[str] | None = Non
             segs.append(str(delim).join(parts))
             return segs, zeroed
 
-    for key in (*TEXT_FIELDS, "negative"):
-        if key == ("positive" if negative else "negative"):
-            continue
-        val = ins.get(key)
-        if isinstance(val, str) and val.strip():
-            chunk = val.strip()
-            # PrimitiveStringMultiline 常被用来塞结构化提示词 JSON
-            if chunk.startswith("{") and chunk.endswith("}"):
-                parsed = _json_prompt_text(chunk)
-                if parsed:
-                    chunk = parsed
-            collected.append(chunk)
-    # 插件自定义键（如 K2EditorialBuilder 的 k2ed_提示词 / anima_v3_prompt 的 JSON 封装）
     json_meta = False
     for key, val in ins.items():
-        if not isinstance(val, str) or not val.strip() or key in TEXT_FIELDS:
+        if not isinstance(val, str) or not val.strip():
             continue
-        if ("negative" in key.lower()) != negative:
+        kind = _prompt_input_kind(key, role)
+        if not kind:
             continue
-        if not re.search(r"(?i)(prompt|提示词)", key):
-            continue
-        if val.lstrip().startswith(("{", "[")):
-            chunk = _json_prompt_text(val)
-            if chunk and chunk not in collected:
-                collected.append(chunk)
-                json_meta = True
-            continue
-        if val.strip() not in collected:
-            collected.append(val.strip())
+        chunk = val.strip()
+        if chunk.startswith(("{", "[")):
+            parsed = _json_prompt_text(chunk, role)
+            if parsed:
+                chunk = parsed
+        if chunk and chunk not in collected:
+            collected.append(chunk)
+        if kind == "prompt_key":
+            json_meta = True
     # 多行文本节点（promptComposerTextMultiple 的 text_1..N）
     if not collected:
         for key in _text_part_keys(ins):
             val = ins[key]
             if isinstance(val, str) and val.strip():
-                chunk = _json_prompt_text(val) if val.lstrip().startswith("{") else val.strip()
+                chunk = _json_prompt_text(val, role) if val.lstrip().startswith(("{", "[")) else val.strip()
                 if chunk:
                     collected.append(chunk)
     if not collected and _is_prompt_ui(ctype):
@@ -872,12 +1614,15 @@ def _collect_text(nodes: dict[str, dict], link: Any, seen: set[str] | None = Non
         return segs, zeroed
 
     for key, val in ins.items():
-        if key == ("positive" if negative else "negative"):
-            continue
         if key in ("clip", "vae", "model", "samples", "latent_image", "image"):
             continue
+        low_key = key.lower()
+        if role == "negative" and "positive" in low_key:
+            continue
+        if role != "negative" and "negative" in low_key:
+            continue
         if _is_link(val):
-            sub, z = _collect_text(nodes, val, seen, depth + 1, flags)
+            sub, z = _collect_text(nodes, val, seen, depth + 1, flags, role)
             segs += sub
             zeroed = zeroed or z
     return segs, zeroed
@@ -890,120 +1635,254 @@ def _unwrap(value: Any) -> Any:
     return value
 
 
-def _stack_entries(inputs):
-    """Read structured loader slots only. Never infer an enabled Zml item from its name."""
-    def unwrap(v):
-        return v.get("__value__", v) if isinstance(v, dict) else v
-
-    def pick(row, *keys):
-        return next((unwrap(row[k]) for k in keys if k in row and unwrap(row[k]) is not None), None)
-
-    def visit(value, depth=0):
-        value = unwrap(value)
-        if depth > 8:
-            return
-        if isinstance(value, list):
-            for v in value:
-                yield from visit(v, depth + 1)
-        elif isinstance(value, dict):
-            if any(k in value for k in ("item_type", "lora", "name", "lora_name", "file_name", "filename", "path")):
-                yield value
-            else:
-                for v in value.values():
-                    yield from visit(v, depth + 1)
-
-    for key, val in inputs.items():
-        strict = key == "lora_loader_data"
-        slot = re.fullmatch(r"lora_?\d+", key, re.I)
-        if not (strict or slot or key in ("loras", "lora_stack", "lora_list", "lora_data")):
-            continue
-        raw = unwrap(val)
-        if isinstance(raw, str):
-            if len(raw) > 4 * 1024 * 1024:
-                continue
+def _jsonish(value: Any) -> Any:
+    """解析 JSON / Python repr 字符串；不是字符串时透传并解 __value__。"""
+    if isinstance(value, str):
+        text = value.strip()
+        if not text or len(text) > 4 * 1024 * 1024:
+            return None
+        try:
+            return json.loads(text)
+        except (ValueError, RecursionError):
+            if len(text) > 200_000:
+                return None
             try:
-                raw = json.loads(raw)
-            except (ValueError, RecursionError):
-                continue
-        if isinstance(raw, dict):
-            raw = raw.get("entries", raw.get("loras", raw))
-        for row in visit(raw):
-            if strict and (row.get("item_type") != "lora" or row.get("enabled") is not True):
-                continue
-            if row.get("item_type", "lora") != "lora" or any(
-                    str(unwrap(row.get(k, True))).lower() in ("false", "0", "no", "off", "") for k in ("enabled", "on", "active")):
-                continue
-            name = pick(row, "lora_name", "lora", "name", "filename", "file_name", "path")
-            if not isinstance(name, str) or not name.strip():
-                continue
-            mw = pick(row, "weight", "model_weight", "strength", "strength_model", "model_strength", "lora_weight", "stength")
-            cw = pick(row, "clip_weight", "clipStrength", "strength_clip", "clip_strength", "strengthTwo")
-            yield name.strip(), mw if mw is not None else 1.0, cw, "lora_manager" if key == "loras" else key
+                return ast.literal_eval(text)  # LoraManager 有时写 Python repr（单引号）
+            except (ValueError, SyntaxError, RecursionError):
+                return None
+    return _unwrap(value)
 
 
-def _loras_of_node(node: dict) -> list[dict[str, Any]]:
+def _loras_of_node(node: dict, nodes: dict[str, dict] | None = None,
+                   _seen: set[int] | None = None) -> list[dict[str, Any]]:
     ins = node.get("inputs") or {}
     out: list[dict[str, Any]] = []
+    seen = _seen if _seen is not None else set()
+    token = id(node)
+    if token in seen:
+        return out
+    seen.add(token)
 
-    def add(name: str, mw: Any, cw: Any, origin: str = "node") -> None:
-        name = (name or "").strip()
-        if not name:
+    def add(name: Any, mw: Any = None, cw: Any = None, origin: str = "node") -> None:
+        name = ("" if name is None else str(name)).strip()
+        if not name or name.lower() in ("none", "null", "undefined"):
             return
         mw_f, cw_f = _num(mw), _num(cw)
         out.append({"name": name, "model_weight": mw_f, "clip_weight": cw_f if cw_f is not None else mw_f, "origin": origin})
 
-    for name, mw, cw, origin in _stack_entries(ins):
-        add(name, mw, cw, origin)
+    def first_num(d: dict, *keys: str) -> Any:
+        low = {str(k).lower(): k for k in d}
+        for key in keys:
+            actual = low.get(key.lower())
+            if actual is not None and d.get(actual) is not None:
+                return _unwrap(d.get(actual))
+        return None
 
-    stack = ins.get("loras") if not any(x["origin"] == "lora_manager" for x in out) else None
-    if isinstance(stack, str):
-        text = stack.strip()
-        try:
-            stack = json.loads(text)
-        except ValueError:
-            try:
-                stack = ast.literal_eval(text[:200_000]) if len(text) <= 200_000 else None  # LoraManager 有时写 Python repr（单引号）
-            except (ValueError, SyntaxError):
-                stack = None
-    stack = _unwrap(stack)
+    def switched_off(value: Any) -> bool:
+        return value is False or (isinstance(value, str) and value.strip().lower() in ("off", "false", "disabled", "0"))
+
+    # ZmlPowerLoraLoader（ZML_强力lora加载器等）：整份列表以 JSON 字符串存在 lora_loader_data，
+    # 只把 enabled:true 的 lora 条目算作生效；weight / clip_weight 对应模型 / CLIP 权重。
+    zml = _jsonish(ins.get("lora_loader_data"))
+    if isinstance(zml, dict):
+        entries = _jsonish(zml.get("entries"))
+        if isinstance(entries, dict):
+            entries = list(entries.values())
+        if isinstance(entries, list):
+            for item in entries:
+                if not isinstance(item, dict):
+                    continue
+                if str(item.get("item_type") or "lora").lower() != "lora":
+                    continue
+                if item.get("enabled") is not True:
+                    continue
+                add(_unwrap(item.get("lora_name") or item.get("name") or ""),
+                    _unwrap(item.get("weight", item.get("strength_model"))),
+                    _unwrap(item.get("clip_weight", item.get("strength_clip"))),
+                    "lora_loader_data")
+
+    # LoraManager / ComfyUI 核心 LoadLoraModel / LoadLoraTextEncoder 等：统一列表字段 loras
+    stack = _jsonish(ins.get("loras"))
+    if isinstance(stack, dict):
+        stack = stack.get("entries")
+        if isinstance(stack, dict):
+            stack = list(stack.values())
+        stack = _unwrap(stack)
     if isinstance(stack, list):
         for item in stack:
             if not isinstance(item, dict):
                 continue
-            if item.get("active") is False:
+            if item.get("active") is False or item.get("enabled") is False:
                 continue
-            add(_unwrap(item.get("name") or item.get("lora_name") or ""),
-                _unwrap(item.get("strength")), _unwrap(item.get("clipStrength")), "lora_manager")
+            add(_unwrap(item.get("name") or item.get("lora_name") or item.get("lora") or ""),
+                first_num(item, "strength", "strength_model", "model_weight", "weight"),
+                first_num(item, "clipStrength", "clip_strength", "strength_clip", "clip_weight", "text_encoder_weight"),
+                "lora_manager")
+        # LoadLoraModel 的新式扁平序列化：loras.0.lora_name / loras.0.strength / loras.0.enabled
+    dotted: dict[str, dict[str, Any]] = {}
+    for key, val in ins.items():
+        m = re.match(r"^loras\.(\d+)\.(.+)$", str(key), re.I)
+        if not m:
+            continue
+        dotted.setdefault(m.group(1), {})[m.group(2).lower()] = val
+    for idx in sorted(dotted, key=lambda x: _int(x) if _int(x) is not None else 10 ** 6):
+        row = dotted[idx]
+        if row.get("enabled") is False:
+            continue
+        add(row.get("lora_name") or row.get("name") or "", row.get("strength"),
+            row.get("clip_strength") or row.get("strength_clip"), "lora_stack_row")
 
+    # 单 LoRA 节点：标准 LoraLoader / LoraLoaderModelOnly / CR Load LoRA / EasyLoader / WAS 等
+    # ZML 中文节点（ZmlLoraLoaderModelOnly 等）的输入键是 lora_名称 / 模型_强度。
     lora_name = ins.get("lora_name")
+    zml_model_only = False
     if not isinstance(lora_name, str):
         lora_name = ins.get("lora_名称")
+        zml_model_only = isinstance(lora_name, str)
     if isinstance(lora_name, str):
-        add(lora_name, ins.get("strength_model", ins.get("模型_强度")), ins.get("strength_clip"))
+        off = any(switched_off(ins.get(k)) for k in ("switch", "toggle", "enable") if k in ins)
+        if not off:
+            model_weight = first_num(ins, "strength_model", "lora_model_strength", "model_strength",
+                                     "model_weight", "strength", "模型_强度")
+            clip_weight = first_num(ins, "strength_clip", "lora_clip_strength", "clip_strength",
+                                    "clip_weight", "strength", "CLIP_强度")
+            if zml_model_only and clip_weight is None:
+                clip_weight = model_weight
+            add(lora_name, model_weight, clip_weight, "zml_lora_model_only" if zml_model_only else "node")
 
-    # rgthree Power Lora Loader 之类的嵌套 dict
+    # rgthree Power Lora Loader 之类的嵌套 dict（lora_1: {on, lora, strength, strengthTwo}）
     def scan(val: Any) -> None:
+        val = _unwrap(val)
         if isinstance(val, dict):
             low = {str(k).lower(): k for k in val}
             name_key = low.get("lora") or low.get("lora_name")
-            if name_key and any(k in low for k in ("strength", "model_strength", "lora_weight")):
-                on = val.get(low.get("on", "__missing__"), val.get(low.get("active", "__missing__"), val.get(low.get("enabled", "__missing__"), True)))
-                if on is not False:
-                    strength_key = low.get("strength") or low.get("model_strength") or low.get("lora_weight")
-                    add(val.get(name_key), val.get(strength_key), val.get(low.get("clip_strength") or low.get("strength_clip")))
+            if name_key and any(k in low for k in ("strength", "model_strength", "lora_weight", "strength_model")):
+                on_key = low.get("on") or low.get("active") or low.get("enabled")
+                on = val.get(on_key, True) if on_key else True
+                if not switched_off(on):
+                    strength_key = low.get("strength") or low.get("model_strength") or low.get("lora_weight") or low.get("strength_model")
+                    clip_key = low.get("strengthtwo") or low.get("clip_strength") or low.get("strength_clip")
+                    add(val.get(name_key), val.get(strength_key), val.get(clip_key) if clip_key else None, "nested")
             for item in val.values():
                 scan(item)
         elif isinstance(val, list):
             for item in val:
                 scan(item)
 
-    scan({k: v for k, v in ins.items() if k not in ("lora_loader_data", "lora_stack", "lora_data", "lora_list", "loras") and not re.fullmatch(r"lora_?\d+", k, re.I)})
+    skip_scan = {"loras", "lora_loader_data", "lora_str", "temp_lora_str", "lora_stack", "optional_lora_stack"}
+    scan({k: v for k, v in ins.items() if str(k).lower() not in skip_scan})
 
-    text = ins.get("text")
-    if isinstance(text, str):
-        for entry in _parse_lora_tags(text):
-            entry["origin"] = "text_widget"
-            out.append(entry)
+    # WeiLin PromptUI / WeiLinLoraStack：lora_str 是 JSON 数组
+    weilin = _jsonish(ins.get("lora_str"))
+    if isinstance(weilin, dict):
+        weilin = weilin.get("loras") or weilin.get("lora") or weilin.get("entries")
+    if isinstance(weilin, list):
+        for item in weilin:
+            if not isinstance(item, dict):
+                continue
+            if item.get("enabled") is False or item.get("active") is False:
+                continue
+            add(item.get("lora") or item.get("lora_name") or item.get("name"),
+                first_num(item, "weight", "strength", "model_weight", "strength_model"),
+                first_num(item, "text_encoder_weight", "clip_weight", "clip_strength", "strength_clip", "strength"),
+                "lora_str")
+
+    # 旧式 LoraManager 文本 / WeiLin 文本：text 或 lora_syntax 里的 <lora:name:weight>
+    for key, origin in (("text", "text_widget"), ("lora_syntax", "lora_syntax")):
+        text = ins.get(key)
+        if isinstance(text, str):
+            for entry in _parse_lora_tags(text):
+                entry["origin"] = origin
+                out.append(entry)
+
+    # Easy-Use easy loraStack / easy loraSwitcher：lora_N_name + lora_N_strength / model / clip
+    easy_toggle = ins.get("toggle")
+    if not switched_off(easy_toggle):
+        if "select" in ins and isinstance(ins.get("lora_1_name"), str):
+            idx = str(_int(ins.get("select")) or 1)
+            name = ins.get(f"lora_{idx}_name")
+            strength = ins.get("lora_strength")
+            add(name, strength, strength, "easy_lora_switcher")
+        else:
+            max_n = _int(ins.get("num_loras")) or 10
+            mode = ins.get("mode")
+            for i in range(1, min(max_n, 50) + 1):
+                name = ins.get(f"lora_{i}_name")
+                if not isinstance(name, str):
+                    continue
+                simple = ins.get(f"lora_{i}_strength")
+                if mode == "simple":
+                    add(name, simple, simple, "easy_lora_stack")
+                else:
+                    add(name,
+                        first_num(ins, f"lora_{i}_model_strength", f"lora_{i}_strength"),
+                        first_num(ins, f"lora_{i}_clip_strength", f"lora_{i}_strength"),
+                        "easy_lora_stack")
+
+    # Comfyroll CR LoRA Stack / Random LoRA Stack / Easy-Use XY：lora_name_N + model_weight_N / clip_weight_N
+    for key, val in ins.items():
+        m = re.match(r"^lora_name_(\d+)$", str(key), re.I)
+        if not m or not isinstance(val, str):
+            continue
+        idx = m.group(1)
+        if switched_off(ins.get(f"switch_{idx}")):
+            continue
+        add(val,
+            first_num(ins, f"model_weight_{idx}", f"model_strength_{idx}", f"strength_model_{idx}",
+                      f"model_str_{idx}", f"lora_wt_{idx}", f"strength_{idx}"),
+            first_num(ins, f"clip_weight_{idx}", f"clip_strength_{idx}", f"strength_clip_{idx}",
+                      f"clip_str_{idx}", f"strength_{idx}"),
+            "lora_indexed")
+
+    # rgthree Lora Loader Stack（lora_01 + strength_01）/ Essentials LoRA params（lora_1 + strength_model_1）/ Efficiency 等
+    for key, val in ins.items():
+        m = re.match(r"^lora_(\d+)$", str(key), re.I)
+        if not m or not isinstance(val, str):
+            continue
+        idx = m.group(1)
+        mw = first_num(ins, f"strength_{idx}", f"strength_model_{idx}", f"model_strength_{idx}",
+                       f"model_str_{idx}", f"lora_wt_{idx}")
+        if _num(mw) == 0:
+            continue
+        add(val, mw, first_num(ins, f"clip_strength_{idx}", f"strength_clip_{idx}", f"clip_str_{idx}"),
+            "lora_indexed")
+
+    # ZML Five：lora_N_名称 / 权重_N_强度
+    for key, val in ins.items():
+        mz = re.match(r"^lora_(\d+)_名称$", str(key))
+        if mz and isinstance(val, str):
+            w = ins.get(f"权重_{mz.group(1)}_强度")
+            add(val, w, w, "zml_lora_five")
+
+    # ZML LoRA 加载器（仅模型）已由上面的单 LoRA 分支统一处理，这里不再重复追加。
+
+    # CR LoRA List 旧键：lora_name1 + model_strength_1 / clip_strength_1（无下划线）
+    for key, val in ins.items():
+        m = re.match(r"^lora_name(\d+)$", str(key), re.I)
+        if not m or not isinstance(val, str):
+            continue
+        idx = m.group(1)
+        add(val, first_num(ins, f"model_strength_{idx}", f"model_weight_{idx}"),
+            first_num(ins, f"clip_strength_{idx}", f"clip_weight_{idx}"), "lora_indexed")
+
+    # LORA_STACK 链接：Apply 节点 / Loader 节点把 lora_stack / optional_lora_stack 指向 stack 构建节点
+    for key, val in ins.items():
+        low_key = str(key).lower()
+        if "lora_stack" not in low_key:
+            continue
+        if _is_link(val) and nodes:
+            src = nodes.get(val[0])
+            if isinstance(src, dict):
+                out.extend(_loras_of_node(src, nodes, seen))
+        elif isinstance(val, (list, tuple)):
+            for item in val:
+                if isinstance(item, (list, tuple)) and len(item) >= 3 and isinstance(item[0], str):
+                    add(item[0], item[1], item[2], "lora_stack")
+                elif isinstance(item, dict):
+                    add(item.get("lora_name") or item.get("name"),
+                        first_num(item, "model_strength", "strength_model", "strength", "weight"),
+                        first_num(item, "clip_strength", "strength_clip", "clip_weight"), "lora_stack")
+
     return out
 
 
@@ -1186,7 +2065,7 @@ def parse_comfy_prompt(graph: dict, filename_hint: str | None = None) -> dict[st
             sub, _ = _collect_text(nodes, link, flags=pos_flags)
             pos_segs += sub
         if fb.get("has_negative"):
-            neg_segs, zeroed = _collect_text(nodes, fb.get("negative"), flags={"negative": True})
+            neg_segs, zeroed = _collect_text(nodes, fb.get("negative"), role="negative")
             negative_note = "zero_out" if zeroed else "text"
         else:
             neg_segs, zeroed = [], True  # BasicGuider 这类没有 negative 输入
@@ -1199,14 +2078,17 @@ def parse_comfy_prompt(graph: dict, filename_hint: str | None = None) -> dict[st
     cursor = final_id
     while cursor and cursor in nodes and len(chain) < 300:
         chain.append(cursor)
-        cur_ins = nodes[cursor].get("inputs") or {}
-        link = bindings[cursor]["model"] if cursor in bindings else cur_ins.get("model")
+        ins = nodes[cursor].get("inputs") or {}
+        link = bindings[cursor].get("model") if cursor in bindings else None
         if not _is_link(link):
-            link = cur_ins.get("模型")
+            link = ins.get("model")
+        if not _is_link(link):
+            # ZML 节点（ZmlLoraLoaderModelOnly 等）把模型输入端命名为「模型」。
+            link = ins.get("模型")
         cursor = link[0] if _is_link(link) else None
     loras: list[dict[str, Any]] = []
     for nid in reversed(chain):
-        loras += _loras_of_node(nodes[nid])
+        loras += _loras_of_node(nodes[nid], nodes)
 
     # 链外（其他分支，例如二段式里第一段的 LoRA）单独记，混进去会污染最终栈
     chain_names = {_lora_key(l["name"]) for l in loras}
@@ -1216,7 +2098,7 @@ def parse_comfy_prompt(graph: dict, filename_hint: str | None = None) -> dict[st
             continue
         ctype = node.get("class_type", "").lower()
         if any(h in ctype for h in LORA_CLASS_HINTS):
-            for entry in _loras_of_node(node):
+            for entry in _loras_of_node(node, nodes):
                 if _lora_key(entry["name"]) not in chain_names:
                     chain_names.add(_lora_key(entry["name"]))
                     other_loras.append(entry)
@@ -1311,11 +2193,15 @@ def parse_comfy_workflow(workflow: dict, filename_hint: str | None = None) -> di
         values = node.get("widgets_values")
         if isinstance(values, dict):
             values = [values]
-        names = WIDGET_SCHEMAS.get(ctype, [])
         ins: dict[str, Any] = {}
+        # 新版前端按控件名存一份（任意自定义节点都能直接取到控件值），旧版只有位置数组。
+        named = node.get("widgets_values_named")
+        if isinstance(named, dict):
+            ins.update({k: v for k, v in named.items() if isinstance(k, str)})
+        names = WIDGET_SCHEMAS.get(ctype, [])
         if isinstance(values, list):
             for idx, name in enumerate(names):
-                if idx < len(values) and not name.startswith("__"):
+                if idx < len(values) and not name.startswith("__") and name not in ins:
                     ins[name] = values[idx]
         for idx, entry in enumerate(node.get("inputs") or []):
             link_id = entry.get("link") if isinstance(entry, dict) else None
@@ -1337,13 +2223,20 @@ def parse_comfy_workflow(workflow: dict, filename_hint: str | None = None) -> di
     result["source"] = "comfy-workflow"
     result["notes"] = [n.replace("API 图", "UI workflow") for n in result["notes"]]
     if not result["positive"]:
-        # UI 图里文本节点常无 link，只靠 widgets_values 已进 inputs.text / positive，直接扫
+        # UI 图里文本节点常无 link，只靠 widgets_values 已进 inputs；自定义布局节点则从自身输入重建。
         texts: list[str] = []
-        for n in nodes.values():
-            for key in ("text", "positive"):
-                value = n["inputs"].get(key)
-                if isinstance(value, str) and value.strip():
-                    texts.append(value.strip())
+        for nid, n in nodes.items():
+            ins = n.get("inputs") or {}
+            ctype = n.get("class_type") or ""
+            built = _custom_prompt_node(ctype, ins, "positive", nodes, {nid}, 0)
+            if built.strip():
+                texts.append(built.strip())
+            for key, value in ins.items():
+                if isinstance(value, str) and value.strip() and _prompt_input_kind(key, "positive"):
+                    chunk = (_json_prompt_text(value, "positive") if value.strip().startswith(("{", "["))
+                             else value.strip())
+                    if chunk:
+                        texts.append(chunk)
         if texts:
             result["positive"] = max(dict.fromkeys(texts), key=len)
             result["notes"].append("提示词取自工作流内最长文本字段（无采样链可追）")
@@ -1483,16 +2376,21 @@ def analyze_metadata(
             chunk_positive, chunk_key = val.strip(), key
             break
         text = ""
-        if val.lstrip().startswith("{"):
-            obj = _load_json(val)
-            if isinstance(obj, dict):
-                for field in ("positive", "prompt", "text", "caption"):
+        structured_json = False
+        if val.lstrip().startswith(("{", "[")):
+            obj = _json_arg(val)
+            if isinstance(obj, (dict, list)) and _is_structured_prompt_obj(obj):
+                text = val.strip()                   # bbox/布局/行表 JSON 原样作为提示词
+                structured_json = True
+            elif isinstance(obj, dict):
+                for field in ("positive", "prompt", "text", "caption", "positive_full",
+                              "positive_prompt", "description", "content"):
                     if isinstance(obj.get(field), str) and obj[field].strip():
                         text = obj[field].strip()
                         break
         else:
             text = _unescape_text(val).strip()
-        if len(text) >= 40 and not text.startswith(("{", "[")):
+        if len(text) >= 40 and (structured_json or not text.startswith(("{", "["))):
             chunk_positive, chunk_key = text, key
             break
 

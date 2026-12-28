@@ -1,6 +1,6 @@
 # AstrBot 采集适配器 1.1.0
 
-仅用于同机 AstrBot（`>=4.30.4,<5`）的 `aiocqhttp` 平台。通过 AstrBot 的本地插件安装方式加载本目录，不要用 Studio 的插件升级器。组件由 `main.py`、`bridge.py`、`_conf_schema.json`、`metadata.yaml` 和本说明组成；独立分发应附上项目 MIT 版权与许可。
+仅用于同机 AstrBot（`>=4.30.4,<5`）的 `aiocqhttp` 平台。通过 AstrBot 的本地插件安装方式加载本目录，不要用 Studio 的插件升级器。组件由 `main.py`、`bridge.py`、`_conf_schema.json`、`metadata.yaml` 和本说明组成；本组件为 Bridge Studio 项目原创并随仓库分发，遵循仓库根目录的 [CC BY-NC 4.0 许可](../../LICENSE)：独立分发时请保留署名 **LeafOwO**、来源仓库链接 `https://github.com/LeafOwO/BridgeStudio`、许可链接与修改说明；禁止商业使用。
 
 1. 在 Studio 采集箱设置允许群、专用端口和新配对密钥。适配器的 `allowed_groups`、`port`、`secret` 要与之匹配。默认群列表为空，不接收任何群。密钥不是 Studio 管理员令牌。
 2. `cache_root` 可留空，此时只接受内存和内嵌图片；如需本地缓存，选择专用、无链接的绝对目录，不要指定用户主目录。
