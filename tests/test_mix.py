@@ -214,6 +214,22 @@ class MixTests(unittest.TestCase):
             self.draw_send(batch)
         self.new_client.assert_not_called()
 
+    def test_catalog_selection_is_shared_only_within_preview(self):
+        def draw(body, *, directory_cache):
+            self.assertEqual((body['character'], body['scene']), ('traveler', 'woods'))
+            return dict(self.draw_item(body), selection={'scene': {'id': body['scene']}})
+
+        with patch.object(self.mix.prompt_sources, 'preview', side_effect=draw) as fn:
+            first = self.draw_preview(character='traveler', scene='woods')
+            self.draw_preview(character='traveler', scene='woods')
+            caches = [c.kwargs['directory_cache'] for c in fn.call_args_list]
+            self.assertIs(caches[0], caches[1])
+            self.assertIsNot(caches[0], caches[2])
+            self.assertEqual(first['jobs'][0]['sources']['prompt']['selection']['scene']['id'], 'woods')
+            with self.assertRaises(self.error):
+                self.draw_preview(source='pool', pool='demo', scene='woods')
+            self.assertEqual(fn.call_count, 4)
+
     def test_generated_no_style_without_intake(self):
         with patch.object(self.mix.prompt_sources, 'preview', side_effect=self.draw_item) as draw:
             batch = self.draw_preview(source='pool', pool='demo', no_style=True)

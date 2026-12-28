@@ -48,6 +48,63 @@ class Preview(unittest.TestCase):
             sources.preview({"source": "pool", "pool": "demo"})
         self.assertNotIn(str(data), str(err.exception))
 
+    def test_directory_projection_and_limits(self):
+        calls, replies = self.start_server()
+        replies["characters"] = (200, {"works": [{"id": "w", "zh": "山谷"}],
+            "characters": [{"tag": "hero", "work_id": "w", "zh": "旅人",
+                            "trigger": "private", "lora": "private"}]})
+        replies["outfit-library"] = (200, {"active": "coat", "categories": [{"id": "c", "zh": "日常"}],
+            "outfits": [{"id": "coat", "cat": "c", "level": 0}, {"id": "skip", "level": False},
+                        {"id": "missing"}, {"id": "other", "level": 2}]})
+        self.assertEqual(sources.directory({"kind": "characters"})["items"],
+                         [{"id": "hero", "label": "旅人", "group": "山谷"}])
+        self.assertEqual(sources.directory({"kind": "outfits"})["items"],
+                         [{"id": "coat", "label": "coat", "group": "日常", "active": True}])
+        for body in ({"kind": "url"}, {"kind": "scenes", "path": "/save"}, {"kind": []}):
+            with self.assertRaises(CliError):
+                sources.directory(body)
+        self.assertEqual(len(calls), 4)
+
+    def test_selected_role_scene_and_batch_cache(self):
+        calls, replies = self.start_server()
+        replies["characters"] = (200, {"characters": [{"tag": "hero", "trigger": "traveler, valley"}]})
+        replies["scenes"] = (200, {"scenes": [{"id": "valley", "level": 0}]})
+        replies["roll"] = (200, {"text": "a traveler", "state": {"n_canon": "valley"},
+                                 "report": {"real_level": 0, "role_full": ["traveler, valley"]}})
+        cache = {}
+        for seed in (0, 1):
+            result = sources.preview(dict(source="wardrobe", seed=seed, character="hero", scene="valley"),
+                                     directory_cache=cache)
+            self.assertEqual(result["selection"]["character"]["id"], "hero")
+            self.assertNotIn("_trigger", str(result))
+            payload = calls[-1][2]
+            self.assertTrue(payload["role_pick"])
+            self.assertEqual((payload["force_role"], payload["pick_pool_ids"]), ("hero", "valley"))
+        self.assertEqual(sum(path.endswith("/scenes") for _, path, _ in calls), 1)
+        self.assertEqual(sum(path.endswith("/characters") for _, path, _ in calls), 1)
+
+    def test_invalid_or_incompatible_selections_do_not_draw(self):
+        calls, replies = self.start_server()
+        replies["characters"] = (200, {"characters": [{"tag": "hero"}]})
+        replies["scenes"] = (200, {"scenes": [{"id": "other", "level": 2},
+                                               {"id": "empty", "level": 0, "no_role": True}]})
+        for extra in [dict(scene="unknown"), dict(scene="other"), dict(character="unknown"),
+                      dict(scene="empty", character="hero"), dict(character="hero", outfit="coat")]:
+            with self.assertRaises(CliError):
+                sources.preview(dict(source="wardrobe", **extra))
+        self.assertTrue(all(method == "GET" for method, _, _ in calls))
+
+    def test_unconfirmed_selection_fails(self):
+        calls, replies = self.start_server()
+        replies["characters"] = (200, {"characters": [{"tag": "hero", "trigger": "traveler"}]})
+        replies["scenes"] = (200, {"scenes": [{"id": "hill", "level": 0}]})
+        replies["roll"] = (200, {"text": "other", "state": {"n_canon": "valley"},
+                                 "report": {"real_level": 0, "role_full": ["other"]}})
+        for extra in (dict(scene="hill"), dict(character="hero")):
+            with self.assertRaises(CliError):
+                sources.preview(dict(source="wardrobe", **extra))
+
+
     def test_validation_before_network(self):
         with patch.object(sources, "ComfyClient") as client:
             for body in [None, {}, {"source": []}, {"source": "missing"}, {"source": "pool"},
@@ -62,7 +119,7 @@ class Preview(unittest.TestCase):
     def test_browser_guard(self):
         ctx = Mock()
         plugin.setup(ctx)
-        self.assertEqual(ctx.register_route.call_count, 2)
+        self.assertEqual(ctx.register_route.call_count, 3)
         for call in ctx.register_route.call_args_list:
             method, path, handler = call.args
             self.assertEqual(method, "POST")

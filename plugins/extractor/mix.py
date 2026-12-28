@@ -217,6 +217,10 @@ def _draw_prompts(options):
         raise CliError('bad_param', '抽词种子应为 0 到 9007199254740991 的整数。')
     if source == 'wardrobe' and options.get('pool'):
         raise CliError('bad_param', '衣橱抽取不使用本地池。')
+    selectors = {k: options[k] for k in ('character', 'scene') if k in options}
+    if source != 'wardrobe' and selectors:
+        raise CliError('bad_param', '角色和场景仅限衣橱来源。')
+    directory_cache = {}
     draws, seen = [], set()
     # 限制重复抽取成本，特别是需要两次 HTTP 请求的衣橱。
     deadline = time.monotonic() + 25
@@ -226,7 +230,10 @@ def _draw_prompts(options):
         request = dict(source=source, seed=(int(seed) + attempt) % (prompt_sources.MAX_SEED + 1))
         if source == 'pool':
             request['pool'] = options.get('pool')
-        item = prompt_sources.preview(request)
+        if selectors:
+            item = prompt_sources.preview({**request, **selectors}, directory_cache=directory_cache)
+        else:
+            item = prompt_sources.preview(request)
         key = _LORA.sub('', item['text']).strip(' ,，\n')
         if options.get('unique', True) and key in seen:
             continue
@@ -261,7 +268,8 @@ def _compose_draws(options, draws, prepared_jobs=None):
         if prepared_jobs is not None:
             prepared_jobs.append(prepared)
         origin = dict(source=item['source'], seed=item['seed'], library=options.get('pool') or '',
-                      summary=item['summary'], version=item.get('version'), real_level=item.get('real_level'))
+                      summary=item['summary'], version=item.get('version'), real_level=item.get('real_level'),
+                      selection=item.get('selection', {}))
         style = _origin(data, options, 'style') if styles else {'models': [], 'source': '工作流默认'}
         jobs.append(dict(scope=scope, prompt_asset=None, style_asset=sid, sources=dict(prompt=origin, style=style),
                          positive=params[spec['prompt_slot']], params=params, graph_hash=_digest(prepared['graph'])))
@@ -413,7 +421,7 @@ def register(ctx):
         draws = target = None
         if generated:
             allowed = {'workflow', 'source', 'pool', 'count', 'seed', 'style_library', 'style_tag',
-                       'unique', 'include_style_text', 'no_style'}
+                       'unique', 'include_style_text', 'no_style', 'character', 'scene'}
             if (options.keys() - allowed or
                     any(type(options.get(k, False)) is not bool for k in ('unique', 'include_style_text', 'no_style')) or
                     any(not isinstance(options.get(k, ''), str) or len(options.get(k, '')) > 512

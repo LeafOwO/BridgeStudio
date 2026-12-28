@@ -41,7 +41,7 @@ function bindMix() {
     }
     if(job.positive){
       const origin=job.sources?.prompt||{};
-      box.appendChild(el('div',{class:'hint',text:[origin.version&&('V'+origin.version),origin.summary].filter(Boolean).join(' · ')}));
+      box.appendChild(el('div',{class:'hint',text:[origin.version&&('V'+origin.version),origin.selection?.character?.label,origin.selection?.scene?.label,origin.summary].filter(Boolean).join(' · ')}));
       appendDraft(box,job.positive);
     }
     if (job.sources) {
@@ -118,6 +118,8 @@ function bindMix() {
     if(generated&&!defaultStyle.parentNode){style.prepend(defaultStyle);style.selectedIndex=0;}
     if(!generated&&defaultStyle.parentNode)defaultStyle.remove();
     $('#mixIndex').hidden=generated;
+    $('#wardSelectors').hidden=provider.value!=='wardrobe';
+    for(const b of form.querySelectorAll('#wardSelectors button'))b.disabled=drawing||sending||loading;
     $('#mixPoolRow').hidden=!local;
     $('#mixStyleFields').hidden=generated&&style.selectedIndex===0;
     $('#mixUniqueLabel').textContent=generated?'抽取正文不重复':'本批组合不重复';
@@ -126,7 +128,7 @@ function bindMix() {
     single.disabled=loading||drawing||sending||missing;
     preview.disabled=single.disabled||!wf.value||(!generated&&!indexReady);
     $('#mixHelp').textContent=provider.value==='wardrobe'
-      ?'仅本机衣橱 V6。抽取时访问当前实例，请求 SFW，关闭自动选角与场景。请核对正文。'
+      ?'访问本机衣橱 V6，仅请求 SFW。未选角色或场景时不自动指定。'
       :local?(missing?'没有可用的本地池，请检查提示词插件和池配置。':'本机抽取。批量从指定种子逐次递增，跳过重复项。')
       :indexReady?'从统一资源库选择提示词和画风，预览无需连接 ComfyUI。':'统一资源库不可用，可切换至本地池或衣橱。';
   }
@@ -139,10 +141,74 @@ function bindMix() {
   form.onchange=form.oninput;
   dialog.onclose=()=>{if(!sending){session++;reset();}};
   const promptApi=(name,body)=>window.BridgeSDK.api('/api/prompt/v1/'+name,{method:'POST',body:JSON.stringify(body)});
+  const directory=$('#wardDirectory'), search=$('#wardSearch'), group=$('#wardGroup');
+  const list=$('#wardList'), count=$('#wardCount'), back=$('#wardBack'), next=$('#wardNext');
+  const labels={characters:'角色',scenes:'场景',outfits:'服装'};
+  const selected={}, pageSize=24;
+  let category='', rows=[], page=0, revision=0;
+  function selectionChanged(){
+    for(const kind of ['characters','scenes']){
+      const item=selected[kind], field=$('#ward-'+kind);
+      field.textContent=item?item.label:'选择'+labels[kind];
+      field.title=item?[item.label,item.group,item.id].join(' · '):field.textContent;
+      $('#clear-'+kind).hidden=!item;
+    }
+    reset();
+  }
+  function renderDirectory(){
+    const query=search.value.trim().toLowerCase();
+    const matches=rows.filter(x=>(!group.value||x.group===group.value)&&
+      [x.label,x.group,x.id].join(' ').toLowerCase().includes(query));
+    const pages=Math.ceil(matches.length/pageSize);
+    page=Math.min(page,Math.max(0,pages-1));
+    count.textContent=matches.length?matches.length+' 项 · '+(page+1)+' / '+pages:'没有匹配项';
+    back.disabled=!page;next.disabled=page+1>=pages;
+    list.replaceChildren();
+    for(const x of matches.slice(page*pageSize,(page+1)*pageSize)){
+      const readOnly=category==='outfits';
+      const card=el(readOnly?'div':'button',{class:'ward-card',title:x.id},
+        el('strong',{text:(x.active?'当前启用 · ':'')+x.label}),
+        el('span',{text:[x.group,x.no_role&&'不保留角色'].filter(Boolean).join(' · ')||x.id}));
+      if(!readOnly){
+        card.type='button';card.setAttribute('aria-pressed',String(selected[category]?.id===x.id));
+        card.onclick=()=>{selected[category]=x;selectionChanged();directory.close();};
+      }
+      list.appendChild(card);
+    }
+    list.scrollTop=0;
+  }
+  async function loadDirectory(kind){
+    const id=++revision;
+    category=kind;rows=[];page=0;search.value='';group.replaceChildren(new Option('全部分组',''));
+    $('#wardTitle').textContent=labels[kind]+'目录';
+    $('#wardHint').textContent=kind==='outfits'?'仅展示 0 级服装。启用状态由衣橱管理，此处不会修改全局设置。':
+      kind==='characters'?'按名称、标签或作品检索。选择后用于本轮单抽及批量搭配。':'仅列出 0 级场景。选择后用于本轮单抽及批量搭配。';
+    list.replaceChildren();count.textContent='正在读取本机衣橱…';
+    search.disabled=group.disabled=back.disabled=next.disabled=true;
+    if(!directory.open)directory.showModal();
+    try{
+      const data=await promptApi('directory',{kind});
+      if(id!==revision||!directory.open)return;
+      rows=data.items;
+      const groups=[...new Set(rows.map(x=>x.group).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
+      for(const name of groups)group.add(new Option(name,name));
+      search.disabled=group.disabled=false;renderDirectory();search.focus();
+    }catch(err){if(id===revision)count.textContent=err.message;}
+  }
+  directory.onclose=()=>{revision++;rows=[];list.replaceChildren();group.replaceChildren();search.value='';};
+  for(const kind of Object.keys(labels)){
+    $('#ward-'+kind).onclick=()=>loadDirectory(kind);
+    if(kind!=='outfits')$('#clear-'+kind).onclick=()=>{delete selected[kind];selectionChanged();};
+  }
+  search.oninput=group.onchange=()=>{page=0;renderDirectory();};
+  back.onclick=()=>{page--;renderDirectory();};
+  next.onclick=()=>{page++;renderDirectory();};
+  $('#wardRefresh').onclick=()=>loadDirectory(category);
+
   open.onclick=async()=>{
     if(sending){dialog.showModal();return;}
     const current=++session;
-    reset();dialog.showModal();loadBatches();
+    delete selected.characters;delete selected.scenes;selectionChanged();dialog.showModal();loadBatches();
     wf.replaceChildren();style.replaceChildren();pool.replaceChildren();$('#mixPrompt').replaceChildren();
     for(const w of S.workflows)wf.add(new Option(w.name||w.id,w.id,false,w.id===S.wfId));
     loading=true;indexReady=false;busy(false);
@@ -170,6 +236,10 @@ function bindMix() {
     }
     const source={source:provider.value};
     if(provider.value==='pool')source.pool=pool.value;
+    if(provider.value==='wardrobe'){
+      if(selected.characters)source.character=selected.characters.id;
+      if(selected.scenes)source.scene=selected.scenes.id;
+    }
     busy(true);msg.textContent='正在抽取，请稍候…';
     try{
       if(onlyText){
@@ -200,7 +270,7 @@ function bindMix() {
   form.onsubmit=e=>{e.preventDefault();if(!preview.disabled)return draw(false);};
   submit.onclick=async()=>{
     if(!ticket||sending)return;
-    sending=true;single.disabled=true;submit.disabled=true;preview.disabled=true;const ref=ticket;ticket=null;
+    sending=true;sync();single.disabled=true;submit.disabled=true;preview.disabled=true;const ref=ticket;ticket=null;
     for(const field of form.querySelectorAll('input,select'))field.disabled=true;
     msg.textContent='正在预检和提交，请勿重复操作…';
     try{

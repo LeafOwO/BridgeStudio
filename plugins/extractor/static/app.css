@@ -275,3 +275,32 @@ ul{list-style:none;margin:0;padding:0}
   .mix-workbench>form,.mix-workbench>section{padding:12px}
 }
 #mixBox .btn-primary:hover{background:linear-gradient(135deg,#99c6ff,#bca4ff)}
+#wardSelectors{display:grid;gap:7px}
+#wardSelectors>div{display:flex;gap:6px;min-width:0}
+#wardSelectors>div .btn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#wardSelectors>div .btn+button{width:auto;flex:none;font-size:12px;color:var(--dim)}
+#wardDirectory{width:min(900px,94vw);max-width:none;max-height:92vh;background:#171b24;border:1px solid var(--line);color:var(--fg);border-radius:16px;padding:18px}
+#wardDirectory::backdrop{background:#070a11c9}
+#wardDirectory[open]{display:flex;flex-direction:column;gap:12px}
+#wardDirectory h2,#wardCount{margin-right:auto}
+.ward-tools{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto;gap:8px}
+.ward-tools input,.ward-tools select{width:100%;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px}
+#wardList{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:9px;max-height:56vh;overflow:auto;overscroll-behavior:contain}
+.ward-card{display:grid;align-content:center;gap:5px;text-align:left;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;min-height:80px}
+.ward-card span{font-size:12px;color:#acbcd5}
+button.ward-card{cursor:pointer}
+button.ward-card:hover,button.ward-card[aria-pressed=true]{border-color:var(--accent);background:#22364f}
+@media(max-width:600px){
+  #wardDirectory{padding:12px}
+  #wardList{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ward-tools{grid-template-columns:minmax(0,1fr) auto}
+  .ward-tools input{grid-column:1/-1}
+  #wardCount{font-size:12px}
+}
+@media(min-width:961px){
+  #mixForm label{margin:7px 0}
+  #mixForm select,#mixForm input:not([type=checkbox]){min-height:36px;margin-top:4px;padding:6px}
+  #mixForm .btn{min-height:36px;padding:7px 10px}
+  #mixForm .mix-section{margin-top:12px;padding-top:10px}
+  #mixForm .hint{line-height:1.45}
+}

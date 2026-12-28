@@ -19,6 +19,7 @@ def setup(ctx):
 
     register("sources", lambda body: prompt_sources.catalog())
     register("preview", prompt_sources.preview)
+    register("directory", prompt_sources.directory)
 
     add = ctx.register_capability
 

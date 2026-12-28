@@ -114,6 +114,11 @@
         <label>提示词标签<input id="mixPt" placeholder="不限"></label>
       </div>
       <label id="mixPoolRow" hidden>本地池<select id="mixPool"></select></label>
+      <div id="wardSelectors" hidden>
+        <div><button id="ward-characters" class="btn" type="button">选择角色</button><button id="clear-characters" class="btn" type="button" hidden>清除角色</button></div>
+        <div><button id="ward-scenes" class="btn" type="button">选择场景</button><button id="clear-scenes" class="btn" type="button" hidden>清除场景</button></div>
+        <button id="ward-outfits" class="btn" type="button">浏览服装 · 只读</button>
+      </div>
       <p class="hint" id="mixHelp"></p>
       <label>组合种子<input id="mixSeed" placeholder="留空自动生成"></label>
       <button id="mixSingle" type="button" class="btn" hidden>仅抽一条提示词</button>
@@ -145,6 +150,17 @@
       <div id="mixHistory"></div>
     </section>
   </div>
+</dialog>
+<dialog id="wardDirectory" aria-labelledby="wardTitle">
+  <form method="dialog" class="rowline"><h2 id="wardTitle">衣橱目录</h2><button class="btn">关闭</button></form>
+  <p id="wardHint" class="hint"></p>
+  <div class="ward-tools">
+    <input id="wardSearch" type="search" placeholder="搜索名称、分组或标签" aria-label="搜索衣橱">
+    <select id="wardGroup" aria-label="分组"></select>
+    <button id="wardRefresh" class="btn">刷新</button>
+  </div>
+  <div id="wardList"></div>
+  <div class="rowline"><span id="wardCount" role="status"></span><button id="wardBack" class="btn">上一页</button><button id="wardNext" class="btn">下一页</button></div>
 </dialog>
 <div id="drawerMask" class="drawer-mask" hidden></div>
 
