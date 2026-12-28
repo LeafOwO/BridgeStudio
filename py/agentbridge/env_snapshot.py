@@ -627,6 +627,14 @@ def restore_snapshot(snapshot_id, *, confirm=False, facade=None, handle=None) ->
     sid = _validate_sid(snapshot_id)
     snap = get_snapshot(sid)
     cfg = config.load()
+    active_instance = str(cfg.get("active_instance") or "default")
+    snap_instance = str(snap.get("instance_id") or "default")
+    if snap_instance != active_instance:
+        raise CliError(
+            "instance_mismatch",
+            f"快照属于实例 {snap_instance}，与当前实例 {active_instance} 不一致，拒绝恢复。",
+            hint="先切换到对应实例（顶栏实例下拉或设置页），再恢复该快照。",
+        )
     probe = env_ops.probe_comfy(cfg, timeout=1.5)
     if probe.get("online"):
         raise CliError(

@@ -393,15 +393,14 @@
     } catch (e) { localAdmin = false; }
     if (localAdmin) {
       loadInstances();
-      loadSlots();
       loadDrops();
+      bindDrops();
       bindInstanceForm();
       loadGitMirror();
       bindGitMirror();
       loadHealthCard();
     }
     loadSlots();
-    bindDrops();
     loopBackground();
     var refreshBtn = el('refreshQueue');
     if (refreshBtn) refreshBtn.addEventListener('click', refreshBackground);

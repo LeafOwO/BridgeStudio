@@ -344,6 +344,11 @@ def rollback_local(plugin_id: str, *, confirm: bool = False) -> dict:
     target = _plugins_root() / plugin_id
     if not target.exists():
         raise CliError("not_found", f"当前插件目录不存在：{plugin_id}")
+    from .plugins import _check_tree_no_links
+    if not _within(os.path.realpath(str(_plugins_root())), target):
+        raise _bad("插件目录越界")
+    _check_tree_no_links(target)
+    _check_tree_no_links(backup_real)
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
     current_backup = _state_root() / "plugin_backups" / plugin_id / f"{stamp}-rollback-{uuid.uuid4().hex[:4]}"
     current_backup.parent.mkdir(parents=True, exist_ok=True)

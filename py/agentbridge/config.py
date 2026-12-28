@@ -392,6 +392,30 @@ def _finalize(new_cfg: dict, before: dict | None) -> dict:
             current = next(i for i in insts if i["id"] == active)
             for key in INSTANCE_FIELDS:
                 cfg[key] = copy.deepcopy(current.get(key))
+    else:
+        # 首次写盘（无旧文件）：把调用方设置的顶层旧字段同步进当前实例，
+        # 避免 data 含旧 instances 列表时顶层修改被静默丢弃。
+        target = next((i for i in insts if i["id"] == active), None)
+        if target is not None:
+            for key in INSTANCE_FIELDS:
+                if key not in cfg:
+                    continue
+                if key == "extra_model_dirs":
+                    val = cfg.get(key)
+                    if isinstance(val, (list, tuple)):
+                        target[key] = [str(x) for x in val if isinstance(x, str) and str(x).strip()]
+                elif key == "ssh":
+                    if isinstance(cfg.get(key), dict):
+                        target[key] = copy.deepcopy(cfg.get(key))
+                elif key == "remote":
+                    if type(cfg.get(key)) is bool:
+                        target[key] = cfg.get(key)
+                elif key == "comfy_url":
+                    val = cfg.get(key)
+                    if isinstance(val, str) and val.strip():
+                        target[key] = val
+                elif isinstance(cfg.get(key), str):
+                    target[key] = cfg.get(key)
     cfg["instances"] = insts
     cfg["active_instance"] = active
     _normalize_instances(cfg)

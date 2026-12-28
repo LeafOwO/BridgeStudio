@@ -20,7 +20,7 @@ for _key in list(os.environ):
 os.environ.update(AGENT_BRIDGE_HOME=str(HOME), AGENT_BRIDGE_ROOT=str(ROOT))
 (HOME / "config.json").write_text("{}", encoding="utf-8")
 
-from agentbridge import config, instances, remote  # noqa: E402
+from agentbridge import config, env_snapshot, instances, remote  # noqa: E402
 from agentbridge.output import CliError  # noqa: E402
 
 
@@ -101,6 +101,27 @@ class InstanceTests(unittest.TestCase):
         self.assertTrue(res["dirs"][0]["read_only"])
         with self.assertRaises(CliError):
             instances.set_shared_model_dirs("not-a-list")
+
+    def test_save_syncs_top_level_fields_when_no_old_file(self):
+        cfg_path = HOME / "config.json"
+        cfg_path.unlink()
+        config.reset_cache()
+        data = {"instances": [{"id": "default", "name": "默认实例", "comfy_url": "http://127.0.0.1:8188"}],
+                "active_instance": "default", "comfy_dir": str(HOME / "saved-comfy")}
+        config.save(data)
+        loaded = config.load()
+        self.assertEqual(loaded["comfy_dir"], str(HOME / "saved-comfy"))
+        self.assertEqual(instances.get_instance("default")["comfy_dir"], str(HOME / "saved-comfy"))
+
+    def test_snapshot_restore_rejects_cross_instance(self):
+        config.update(lambda c: c.__setitem__("comfy_dir", str(HOME / "comfy-inst")))
+        config.update(lambda c: c.__setitem__("comfy_url", "http://127.0.0.1:1"))
+        snap = {"id": "snap-cross-1", "instance_id": "other", "created_at": 1}
+        folder = config.state_dir("env_snapshots")
+        (folder / "snap-cross-1.json").write_text(json.dumps(snap), encoding="utf-8")
+        with self.assertRaises(CliError) as ctx:
+            env_snapshot.restore_snapshot("snap-cross-1", confirm=True)
+        self.assertEqual(ctx.exception.code, "instance_mismatch")
 
     def test_instance_validation_rejects_bad_values(self):
         for payload in (
