@@ -593,7 +593,7 @@ def framework_action(payload: dict | None = None) -> dict:
 # 反向推送（框架 → 节点）：LoraManager 那种「面板里点一下，工作流里的节点就变」
 # --------------------------------------------------------------------------- #
 
-NODE_VERSION = "3.6"
+NODE_VERSION = "3.7"
 WS_PUSH_EVENT = "image_meta_inspector.push"
 
 # 别名 → 面板字段。框架（intake）和自己的 CLI 都能直接丢过来。
