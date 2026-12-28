@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -23,7 +24,7 @@ for _key in list(os.environ):
 os.environ.update(AGENT_BRIDGE_HOME=str(HOME), AGENT_BRIDGE_ROOT=str(ROOT))
 (HOME / "config.json").write_text("{}", encoding="utf-8")
 
-from agentbridge import config, downloads, tasks  # noqa: E402
+from agentbridge import config, downloads, instances, tasks  # noqa: E402
 from agentbridge.output import CliError  # noqa: E402
 
 
@@ -44,6 +45,17 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/slowheaders") and getattr(srv, "header_delay", 0):
             time.sleep(srv.header_delay)
         data = srv.payload
+        if self.path in ("/short", "/partial", "/empty"):
+            self.send_response(206 if self.path == "/partial" else 200)
+            if self.path == "/partial":
+                self.send_header("Content-Range", f"bytes 0-9/{len(data)}")
+            length = {"/empty": 0, "/partial": 10, "/short": len(data)}[self.path]
+            self.send_header("Content-Length", str(length))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(data[:min(10, length)])
+            self.close_connection = True
+            return
         rng = self.headers.get("Range")
         start = 0
         if rng and rng.startswith("bytes="):
@@ -108,6 +120,100 @@ class DownloadTests(unittest.TestCase):
 
     def _url(self):
         return f"http://127.0.0.1:{self.port}/file"
+
+    def test_short_empty_and_partial_responses_never_publish(self):
+        for kind in ("short", "partial", "empty"):
+            with self.subTest(kind=kind):
+                name = f"{kind}.bin"
+                job = downloads.enqueue(f"http://127.0.0.1:{self.port}/{kind}", self.allowed, name)
+                result = downloads.wait(job["id"])
+                self.assertEqual(result["status"], "failed", result)
+                self.assertIn(result["error_code"], ("incomplete", "bad_range"))
+                self.assertFalse((self.allowed / name).exists())
+
+    def test_cancel_during_checksum_does_not_publish(self):
+        expected = hashlib.sha256(self.server.payload).hexdigest()
+        started = threading.Event()
+        release = threading.Event()
+        real = hashlib.sha256()
+
+        class DelayedHash:
+            def update(self, chunk):
+                started.set()
+                release.wait(5)
+                real.update(chunk)
+
+            def hexdigest(self):
+                return real.hexdigest()
+
+        with patch.object(downloads.hashlib, "sha256", return_value=DelayedHash()):
+            job = downloads.enqueue(self._url(), self.allowed, "cancel-hash.bin", expected_sha256=expected)
+            self.assertTrue(started.wait(5))
+            worker = threading.Thread(target=downloads.cancel, args=(job["id"],))
+            worker.start()
+            try:
+                self.assertEqual(downloads.wait(job["id"], 2)["status"], "cancelled")
+            finally:
+                release.set()
+                worker.join(5)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(downloads.get_download(job["id"])["status"], "cancelled")
+        self.assertFalse((self.allowed / "cancel-hash.bin").exists())
+        self.assertFalse((self.allowed / "cancel-hash.bin.part").exists())
+
+    def test_archive_waits_for_download_and_reused_id_starts_clean(self):
+        spec = {"id": "archive", "name": "Archive", "comfy_url": "http://127.0.0.1:18189"}
+        instances.add_instance(spec)
+        instances.switch_instance("archive")
+        self.server.header_delay = 0.5
+        job = downloads.enqueue(f"http://127.0.0.1:{self.port}/slowheaders", self.allowed, "archive.bin")
+        try:
+            with self.assertRaises(CliError) as caught:
+                instances.delete_instance("archive", confirm=True)
+            self.assertEqual(caught.exception.code, "download_busy")
+            self.assertEqual(downloads.wait(job["id"])["status"], "done")
+            self.assertTrue(instances.delete_instance("archive", confirm=True)["archived_state"])
+            instances.add_instance(spec)
+            instances.switch_instance("archive")
+            self.assertEqual(downloads.list_downloads(), [])
+        finally:
+            instances.switch_instance("default")
+
+    def test_same_target_reserved_until_worker_finishes(self):
+        self.server.header_delay = 0.35
+        url = f"http://127.0.0.1:{self.port}/slowheaders"
+        job = downloads.enqueue(url, self.allowed, "reserved.bin")
+        try:
+            with self.assertRaises(CliError) as ctx:
+                downloads.enqueue(self._url(), self.allowed, "reserved.bin")
+            self.assertEqual(ctx.exception.code, "download_busy")
+        finally:
+            downloads.wait(job["id"])
+
+    def test_instance_switch_keeps_inflight_jobs_in_original_queue(self):
+        self.server.header_delay = 0.4
+        path = config.state_dir("downloads") / "jobs.json"
+        instances.add_instance({"id": "second", "name": "Second", "comfy_url": "http://127.0.0.1:18188"})
+        first = downloads.enqueue(f"http://127.0.0.1:{self.port}/slowheaders", self.allowed, "first.bin")
+        instances.switch_instance("second")
+        try:
+            other = config.state_dir("downloads") / "jobs.json"
+            second = downloads.enqueue(self._url(), self.allowed, "second.bin")
+            self.assertEqual(downloads.wait(second["id"])["status"], "done")
+            self.assertIsNone(downloads.get_download(first["id"]))
+            self.assertEqual([j["id"] for j in downloads.list_downloads()], [second["id"]])
+            with self.assertRaises(CliError):
+                downloads.cancel(first["id"])
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline and not (self.allowed / "first.bin").exists():
+                time.sleep(0.05)
+            self.assertTrue((self.allowed / "first.bin").exists())
+        finally:
+            instances.switch_instance("default")
+            downloads.wait(first["id"])
+        self.assertIsNone(downloads.get_download(second["id"]))
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["jobs"][-1]["status"], "done")
+        self.assertEqual([j["id"] for j in json.loads(other.read_text(encoding="utf-8"))["jobs"]], [second["id"]])
 
     def test_download_with_sha256_and_atomic_rename(self):
         payload = self.server.payload

@@ -231,6 +231,12 @@ def delete_instance(instance_id: str, *, confirm: bool = False) -> dict:
         raise _bad("bad_param", "删除实例需要 confirm: true")
     if not isinstance(instance_id, str) or not _ID_RE.match(instance_id):
         raise _bad("bad_param", "实例 id 不合法")
+    from . import downloads
+    with downloads.retiring_instance(instance_id):
+        return _archive_instance(instance_id)
+
+
+def _archive_instance(instance_id: str) -> dict:
     state_path = None
     def mutate(cfg):
         insts = cfg.get("instances") if isinstance(cfg.get("instances"), list) else []
