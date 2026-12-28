@@ -165,7 +165,9 @@ class LoraHubFilesTests(unittest.TestCase):
     def test_rehash_same_size_before_publication(self):
         uploads, token, sha = self._finished()
         part, = uploads.root.glob("*.part")
+        stamp = part.stat()
         part.write_bytes(self.data[:-1] + b"x")
+        os.utime(part, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
         with self.assertRaises(CliError) as error:
             uploads.install(token, sha, "", lambda: None)
         self.assertEqual(error.exception.code, "stale")

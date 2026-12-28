@@ -187,10 +187,6 @@ def _part(item):
     return info
 
 
-def _stat_stamp(info) -> str:
-    return f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
-
-
 def _pairs_hook(pairs):
     obj = {}
     for key, value in pairs:
@@ -507,8 +503,6 @@ class Uploads:
             self._guard(item)
             item["sha"] = result["id"]
             item["finished"] = True
-            # install 阶段先核对文件身份+时间戳；未变化时不再对 4GB 暂存文件二次全量哈希。
-            item["finished_stamp"] = _stat_stamp(_part(item))
             return {"id": result["id"], "sha": result["id"], "size": result["size"]}
 
     def install(self, upload: str, sha: str, folder: str, check: _CHECK | None) -> dict:
@@ -526,13 +520,10 @@ class Uploads:
             rel = _safe_rel(PurePosixPath(folder, item["name"]).as_posix(), "rel")
             destination = self.root / rel
             _check_existing_components(destination)
-            # Same identity/size/mtime/ctime as finish() → content unchanged, reuse receipt.
-            # Anything else (same-size tamper, replaced inode) falls back to full re-hash.
+            # Windows can report the same timestamps after a same-size rewrite.
+            # Check the actual staged bytes again before publishing the verified model.
             before = _part(item)
-            if _stat_stamp(before) == item.get("finished_stamp"):
-                verified = {"id": item["sha"], "size": item["size"]}
-            else:
-                verified = _inspect_path(item["path"], lambda: self._guard(item, check), part=item)
+            verified = _inspect_path(item["path"], lambda: self._guard(item, check), part=item)
             if verified["id"] != item["sha"] or verified["size"] != item["size"]:
                 _fail("stale", "暂存内容已变更，请重新上传")
             try:
