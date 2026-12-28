@@ -862,6 +862,12 @@ function createRuntime() {
       setStatus(node, `正在上传另一张图片，${source}已忽略`, "");
       return;
     }
+    // A pending upload belongs to this graph and selection, not just a reusable node id.
+    const graph = app.graph;
+    const workflow = app.workflowManager?.activeWorkflow;
+    const original = widget.value;
+    const current = () => graph === app.graph && workflow === app.workflowManager?.activeWorkflow &&
+      graphNodes().includes(node) && getWidget(node, 'image') === widget && widget.value === original;
     node.isUploading = true;
     setStatus(node, `正在上传${source}图片…`, "");
     try {
@@ -871,6 +877,7 @@ function createRuntime() {
       const res = await api.fetchApi("/upload/image", { method: "POST", body });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json().catch(() => ({}));
+      if (!current()) return;
       if (!data?.name) throw new Error("上传响应缺少文件名");
       const path = data.subfolder ? `${data.subfolder}/${data.name}` : data.name;
       const values = widget.options?.values;
@@ -884,13 +891,13 @@ function createRuntime() {
       }
       try {
         node.onWidgetChanged?.(widget.name, path, old, widget);
-        app.workflowManager?.activeWorkflow?.changeTracker?.captureCanvasState?.();
+        if (app.workflowManager?.activeWorkflow === workflow) workflow?.changeTracker?.captureCanvasState?.();
       } catch (e) {
         /* 记录工作流改动失败不影响解析 */
       }
       setStatus(node, `已${source}图片：${data.name}`, "ok");
     } catch (e) {
-      setStatus(node, `${source}图片失败：${e?.message || e}`, "err");
+      if (current()) setStatus(node, `${source}图片失败：${e?.message || e}`, "err");
     } finally {
       node.isUploading = false;
     }

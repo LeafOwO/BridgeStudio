@@ -238,6 +238,29 @@ test('handlePaste yields to editable inputs containing text and ignores SVG imag
   assert.equal(uploads.length, 1);
 });
 
+test('a late image upload never overwrites a newer selection or a replaced graph', async () => {
+  for (const action of ['selection', 'graph', 'widget']) {
+    const node = makeNode('1');
+    const {runtime, app, api} = loadRuntime({nodes: [node]});
+    app.canvas.current_node = node;
+    let finish, captures = 0;
+    app.workflowManager.activeWorkflow = {changeTracker: {captureCanvasState() { captures++; }}};
+    api.fetchApi = () => new Promise(resolve => { finish = resolve; });
+    runtime.handlePaste({...fileEntry({name: 'old.png', type: 'image/png'}), preventDefault() {}});
+    assert.equal(node.isUploading, true);
+    if (action === 'selection') node.widget.value = 'new.png';
+    if (action === 'graph') app.graph = {_nodes: [makeNode('1')]};
+    if (action === 'widget') node.widgets = [makeNode('2').widget];
+    finish({ok: true, json: async () => ({name: 'old.png'})});
+    await flush();
+    assert.equal(node.widget.value, action === 'selection' ? 'new.png' : '', action);
+    assert.deepEqual(node.widget.options.values, []);
+    assert.equal(node.__calls.length, 0);
+    assert.equal(captures, 0);
+    assert.equal(node.isUploading, false);
+  }
+});
+
 test('node drop handler accepts bitmap files and rejects SVG', async () => {
   const node = makeNode('1');
   const {runtime, uploads} = loadRuntime({nodes: [node]});
