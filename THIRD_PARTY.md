@@ -32,6 +32,8 @@ Python 包的许可路径相对 `runtime/packages` 下各包的 `.dist-info` 目
 
 ## 创作中心与出图参数功能设计参考
 
+多采样器参数切换与图库双图查看的交互参考了 [L.Y_Comfyui_Launcher 工作台](https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/presentation/screens/comfyui_workbench) 的操作方式。
+
 创作助手的本地图鉴检索、思考强度选择与问答卡参考了 [L.Y_Comfyui_Launcher 中的 Penna](https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/penna) 的交互思路。Bridge Studio 独立实现，未复制上游提示词模板或标签数据。
 
 LoRA 触发词联动、工作流草稿和模型组件选择参考了 [L.Y_Comfyui_Launcher 的工作台交互](https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/presentation/screens/comfyui_workbench)，由 Bridge Studio 独立实现。

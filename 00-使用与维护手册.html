@@ -94,6 +94,7 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 </ul>
 <p>例如同一张图既是“构图参考”又是“材质参考”，先确认已有资源记录，再核对两处集合引用。兼容导出失败时先检查统一库，别把整张图重交一遍。细节见<a href="#intake">画风档案库</a>与<a href="#view">查看器</a>。</p>
 <h3 id="use-4">整理图库与找回误操作</h3>
+<p>勾选两张图片并打开「双图对比」。擦除模式可拖动分割线，也可点「跟随鼠标」，再点「锁定位置」暂停跟随。并排模式中，在各自画面上滚轮缩放、拖动平移，互不影响。点 A 或 B 可单独查看，切换布局或交换图片会重置缩放。</p>
 <p>先选目录，再加筛选条件。没有结果时先清空搜索、标签和媒体类型，再检查文件是否被移入回收站。补录参数前先看原始值：勾选字段再保存是手工覆盖，勾选后留空可能清空该值；取消勾选并保存可恢复自动值。</p>
 <p>批量标签有追加、移除和替换三种模式。只加一个标签时用追加，替换会改变原有集合。先选两张副本看结果，再扩大选择。误回收时进入“回收站”，确认原位置和选中数量，选择“恢复所选”。如果原路径已占用，先留好两份文件，按提示解决冲突。回收站不是备份，程序卸载器也不负责恢复媒体。</p>
 <p>在图库打开作品详情后可使用快捷键：默认小键盘 ←/→ 切换上一张/下一张，小键盘 ↑/↓ 放大/缩小，Delete 将当前作品移入回收站（会先在弹层内二次确认，按回车确认、Esc 取消）。收藏/取消收藏、适应窗口和关闭查看器默认不绑定按键，可点右上角齿轮进入「设置 → 图库快捷键」录制或清除，也可恢复默认；没有小键盘的笔记本可把翻页/缩放录制到方向键、<code>+</code>/<code>-</code>/<code>0</code> 等未占用按键（浏览器/系统保留键会被拒绝）。快捷键只保存在当前浏览器。扩展坞或输入框获得焦点时不会触发图库快捷键。</p>
@@ -126,6 +127,7 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 </ol>
 <p>点「同步触发词」或「同步本组」可重新读取元数据。支持 LoraManager、同名 <code>.metadata.json</code>、<code>.civitai.info</code>、<code>.json</code> 文件，以及 LoRA 中心已按 SHA-256 匹配的 Civitai 来源。没有元数据时可手动编辑。存在同名模型时请使用完整相对路径。单条最多保留 128 个词，每个词不超过 256 字符。</p>
 <h3 id="use-9">工作流草稿和模型组件</h3>
+<p>新导入的工作流如有多个可调采样器，生成参数会按上游到下游显示 K1、K2 等按钮与节点编号。切换按钮只改变正在编辑的参数组，所有组的改动随本次任务一起提交。高级采样器使用 <code>noise_seed</code>。已连线的参数不直接覆盖，多个潜空间尺寸按节点分组。不能离线确定的分支可能同时列出，请按实际连线核对。既有登记保持原映射，想试用新推断可改名导入副本。</p>
 <p>本机管理员可在正文下方勾选「记住本工作流草稿」，等提示「草稿已保存」后刷新。每个工作流独立保存正反向、各段文字、参数、变体、LoRA 栈、逐词开关和模型组件。参考图只保存相对引用，绝对路径和图片内容不写入。默认仅在本页保留。存档位于数据目录的 <code>.state/studio/drafts.sqlite3</code>，含私人提示词，请勿公开。单个草稿上限 512 KiB。</p>
 <p>「清除存档」关闭记忆并保留当前编辑。「恢复工作流默认」重置当前编辑，开启记忆时会保存重置后的状态。工作流图或字段发生变化时，旧草稿暂停恢复。点「恢复兼容字段」可取回提示词与仍适用的普通字段，核对后再勾选记忆。多窗口保存冲突时，先复制保留本窗口的改动，再刷新核对。</p>
 <p>连接目标 ComfyUI 后，在「生成参数 → 模型组件」按节点编号选择主模型、CLIP 或 VAE，确认后点「应用」。已映射字段与参数栏同步，未映射的组件只覆盖当前变体的本次提交。只显示支持的加载器和可选的文件输入，不会替换节点连线或改写工作流文件。</p>
@@ -1215,10 +1217,13 @@ if ($LASTEXITCODE) { throw &#x27;插件校验失败&#x27; }
 <p><a href="tools/runtime-win64.json">运行时锁</a>和<a href="companions/desktop/build.py">桌面构建器</a>固定具体文件摘要，不替代来源认证。Node.js、构建工具、可选二维码库、ComfyUI、模型、AstrBot、第三方服务及作品不随包分发，分别适用各自的许可或使用条款。</p>
 <p>源码的 <code>requirements.txt</code> 固定了上表六个 Python 运行依赖的版本。可选二维码组件不在这份锁定清单中；跨平台的二进制文件不保证相同。</p>
 <h3 id="licenses-3">创作中心与出图参数功能设计参考</h3>
+<p>多采样器参数切换与图库双图查看的交互参考了 <a href="https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/presentation/screens/comfyui_workbench">L.Y_Comfyui_Launcher 工作台</a> 的操作方式。</p>
 <p>创作助手的本地图鉴检索、思考强度选择与问答卡参考了 <a href="https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/penna">L.Y_Comfyui_Launcher 中的 Penna</a> 的交互思路。Bridge Studio 独立实现，未复制上游提示词模板或标签数据。</p>
 <p>LoRA 触发词联动、工作流草稿和模型组件选择参考了 <a href="https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/presentation/screens/comfyui_workbench">L.Y_Comfyui_Launcher 的工作台交互</a>，由 Bridge Studio 独立实现。</p>
 <p>区域空间关系与本地打标参考了 luoye240 的 <a href="https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/penna/core/harness">L.Y_Comfyui_Launcher</a> 中的 Penna 功能，感谢 <a href="https://github.com/storyAura/Penna">Penna</a> 和 L.Y 项目贡献者。Bridge Studio 使用原生 JavaScript 和 Python 独立实现，未引入上游应用代码、词库、提示词预设或模型权重。</p></section><section id="changes"><a class="back" href="#home">回到首页 ↑</a><h2>版本变更</h2><div class="toc"><a href="#changes-1">未发布（main 后续修补）</a><a href="#changes-2">0.21.8 B+ UI3.3 发布候选版（2026-12-25）</a><a href="#changes-3">0.21.8 B+ 本地开发版</a><a href="#changes-4">0.21.8（实验版）</a><a href="#changes-5">0.21.7（实验版）</a><a href="#changes-6">0.21.6（实验版）</a><a href="#changes-7">0.21.5（实验版）</a><a href="#changes-8">0.21.3</a><a href="#changes-9">0.21.2</a><a href="#changes-10">0.21.1</a><a href="#changes-11">0.21.0</a><a href="#changes-12">0.20.0</a><a href="#changes-13">0.19.0</a><a href="#changes-14">0.18.0</a><a href="#changes-15">0.17.0</a><a href="#changes-16">0.16.1</a><a href="#changes-17">0.16.0</a><a href="#changes-18">0.15.0</a><a href="#changes-19">0.14.0</a></div><h3 id="changes-1">未发布（main 后续修补）</h3>
 <ul>
+<li>新导入工作流支持多采样器分组和高级采样器的 noise_seed。图库双图对比增加跟随鼠标、锁定分割位置、单图切换与并排独立缩放。</li>
+<li>LoRA 中心在安装前重新校验暂存文件内容，避免同大小且时间戳未变化的改写被漏检。安装时会额外读取一次文件。</li>
 <li>创作中心 AI 新增本地标签和角色检索、按模型设置思考强度、交互式问卷与选段改稿。结构化建议可查看原文并重试格式化，选段建议沿用待审流程。</li>
 <li>出图参数新增按 LoRA 联动的触发词、逐词选择与追加预览。可按工作流记住本机草稿，并在模型组件窗口临时调整主模型、CLIP 和 VAE。</li>
 <li>创作中心「区域」可按页开启空间描述，实时预览并随 MOSS 布局导出。反推页改用保留透明度的打标输入，复用 WD14 会话，支持 NCHW、分数转换、设备选择与透明图背景词过滤。</li>
