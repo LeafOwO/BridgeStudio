@@ -193,10 +193,12 @@ def _decode_text(blob: bytes) -> str:
 
 
 def _strip_lora_tags(text: str) -> str:
-    # 结构化提示词（布局/bbox JSON、行表）要原样保留，不做空白归一或标签剥离。
-    if _looks_like_structured_prompt(text):
-        return text.strip()
-    cleaned = re.sub(r"[ \t]+", " ", LORA_TAG_RE.sub(" ", text))
+    # 以 { 或 [ 开头的 JSON 提示词（结构化布局、已知/未知 JSON）一律原样保留：
+    # 不做空白归一或 LoRA 标签剥离，也不递归解析，避免深层 JSON 触发 RecursionError。
+    raw = str(text or "")
+    if raw.lstrip().startswith(("{", "[")):
+        return raw.strip()
+    cleaned = re.sub(r"[ \t]+", " ", LORA_TAG_RE.sub(" ", raw))
     cleaned = re.sub(r"^[\s,;:\-]+", "", cleaned)
     return cleaned.strip(" ,;\n")
 
@@ -805,7 +807,7 @@ def _looks_like_structured_prompt(text: str) -> bool:
         return False
     try:
         obj = json.loads(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return False
     return _is_structured_prompt_obj(obj)
 
@@ -883,7 +885,7 @@ def _json_prompt_text(raw: str, role: str = "positive", depth: int = 0) -> str:
         return ""
     try:
         obj = json.loads(text)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return text
     if not isinstance(obj, dict):
         return text
@@ -1323,17 +1325,70 @@ def _flux3_rows_from_boxes(boxes: list, slots: list[int]) -> list[dict]:
     return rows
 
 
-def _split_caption_rows(text: str) -> tuple[str, list]:
-    for i in range(len(text) - 1, -1, -1):
-        if text[i] != "[":
+def _find_trailing_json_array_start(text: str) -> int:
+    """线性扫描定位「以文本末尾 ] 结束」的 JSON 数组起始下标，避免逐后缀 json.loads。"""
+    if not text or text[-1] != "]":
+        return -1
+    stack: list[tuple[str, int]] = []
+    pairs = {"]": "[", "}": "{"}
+    in_str = False
+    escaped = False
+    last = len(text) - 1
+    for idx, ch in enumerate(text):
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
             continue
+        if ch == '"':
+            in_str = True
+        elif ch in "[{":
+            stack.append((ch, idx))
+        elif ch in "]}":
+            if stack and stack[-1][0] == pairs[ch]:
+                open_ch, start = stack.pop()
+                if idx == last:
+                    return start if open_ch == "[" else -1
+            else:
+                # prompt 文本里的孤立括号不应影响末尾 JSON 数组的配对
+                stack.clear()
+    if in_str:
+        return -1
+    return -1
+
+def _split_caption_rows(text: str) -> tuple[str, list]:
+    raw = str(text or "")
+    stripped = raw.rstrip()
+    if not stripped.endswith("]"):
+        return raw.strip(), []
+    tried: set[int] = set()
+    candidates: list[int] = []
+    start = _find_trailing_json_array_start(stripped)
+    if start >= 0:
+        candidates.append(start)
+        tried.add(start)
+    # 兜底：括号扫描被 prompt 里不成对的引号干扰时，只尝试末尾附近少量 '['，
+    # 每次尝试都由 json.loads 完整解析后缀，但总次数固定，保持线性复杂度。
+    extra = 0
+    for i in range(len(stripped) - 1, -1, -1):
+        if stripped[i] != "[" or i in tried:
+            continue
+        candidates.append(i)
+        tried.add(i)
+        extra += 1
+        if extra >= 8:
+            break
+    for i in candidates:
         try:
-            rows = json.loads(text[i:])
-        except (TypeError, ValueError):
+            rows = json.loads(stripped[i:])
+        except (TypeError, ValueError, RecursionError):
             continue
         if isinstance(rows, list):
-            return text[:i].rstrip(), rows
-    return text.strip(), []
+            return stripped[:i].rstrip(), rows
+    return raw.strip(), []
 
 
 def _flux3_boxes_from_rows(rows: list) -> list[dict]:
@@ -1680,15 +1735,20 @@ def _loras_of_node(node: dict, nodes: dict[str, dict] | None = None,
     # 单 LoRA 节点：标准 LoraLoader / LoraLoaderModelOnly / CR Load LoRA / EasyLoader / WAS 等
     # ZML 中文节点（ZmlLoraLoaderModelOnly 等）的输入键是 lora_名称 / 模型_强度。
     lora_name = ins.get("lora_name")
+    zml_model_only = False
     if not isinstance(lora_name, str):
         lora_name = ins.get("lora_名称")
+        zml_model_only = isinstance(lora_name, str)
     if isinstance(lora_name, str):
         off = any(switched_off(ins.get(k)) for k in ("switch", "toggle", "enable") if k in ins)
         if not off:
-            add(lora_name,
-                first_num(ins, "strength_model", "lora_model_strength", "model_strength", "model_weight", "strength", "模型_强度"),
-                first_num(ins, "strength_clip", "lora_clip_strength", "clip_strength", "clip_weight", "strength", "CLIP_强度"),
-                "node")
+            model_weight = first_num(ins, "strength_model", "lora_model_strength", "model_strength",
+                                     "model_weight", "strength", "模型_强度")
+            clip_weight = first_num(ins, "strength_clip", "lora_clip_strength", "clip_strength",
+                                    "clip_weight", "strength", "CLIP_强度")
+            if zml_model_only and clip_weight is None:
+                clip_weight = model_weight
+            add(lora_name, model_weight, clip_weight, "zml_lora_model_only" if zml_model_only else "node")
 
     # rgthree Power Lora Loader 之类的嵌套 dict（lora_1: {on, lora, strength, strengthTwo}）
     def scan(val: Any) -> None:
@@ -1794,10 +1854,7 @@ def _loras_of_node(node: dict, nodes: dict[str, dict] | None = None,
             w = ins.get(f"权重_{mz.group(1)}_强度")
             add(val, w, w, "zml_lora_five")
 
-    # ZML LoRA 加载器（仅模型）：lora_名称 / 模型_强度
-    if isinstance(ins.get("lora_名称"), str):
-        w = ins.get("模型_强度")
-        add(ins.get("lora_名称"), w, w, "zml_lora_model_only")
+    # ZML LoRA 加载器（仅模型）已由上面的单 LoRA 分支统一处理，这里不再重复追加。
 
     # CR LoRA List 旧键：lora_name1 + model_strength_1 / clip_strength_1（无下划线）
     for key, val in ins.items():

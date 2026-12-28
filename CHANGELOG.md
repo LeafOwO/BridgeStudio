@@ -2,7 +2,7 @@
 
 ## 未发布（main 后续修补）
 
-- ComfyUI Image Meta Inspector 升级至 3.7：支持粘贴/拖入图片接管与复制原图并存、MOSS/Flux3/Ideogram4 等自定义提示词节点的离线还原、结构化布局 JSON 保留、`widgets_values_named` 工作流与更多 LoRA 加载器及栈字段解析。
+- ComfyUI Image Meta Inspector 升级至 3.7：支持粘贴/拖入图片接管与复制原图并存、MOSS/Flux3/Ideogram4 等自定义提示词节点的离线还原、结构化布局 JSON 保留、`widgets_values_named` 工作流与更多 LoRA 加载器及栈字段解析。未知 JSON 与深层 JSON 提示词保持原样且不再触发递归错误，caption 行表拆分改为线性扫描，ZML 单 LoRA 不再重复记录；粘贴/拖入仅接受常见位图类型并拒绝 SVG；伴随组件 README 的许可说明更正为仓库 CC BY-NC 4.0。
 - 新导入工作流支持多采样器分组和高级采样器的 noise_seed。图库双图对比增加跟随鼠标、锁定分割位置、单图切换与并排独立缩放。
 - LoRA 中心在安装前重新校验暂存文件内容，避免同大小且时间戳未变化的改写被漏检。安装时会额外读取一次文件。
 - 创作中心 AI 新增本地标签和角色检索、按模型设置思考强度、交互式问卷与选段改稿。结构化建议可查看原文并重试格式化，选段建议沿用待审流程。

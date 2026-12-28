@@ -602,7 +602,7 @@ function createRuntime() {
       const data = await frameworkCall({ action: 'scan', image });
       if (!active()) return;
       if (!data?.temporary || data.image !== image || !/^[a-f0-9]{64}$/.test(data.content_id)) {
-        throw new Error('扫描信息不匹配，请确认节点后端已升级到 3.6');
+        throw new Error('扫描信息不匹配，请确认节点后端已升级到 3.7');
       }
       const libs = choicesFor(data);
       st.scan = data;
@@ -796,10 +796,14 @@ function createRuntime() {
 
   // ---------------------------------------------------------------- 粘贴 / 拖入图片
 
-  const IMAGE_NAME_RE = /\.(png|jpe?g|webp|bmp|gif|tiff?|avif)$/i;
+  const IMAGE_MIME_ALLOW = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"]);
+  const IMAGE_NAME_RE = /\.(png|jpe?g|webp|bmp|gif)$/i;
 
   function isImageFile(file) {
-    return !!file && ((String(file.type || "").startsWith("image/")) || IMAGE_NAME_RE.test(String(file.name || "")));
+    if (!file) return false;
+    const type = String(file.type || "").toLowerCase();
+    if (type.startsWith("image/")) return IMAGE_MIME_ALLOW.has(type);
+    return IMAGE_NAME_RE.test(String(file.name || ""));
   }
 
   function clipboardImages(data) {
@@ -1262,6 +1266,10 @@ function createRuntime() {
     handlePush,
     handlePaste,
     resolveNodes,
+    // 纯逻辑入口同时暴露给离线回归测试与面板调试。
+    isImageFile,
+    pasteTargetNode,
+    bindNodeSurface,
   };
 }
 

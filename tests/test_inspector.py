@@ -12,6 +12,7 @@ import socket
 import struct
 import sys
 import tempfile
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -266,6 +267,61 @@ class InspectorTests(unittest.TestCase):
         self.assertEqual(P._json_prompt_text('{"foo":[1,2]}'), '{"foo":[1,2]}')
         rows = '[{"id":"obj_1","bbox":[1,2,3,4],"desc":"cat"}]'
         self.assertEqual(P._json_prompt_text(rows), rows)
+        # 未知 JSON 在 _strip_lora_tags 中同样原样保留（不剥 <lora:...>、不折叠空白）
+        unknown_json = '{"foo":"a  b","x":"<lora:foo:1>"}'
+        self.assertEqual(P._strip_lora_tags(unknown_json), unknown_json)
+        self.assertEqual(P._strip_lora_tags("  " + unknown_json + "  "), unknown_json)
+        # 端到端 analyze_metadata 不把未知 JSON 改写
+        graph = self._prompt_graph("CLIPTextEncode", {"text": unknown_json})
+        report = P.analyze_metadata({"prompt": json.dumps(graph)})
+        self.assertEqual(report["positive"], unknown_json)
+
+    def test_strip_lora_tags_deep_json_and_recursion_guard(self):
+        P = self.node.P
+        deep = "[" * 20000 + "]" * 20000
+        self.assertEqual(P._strip_lora_tags(deep), deep)
+        self.assertEqual(P._json_prompt_text(deep), deep)
+        # 深层 JSON 提示词走 analyze_metadata 也不抛 RecursionError
+        graph = self._prompt_graph("CLIPTextEncode", {"text": deep})
+        report = P.analyze_metadata({"prompt": json.dumps(graph)})
+        self.assertEqual(report["positive"], deep)
+
+    def test_split_caption_rows_preserves_behavior_and_stays_linear(self):
+        P = self.node.P
+        caption = 'two cats [{"id":"a","bbox":[100,100,300,300],"desc":"cat [left]"}]'
+        prompt, rows = P._split_caption_rows(caption)
+        self.assertEqual(prompt, "two cats")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["id"], "a")
+        self.assertEqual(rows[0]["desc"], "cat [left]")
+        prompt, rows = P._split_caption_rows("a [b] subject, [not json]")
+        self.assertEqual(prompt, "a [b] subject, [not json]")
+        self.assertEqual(rows, [])
+        # Flux3PromptBuilderKJ 的 import_caption 仍可走拆分并还原 bbox 行表
+        flux_ins = {
+            "width": 1024, "height": 1024, "prompt": "", "import_mode": "when empty",
+            "import_caption": caption, "references": {}, "elements_data": "",
+        }
+        positive = P.parse_comfy_prompt(self._prompt_graph("Flux3PromptBuilderKJ", flux_ins))["positive"]
+        self.assertTrue(positive.startswith("two cats "))
+        restored = json.loads(positive[len("two cats "):])
+        self.assertEqual(restored[0]["id"], "a")
+        self.assertEqual(restored[0]["bbox"], [100, 100, 300, 300])
+        # 大量 '[' 的输入在线性时间返回且不抛错（旧实现 O(n²) 反复 json.loads）
+        hostile = "[" * 10000 + "]" * 10000
+        started = time.perf_counter()
+        prompt, rows = P._split_caption_rows(hostile)
+        elapsed = time.perf_counter() - started
+        self.assertIsInstance(rows, list)
+        self.assertEqual(prompt, "")
+        self.assertLess(elapsed, 0.8)
+        # 所有后缀都非法时同样快速返回
+        broken = "prompt " + "[" * 6000 + "x" + "]" * 6000
+        started = time.perf_counter()
+        prompt, rows = P._split_caption_rows(broken)
+        broken_elapsed = time.perf_counter() - started
+        self.assertEqual((prompt, rows), (broken, []))
+        self.assertLess(broken_elapsed, 0.8)
 
     def test_moss_layout_nodes_reconstruct_bbox(self):
         P = self.node.P
@@ -471,6 +527,12 @@ class InspectorTests(unittest.TestCase):
             "Moss/工具/b.safetensors": (-2.0, -1.0),
             "Moss/工具/单lora.safetensors": (0.7, 0.7),
         })
+        names = [l["name"] for l in report["loras"]]
+        self.assertEqual(len(names), 3)
+        self.assertEqual(len(names), len(set(names)))
+        zml_single = next(l for l in report["loras"]
+                          if l["name"] == "Moss/工具/单lora.safetensors")
+        self.assertEqual(zml_single["origin"], "zml_lora_model_only")
         self.assertFalse(report.get("other_loras"))
 
     def test_workflow_named_widgets_and_classification(self):
