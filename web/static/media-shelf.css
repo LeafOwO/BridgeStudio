@@ -191,7 +191,7 @@
 .ms-wipe::after {content:"↔";position:absolute;top:50%;left:-14px;line-height:32px;width:32px;text-align:center;border-radius:50%;background:white;color:#21262c}
 .ms-compare-name {position:absolute;top:8px;left:8px;max-width:45%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:5px 8px;background:#121619cf;color:#fff;border-radius:4px}
 .ms-pane:nth-child(2) .ms-compare-name {right:8px;left:auto}
-.ms-pair-tools {position:absolute;top:46px;left:50%;transform:translateX(-50%);width:max-content;max-width:96%;padding:4px;background:var(--panel);border-radius:6px}
+.ms-pair-tools {position:absolute;top:46px;left:50%;transform:translateX(-50%);width:max-content;max-width:96%;padding:4px;background:var(--panel);border-radius:6px;flex-wrap:wrap;justify-content:center}
 .ms-pair-tools input {width:min(32vw,210px)}
 #shelfZoom {z-index:3}
 .ms-frame:focus-visible {outline:3px solid var(--accent);outline-offset:-3px}

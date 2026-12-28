@@ -697,10 +697,20 @@
     return img?.naturalWidth && pane.clientWidth && pane.clientHeight ?
       Math.max(img.naturalWidth / pane.clientWidth, img.naturalHeight / pane.clientHeight) : 1;
   }
+  function activatePane(event) {
+    if (!pair?.side || pointer) return;
+    const next = pair.panes.findIndex(pane => pane.contains(event.target));
+    if (next < 0 || next === pair.index) return;
+    pair.views[pair.index] = {zoom, dx, dy, actual:pair.actual};
+    pair.index = next;
+    const view = pair.views[next];
+    ({zoom,dx,dy} = view);
+    pair.actual = view.actual;
+  }
   function scale(next, event) {
-    const img = pair ? pair.images[0] : stageView.firstElementChild;
+    const img = pair ? pair.images[pair.index] : stageView.firstElementChild;
     if (!img || img.tagName !== 'IMG') return;
-    const pane = pair ? pair.panes[0] : stageView;
+    const pane = pair ? pair.panes[pair.index] : stageView;
     const ratio = pixelZoom(img, pane);
     const factor = Math.max(Math.min(.1,ratio), Math.min(Math.max(16,ratio), next));
     if (next === 1 && !event) dx = dy = 0;
@@ -712,7 +722,7 @@
       dy = y - (y - dy) * factor / zoom;
     }
     zoom = factor;
-    for (const photo of pair ? pair.images : [img]) {
+    for (const photo of pair && !pair.side && pair.single<0 ? pair.images : [img]) {
       const f = pair && pair.actual ? pixelZoom(photo, photo.parentElement) : zoom;
       photo.style.width = photo.style.height = f * 100 + '%';
       photo.style.position = 'absolute';
@@ -724,17 +734,20 @@
   function actual() {
     if (pair) pair.actual = true;
     dx = dy = 0;
-    scale(pixelZoom(pair ? pair.images[0] : stageView.firstElementChild, pair ? pair.panes[0] : stageView));
+    scale(pixelZoom(pair ? pair.images[pair.index] : stageView.firstElementChild,
+      pair ? pair.panes[pair.index] : stageView));
   }
   function fit() { if (pair) pair.actual = false; scale(1); }
   function changeZoom(next, event) { if (pair) pair.actual = false; scale(next,event); }
   stageView.ondblclick = e => {
-    if (e.target.tagName === 'VIDEO') return;
+    if (e.target.tagName === 'VIDEO' || e.target.closest?.('button,input')) return;
+    activatePane(e);
     if (zoom === 1 && !pair?.actual) actual(); else fit();
   };
   stageView.onpointerdown = e => {
     if (e.button !== 0 || el('shelfZoom').hidden || e.target.closest('button,input') || e.altKey) return;
-    if (pair && !pair.side && Math.abs(e.clientX - pair.line.getBoundingClientRect().left) < 22) {
+    activatePane(e);
+    if (pair && !pair.line.hidden && Math.abs(e.clientX - pair.line.getBoundingClientRect().left) < 22) {
       pointer = {id:e.pointerId, wipe:true};
     } else {
       if (!pair && zoom <= 1 && e.pointerType === 'mouse') return;
@@ -743,6 +756,11 @@
     e.preventDefault(); stageView.setPointerCapture(e.pointerId);
   };
   stageView.onpointermove = e => {
+    if (!pointer && pair?.follow && !pair.line.hidden && e.pointerType==='mouse' && !e.target.closest?.('.ms-pair-tools')) {
+      const rect=stageView.getBoundingClientRect();
+      pair.slider.value=Math.min(100,Math.max(0,100*(e.clientX-rect.left)/rect.width));
+      pair.slider.oninput();
+    }
     if (!pointer || pointer.id !== e.pointerId) return;
     if (pointer.wipe && pair) {
       const r = stageView.getBoundingClientRect();
@@ -776,8 +794,8 @@
     } catch (error) { detailStatus('复制失败 · ' + error.message, true); }
   };
 
-  function startCompare() {
-    const items = [...compare.values()];
+  function startCompare(source) {
+    const items = Array.isArray(source) ? [...source] : [...compare.values()];
     if (items.length !== 2 || items.some(i => i.kind !== 'image')) {
       status('请勾选两张图片，目前已选 ' + items.length + ' 项。', true); return;
     }
@@ -786,30 +804,47 @@
     const images = items.map(item => media(item,true));
     const line = node('span','ms-wipe'), slider = node('input','ms-slider');
     slider.type = 'range'; slider.value = 50; slider.setAttribute('aria-label','分割位置');
-    pair = {items, panes, images, line, slider, side:false};
+    pair = {items, panes, images, line, slider, side:false, single:-1, follow:false, index:0};
     session = {items,index:0,external:true};
     box.classList.add('ms-compare');
     const draw = () => {
+      pair.index = Math.max(0,pair.single);
+      pair.views = panes.map(()=>({zoom:1,dx:0,dy:0,actual:false}));
       panes.forEach((pane,i) => {
         const label = (i ? 'B · ' : 'A · ') + items[i].relative;
         const title = node('span','ms-compare-name',label); title.title = label;
         images[i].draggable = false;
+        images[i].style.width = images[i].style.height = '100%';
+        images[i].style.transform = 'translate(-50%, -50%)';
+        images[i].style.position = 'absolute';
+        images[i].style.left = images[i].style.top = '50%';
+        pane.hidden = pair.single>=0 && pair.single!==i;
         pane.replaceChildren(images[i],title);
       });
       stageView.classList.toggle('side', pair.side);
-      line.hidden = slider.hidden = pair.side;
+      line.hidden = slider.hidden = follow.hidden = pair.side || pair.single>=0;
+      layout.textContent = pair.side || pair.single>=0 ? '擦除' : '并排';
+      singles.forEach((b,i)=>b.setAttribute('aria-pressed',String(pair.single===i)));
       slider.oninput(); fit();
     };
     slider.oninput = () => {
       line.style.left = slider.value + '%';
-      panes[1].style.clipPath = pair.side ? '' : 'inset(0 0 0 ' + slider.value + '%)';
+      panes[1].style.clipPath = slider.hidden ? '' : 'inset(0 0 0 ' + slider.value + '%)';
     };
     const layout = button('并排','切换对比布局',() => {
-      pair.side = !pair.side; layout.textContent = pair.side ? '擦除' : '并排'; draw();
+      pair.side = !pair.side && pair.single<0; pair.single=-1; draw();
+    });
+    const singles = ['A','B'].map((label,i)=>button(label,'单图 '+label,()=>{
+      pair.single = pair.single===i ? -1 : i; pair.side=false; draw();
+    }));
+    const follow = button('跟随鼠标','跟随鼠标或锁定分割位置',()=>{
+      pair.follow=!pair.follow;
+      follow.textContent=pair.follow?'锁定位置':'跟随鼠标';
+      follow.setAttribute('aria-pressed',String(pair.follow));
     });
     const swap = button('⇄','交换 A 和 B',() => { items.reverse(); images.reverse(); draw(); });
     el('shelfDetailName').textContent = '双图对比';
-    const controls = node('div','ms-line ms-pair-tools'); controls.append(layout,swap,slider);
+    const controls = node('div','ms-line ms-pair-tools'); controls.append(layout,swap,...singles,follow,slider);
     el('shelfZoom').hidden = false;
     stageView.append(...panes,line,controls);
     box.showModal(); draw(); stageView.focus();
@@ -966,6 +1001,7 @@
   stageView.onwheel = e => {
     if (el('shelfZoom').hidden || e.target?.tagName === 'INPUT' || !e.deltaY) return;
     e.preventDefault();
+    activatePane(e);
     changeZoom(zoom * Math.exp(-Math.sign(e.deltaY) * Math.min(.25, Math.abs(e.deltaY)*(e.deltaMode ? .08 : .002))), e);
   };
   el('shelfClose').onclick = close;
@@ -1107,5 +1143,5 @@
     el('sharePanel').hidden = true;
     el('shareList').setAttribute('aria-expanded','false');
   };
-  win.MediaShelf = {load, open, close, shareEnabled, shareFor};
+  win.MediaShelf = {load, open, close, shareEnabled, shareFor, compareImages:startCompare};
 })(window, document);

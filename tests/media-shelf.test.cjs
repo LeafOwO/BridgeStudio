@@ -401,3 +401,28 @@ test('fallback shortcut matching keeps defaults working without the customizatio
   h.key('Numpad4'); await turn();
   assert.equal(log.details.at(-1).kind,'image');
 });
+test('comparison follows pointer until locked and resets independent panes',()=>{
+  const h=harness(), {$}=h;
+  h.shelf.compareImages([row('a.png'),row('b.png')]);
+  const stage=$('shelfLightboxStage'),[left,right,,tools]=stage.children;
+  stage.getBoundingClientRect=()=>({left:0,width:400});
+  const [layout,swap,a,b,follow,slider]=tools.children;
+  follow.click();
+  stage.onpointermove({clientX:100,pointerType:'mouse',target:left});
+  assert.equal(+slider.value,25);
+  follow.click();
+  stage.onpointermove({clientX:300,pointerType:'mouse',target:left});
+  assert.equal(+slider.value,25);
+  layout.click();
+  stage.onwheel({target:right.firstElementChild,deltaY:-100,preventDefault(){}});
+  assert.notEqual(right.firstElementChild.style.width,'100%');
+  assert.equal(left.firstElementChild.style.width,'100%');
+  stage.onwheel({target:left.firstElementChild,deltaY:50,preventDefault(){}});
+  assert.notEqual(left.firstElementChild.style.width,right.firstElementChild.style.width);
+  b.click();assert.ok(left.hidden&&!right.hidden&&slider.hidden);
+  a.click();assert.ok(!left.hidden&&right.hidden);
+  swap.click();assert.equal(left.firstElementChild.style.width,'100%');
+  h.shelf.close();
+  h.shelf.compareImages([row('a.png'),row('b.png')]);
+  assert.equal(+stage.children[3].children[5].value,50);
+});
