@@ -142,8 +142,8 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <li>群聊采集器 · AstrBot 插件版（群聊采集箱）：默认关闭。需要同机适配器和明确的群清单，只接收新事件。待审候选保存在内存里，重启前先处理需要保留的内容；支持按发送者 QQ 黑名单/特别关心过滤，收到缩略图不代表拿到了有参数的原图。见<a href="#inbox">采集箱</a>。</li>
 </ul>
 <h3 id="use-12">下次打开之前</h3>
-<p>记录正在使用的实例、工作流名称、输出位置和未完成的任务编号。关闭网页不代表独立后台已停，退出 Studio 也不等于取消 ComfyUI 已收到的任务。要换机器、升级或腾出空间，先看<a href="#care">日常维护</a>；出现异常先查<a href="#fix">按症状排障</a>。</p></section><section id="features"><a class="back" href="#home">回到首页 ↑</a><h2>30 个顶层插件速查</h2><div class="toc"><a href="#features-1">核心底座模块（13）</a><a href="#features-2">扩展工作台（17）</a></div><p>随包提供 <strong>13 个核心底座模块</strong> 与 <strong>17 个扩展工作台</strong>。部分插件没有独立按钮，实际加载结果和可用权限以当前实例为准。<code>plugins/hello</code> 是注册示例。</p>
-<h3 id="features-1">核心底座模块（13）</h3>
+<p>记录正在使用的实例、工作流名称、输出位置和未完成的任务编号。关闭网页不代表独立后台已停，退出 Studio 也不等于取消 ComfyUI 已收到的任务。要换机器、升级或腾出空间，先看<a href="#care">日常维护</a>；出现异常先查<a href="#fix">按症状排障</a>。</p></section><section id="features"><a class="back" href="#home">回到首页 ↑</a><h2>35 个顶层插件速查</h2><div class="toc"><a href="#features-1">核心底座模块（15）</a><a href="#features-2">扩展工作台（20）</a></div><p>随包提供 <strong>15 个核心底座模块</strong> 与 <strong>20 个扩展工作台</strong>。部分插件没有独立按钮，实际加载结果和可用权限以当前实例为准。<code>plugins/hello</code> 是注册示例。</p>
+<h3 id="features-1">核心底座模块（15）</h3>
 <table>
 <tr><th>功能</th><th>插件 ID 与版本</th><th>适合做什么</th></tr>
 <tr><td>创作工作台</td><td><code>studio</code> 1.0.0</td><td>选择工作流、编辑当次参数、预检并查看历史。</td></tr>
@@ -159,8 +159,10 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <tr><td>队列</td><td><code>queue</code> 1.4.0</td><td>查任务状态、输出兼容与实时预览；任务记忆记录最近 100 条入队参数（重启框架清空），未完成任务可一键重跑；取消单项与清空队列的影响不同。</td></tr>
 <tr><td>模型枚举</td><td><code>models</code> 1.1.0</td><td>枚举目标服务的模型、采样器和调度器。</td></tr>
 <tr><td>状态与电源</td><td><code>status</code> 1.2.0</td><td>核对后端状态；启动服务与释放显存需分别由对应按钮操作，不提供额外二次确认弹窗。</td></tr>
+<tr><td>环境管理</td><td><code>env_manager</code> 1.0.0</td><td>只读环境体检、依赖安装（确认+任务中心）、加速组件候选、环境快照回滚、首次体检卡片与环境配方导出/导入。</td></tr>
+<tr><td>节点管理</td><td><code>node_manager</code> 1.0.0</td><td>扫描自定义节点、启动日志诊断、缺失节点映射、Git 安装/启停/更新/回滚与依赖冲突静态扫描。</td></tr>
 </table>
-<h3 id="features-2">扩展工作台（17）</h3>
+<h3 id="features-2">扩展工作台（20）</h3>
 <table>
 <tr><th>功能</th><th>插件 ID 与版本</th><th>适合做什么</th></tr>
 <tr><td>创作中心</td><td><code>creative_studio</code> 1.0.0</td><td>本地管理员面板，支持多页文稿、AI 修订、角色、反推、区域控制和漫画分镜。详见<a href="#creative-studio">使用说明</a>。</td></tr>
@@ -180,8 +182,11 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <tr><td>框架信息</td><td><code>meta</code> 1.1.0</td><td>核对插件注册与加载情况，不公开完整配置。</td></tr>
 <tr><td>Web 界面</td><td><code>web</code> 1.1.0</td><td>提供浏览器界面；与 Windows 桌面外壳是不同层。</td></tr>
 <tr><td>Hello 示例插件</td><td><code>hello</code> 1.0.0</td><td>用于学习注册接口，不要把样例当成生产数据源。</td></tr>
+<tr><td>模型库</td><td><code>model_hub</code> 1.0.0</td><td>全类型模型扫描、只读共享目录、哈希去重、整理与回收站、Civitai/HuggingFace 检索与统一下载队列。</td></tr>
+<tr><td>文件与终端</td><td><code>console</code> 1.0.0</td><td>本机管理员限定根目录浏览、纯文本编辑（乐观锁+备份）与系统终端入口。</td></tr>
+<tr><td>ComfyUI 原生界面</td><td><code>webui</code> 1.0.0</td><td>等待就绪、重试提示、启动日志与在新窗口打开当前实例原生 WebUI。</td></tr>
 </table>
-<p>外装的 <a href="#inspector">ComfyUI 节点</a>和 <a href="#bot">AstrBot 适配器</a>不计入以上 30 个顶层插件，需单独安装。</p></section><section id="creative-studio"><a class="back" href="#home">回到首页 ↑</a><h2>创作中心 B+ · 本地开发版</h2><div class="toc"><a href="#creative-studio-1">一个作品的五种视图</a><a href="#creative-studio-2">写词与资料</a><a href="#creative-studio-3">本地 WD14 打标</a><a href="#creative-studio-4">AI 与隐私</a><a href="#creative-studio-5">AI 查词、问卷与选段</a><a href="#creative-studio-6">区域与分镜</a><a href="#creative-studio-7">本地 AI 网关</a></div><p>基于 Bridge Studio 0.21.8。从本机管理员面板的「创作」进入「创作中心」。首次设置可选择离线进入。无需安装 Penna。</p>
+<p>外装的 <a href="#inspector">ComfyUI 节点</a>和 <a href="#bot">AstrBot 适配器</a>不计入以上 35 个顶层插件，需单独安装。</p></section><section id="creative-studio"><a class="back" href="#home">回到首页 ↑</a><h2>创作中心 B+ · 本地开发版</h2><div class="toc"><a href="#creative-studio-1">一个作品的五种视图</a><a href="#creative-studio-2">写词与资料</a><a href="#creative-studio-3">本地 WD14 打标</a><a href="#creative-studio-4">AI 与隐私</a><a href="#creative-studio-5">AI 查词、问卷与选段</a><a href="#creative-studio-6">区域与分镜</a><a href="#creative-studio-7">本地 AI 网关</a></div><p>基于 Bridge Studio 0.21.8。从本机管理员面板的「创作」进入「创作中心」。首次设置可选择离线进入。无需安装 Penna。</p>
 <h3 id="creative-studio-1">一个作品的五种视图</h3>
 <p>写词、构图、区域、分镜、反推共用当前系列与页签。拖动左右栏边线调整宽度，双击恢复。桌面侧栏搜索工具，窄屏使用底部分组。资料库的素材列表可同时查询画风、提示词、抽取器和 LoRA 预设。</p>
 <p>「构图」直接嵌入现有预演。每页独立保存镜头和场景，切页后恢复。点「提取镜头」把描述追加为新段落，点「转区域」把投影框带回同一页，保留手工画框和锁定区域。关闭 previz 插件时该模式隐藏，重新启用后刷新。构图预演旧链接仍可用。</p>
@@ -906,7 +911,7 @@ comfyctl previz refs remove &lt;id&gt;</code></pre>
 <p>目标必须是可信发行包解压出的本机 NTFS 子目录。程序使用独占互斥和句柄检查；本实例有桌面/后台/命令行、文件占用、链接、跨卷、清单变化、哈希变化或进程路径无法核实时拒绝。它不杀进程、不递归删除、不跟随链接、不读取外部配置决定范围。</p>
 <p>程序文件原子移动到包根 <code>.bridge-undo-短包标识</code> 固定备份槽，备份长期保留并占用磁盘空间，不在备份目录启动代码。中断后重新预览；恢复仅补缺，冲突拒绝。无代码签名证书，必须从可信发行渠道核对 <code>SHA256SUMS</code>。</p>
 <h3 id="desktop-3">构建</h3>
-<p>使用独立 Windows x64 构建目录和 <code>.NET Framework 4.8</code> 编译器。<code>tools/portable.py</code> 先完成框架和桌面文件，再用 <code>companions/desktop/build_removal.py</code> 编译并绑定卸载器身份。不要从日用实例或带用户数据的目录打包。完整命令和测试见<a href="#build">构建、测试与发行</a>。</p></section><section id="plugins"><a class="back" href="#home">回到首页 ↑</a><h2>插件开发</h2><div class="toc"><a href="#plugins-1">最小清单</a><a href="#plugins-2">注册示例</a><a href="#plugins-3">约束</a><a href="#plugins-4">测试与登记</a><a href="#plugins-5">插件管理可选字段</a></div><p>插件目录位于 <code>plugins/&lt;id&gt;/</code>，目录名必须与 <code>manifest.json</code> 的 <code>id</code> 相同。API 2 插件从 <code>plugin.py</code> 的 <code>setup(ctx)</code> 注册命令、路由、面板、钩子和能力。</p>
+<p>使用独立 Windows x64 构建目录和 <code>.NET Framework 4.8</code> 编译器。<code>tools/portable.py</code> 先完成框架和桌面文件，再用 <code>companions/desktop/build_removal.py</code> 编译并绑定卸载器身份。不要从日用实例或带用户数据的目录打包。完整命令和测试见<a href="#build">构建、测试与发行</a>。</p></section><section id="plugins"><a class="back" href="#home">回到首页 ↑</a><h2>插件开发</h2><div class="toc"><a href="#plugins-1">最小清单</a><a href="#plugins-2">注册示例</a><a href="#plugins-3">约束</a><a href="#plugins-4">测试与登记</a><a href="#plugins-5">插件管理可选字段</a><a href="#plugins-6">插件被设置页关闭后不再加载，不注册命令、路由、静态资源、面板、钩子、能力，也不启动独立进程；需要跨插件联动的代码应把对方插件视为可选，并在能力不存在时给出可读降级。卸载会把插件目录移入数据目录归档并保留关闭标记，不会删除用户数据或 <code>.state</code> 内容。</a><a href="#plugins-7">平台能力（0.21.8 后续）</a></div><p>插件目录位于 <code>plugins/&lt;id&gt;/</code>，目录名必须与 <code>manifest.json</code> 的 <code>id</code> 相同。API 2 插件从 <code>plugin.py</code> 的 <code>setup(ctx)</code> 注册命令、路由、面板、钩子和能力。</p>
 <h3 id="plugins-1">最小清单</h3>
 <div class="lang">json</div><pre><code>{
   &quot;id&quot;: &quot;textsize&quot;,
@@ -965,7 +970,18 @@ node --test tests/lorahub.test.cjs</code></pre>
 <li><code>group</code>：分组字段；精确等于 <code>core</code> 时归入「核心底座模块」，缺省或其它值归入「扩展工作台」。</li>
 <li><code>author</code>：可选作者名，最多 80 字符。</li>
 </ul>
-<p>插件被设置页关闭后不再加载，不注册命令、路由、静态资源、面板、钩子、能力，也不启动独立进程；需要跨插件联动的代码应把对方插件视为可选，并在能力不存在时给出可读降级。卸载会把插件目录移入数据目录归档并保留关闭标记，不会删除用户数据或 <code>.state</code> 内容。</p></section><section id="plugin-manage"><a class="back" href="#home">回到首页 ↑</a><h2>插件管理维护表</h2><div class="toc"><a href="#plugin-manage-1">1. 功能总览</a><a href="#plugin-manage-2">2. 代码位置</a><a href="#plugin-manage-3">3. Manifest 可选字段</a><a href="#plugin-manage-4">4. HTTP 接口</a><a href="#plugin-manage-5">5. 配置与状态文件</a><a href="#plugin-manage-6">6. 生命周期与联动</a><a href="#plugin-manage-7">7. 测试与回归命令</a><a href="#plugin-manage-8">8. 排障</a><a href="#plugin-manage-9">9. 新插件扩展清单</a></div><p>设置页「插件管理」用于查看、关闭、启用、重试、卸载当前实例的插件。本表供维护者排查与扩展功能使用；插件开发字段见<a href="#plugins">插件开发说明</a>。</p>
+<h3 id="plugins-6">插件被设置页关闭后不再加载，不注册命令、路由、静态资源、面板、钩子、能力，也不启动独立进程；需要跨插件联动的代码应把对方插件视为可选，并在能力不存在时给出可读降级。卸载会把插件目录移入数据目录归档并保留关闭标记，不会删除用户数据或 <code>.state</code> 内容。</h3>
+<h3 id="plugins-7">平台能力（0.21.8 后续）</h3>
+<ul>
+<li><strong>声明式设置（K-08）</strong>：<code>manifest.json</code> 可选 <code>settings</code> 数组；每项字段 <code>id/label/type/default/description/placeholder/options/min/max/step/integer/order/required/optional/warning/showWhen</code>，<code>type</code> 支持 <code>boolean/string/number/select/path/text/port</code>。设置保存在 <code>.state/plugin_settings/&lt;id&gt;.json</code>（不写 <code>config.json</code>）；插件内用 <code>ctx.settings.get(key)</code> / <code>get_all()</code> / <code>set(values)</code> / <code>on_change(fn)</code>。非法 schema 在加载时拒绝并进入诊断。</li>
+<li><strong>权限声明与门面（K-09）</strong>：可选 <code>permissions</code> 字段；支持 <code>fs</code>（<code>read</code>/<code>write</code> 列表）、<code>http</code>（<code>https://host[:port]</code> 精确来源白名单）、<code>git</code>、<code>python</code>、<code>shell</code>、<code>storage</code>、<code>system</code>、<code>metrics</code>、<code>gallery</code>。新插件与第三方插件应显式声明，并通过 <code>ctx.facade.fs_read_bytes/fs_write/http_request/http_get_json/python_run/git/metrics/open_terminal/open_folder</code> 调用受控能力；未声明时高风险门面被拒绝并记入日志。原有内置插件仍视为可信以保持兼容。这是&quot;声明 + 门面校验 + 用户披露&quot;，不是操作系统级沙箱。</li>
+<li><strong>任务与下载（K-06/K-05）</strong>：<code>ctx.run_task(title, fn, cancellable=True)</code> 返回任务快照，<code>fn(handle)</code> 可调用 <code>handle.update(detail=&quot;…&quot;, progress=0..100)</code>、<code>handle.check_cancel()</code>、<code>handle.bind_process(proc)</code>；<code>ctx.enqueue_download(url, target_dir, filename, expected_sha256=…)</code> 只允许写入模型目录白名单，支持断点、暂停/继续/取消与校验。</li>
+<li><strong>服务与事件（K-11）</strong>：<code>ctx.provide_service(name, obj)</code>、<code>ctx.consume_service(name, provider_plugin=None)</code>、<code>ctx.list_services()</code>；<code>ctx.emit(&quot;pluginId:event&quot;, payload)</code>（事件名必须以本插件 id 为前缀）与 <code>ctx.on(&quot;otherPlugin:event&quot;, fn)</code>，插件退役/重载时自动清理订阅与提供。</li>
+<li><strong>UI 贡献点（K-23）</strong>：manifest 可选 <code>ui: {&quot;titlebar&quot;:[{id,label,url,title?,order?}], &quot;status&quot;:[...]}</code> 或运行期 <code>ctx.register_ui_slot(kind, item)</code>（<code>url</code> 只能指向 <code>/plugin/&lt;id&gt;/...</code>）；<code>ctx.register_drop({id,label,accept,url})</code> 登记拖入规则，<code>accept</code> 支持扩展名（<code>.json</code>）与 MIME（<code>text/plain</code>、<code>image/*</code>），<code>url</code> 必须属于 <code>/api/&lt;id&gt;/</code>。</li>
+<li><strong>本地插件包（K-21）</strong>：<code>POST /api/plugins/install-local</code>（仅本机管理员；<code>{archive_base64, confirm:true, upgrade?:true}</code>）与 <code>POST /api/plugins/rollback</code>（<code>{id, confirm:true}</code>）；zip 需根目录含 <code>manifest.json</code>，严格拒绝链接/特殊文件/重复名/越界/超限，预装内置插件不可覆盖；已通过校验但加载失败时自动撤销安装或回滚上一版。</li>
+<li><strong>路由权限装饰</strong>：对敏感插件路由设置 <code>handler.local_browser_only = True</code>（要求本机回环来源与同源浏览器请求）仍是最低要求；写操作还需校验 <code>confirm: true</code> 并由 <code>ctx.run_task</code> 执行。</li>
+<li><strong>诊断</strong>：<code>ctx.log(msg)</code> 写入每插件 300 条环形日志（自动脱敏凭据）；<code>GET /api/plugins/logs</code>、<code>POST /api/plugins/logs/clear</code>、<code>GET /api/plugins/diagnostics</code>、<code>POST /api/plugins/reload</code> 仅限本机管理员。</li>
+</ul></section><section id="plugin-manage"><a class="back" href="#home">回到首页 ↑</a><h2>插件管理维护表</h2><div class="toc"><a href="#plugin-manage-1">1. 功能总览</a><a href="#plugin-manage-2">2. 代码位置</a><a href="#plugin-manage-3">3. Manifest 可选字段</a><a href="#plugin-manage-4">4. HTTP 接口</a><a href="#plugin-manage-5">5. 配置与状态文件</a><a href="#plugin-manage-6">6. 生命周期与联动</a><a href="#plugin-manage-7">7. 测试与回归命令</a><a href="#plugin-manage-8">8. 排障</a><a href="#plugin-manage-9">9. 新插件扩展清单</a></div><p>设置页「插件管理」用于查看、关闭、启用、重试、卸载当前实例的插件。本表供维护者排查与扩展功能使用；插件开发字段见<a href="#plugins">插件开发说明</a>。</p>
 <h3 id="plugin-manage-1">1. 功能总览</h3>
 <table>
 <tr><th>动作</th><th>生效范围</th><th>权限</th><th>可逆性</th></tr>
@@ -975,6 +991,10 @@ node --test tests/lorahub.test.cjs</code></pre>
 <tr><td>启用 / 重试</td><td>从 <code>disabled_plugins</code> 移除并定向加载目标目录；错误插件或新目录未加载项显示「重试」；旧版回退项显示「重试加载」</td><td>本机管理员</td><td>点「关闭」</td></tr>
 <tr><td>重试关闭</td><td>上次停止失败（<code>close_failed</code>）时再次尝试停止并退役该插件</td><td>本机管理员</td><td>停止成功后转为关闭状态</td></tr>
 <tr><td>卸载</td><td>先退役目标，再把插件目录移动到数据目录的 <code>.state/plugins-removed/&lt;id&gt;-UTC时间戳/</code>；<code>disabled_plugins</code> 保留该 id（tombstone），升级或重装后仍保持关闭</td><td>本机管理员；请求必须带 <code>&quot;confirm&quot;: true</code></td><td>把归档目录移回 <code>plugins/&lt;id&gt;/</code> 后在管理页点「启用」</td></tr>
+<tr><td>重载</td><td>退役旧上下文并从同目录重新激活，清理旧路由/面板/能力/事件订阅</td><td>本机管理员</td><td>再次重载或还原代码</td></tr>
+<tr><td>本地安装插件包</td><td>严格校验 zip（仅普通文件、无链接/重复/越界/超限/加密、清单合法、不覆盖预装插件），安装到 <code>plugins/&lt;id&gt;/</code> 并记录版本；加载失败自动撤销或回滚</td><td>本机管理员；<code>confirm: true</code>；升级需 <code>upgrade: true</code></td><td>回滚到上一版备份或手工移除</td></tr>
+<tr><td>回滚插件包</td><td>按 <code>.state/plugin_registry.json</code> 的上一版本备份恢复</td><td>本机管理员；<code>confirm: true</code></td><td>再次安装新版</td></tr>
+<tr><td>插件日志/诊断</td><td>查看每插件环形日志（自动脱敏）、加载错误分类、本地包注册表</td><td>本机管理员</td><td>清空日志或重载插件</td></tr>
 </table>
 <h3 id="plugin-manage-2">2. 代码位置</h3>
 <table>
@@ -986,7 +1006,7 @@ node --test tests/lorahub.test.cjs</code></pre>
 <tr><td><code>web/static/plugin-manage.js</code></td><td>设置页插件管理卡片、详情弹窗、动作与请求序列控制</td></tr>
 <tr><td><code>web/static/panel.js</code></td><td>面板列表稳健刷新（<code>refresh()</code> / <code>ready()</code> 导出、旧入口清理、空列表处理）</td></tr>
 <tr><td><code>web/static/settings.js</code>、<code>web/static/desk.js</code></td><td>按 manifest <code>group</code> 分组；面板未加载入口提示；旧字段编辑器入口检查</td></tr>
-<tr><td><code>plugins/*/manifest.json</code></td><td>13 个核心底座模块声明 <code>&quot;group&quot;: &quot;core&quot;</code>；其余默认扩展工作台</td></tr>
+<tr><td><code>plugins/*/manifest.json</code></td><td>15 个核心底座模块声明 <code>&quot;group&quot;: &quot;core&quot;</code>；其余默认扩展工作台</td></tr>
 <tr><td>测试</td><td><code>tests/test_plugin_management.py</code>、<code>tests/plugin-manage-ui.test.cjs</code> 与既有回归套件</td></tr>
 </table>
 <h3 id="plugin-manage-3">3. Manifest 可选字段</h3>
@@ -996,7 +1016,11 @@ node --test tests/lorahub.test.cjs</code></pre>
 <tr><td><code>homepage</code></td><td>string</td><td>可选插件库或项目页，仅允许 http 或 https、无用户名密码、无空白和控制字符、长度不超过 300；非法值按空忽略</td></tr>
 <tr><td><code>group</code></td><td>string</td><td>精确等于 <code>core</code> 归核心底座模块；其余或缺省归扩展工作台</td></tr>
 <tr><td><code>author</code></td><td>string</td><td>可选作者名，最多 80 字符；非字符串按空处理</td></tr>
+<tr><td><code>permissions</code></td><td>object</td><td>可选权限声明：<code>fs</code>（<code>read</code>/<code>write</code> 列表）、<code>http</code>（精确来源白名单）、<code>git</code>/<code>python</code>/<code>shell</code>/<code>storage</code>/<code>system</code>/<code>metrics</code>/<code>gallery</code> 布尔；未知字段拒绝加载</td></tr>
+<tr><td><code>settings</code></td><td>array</td><td>可选声明式设置 schema（字段见 <code>docs/plugin-dev.md</code>）；非法 schema 在加载时报错并进入诊断</td></tr>
+<tr><td><code>ui</code></td><td>object</td><td>可选 UI 贡献点：<code>titlebar</code> / <code>status</code> 数组，每项 <code>{id,label,url,title?,order?}</code>，<code>url</code> 限本插件 <code>/plugin/&lt;id&gt;/</code></td></tr>
 </table>
+<p>目录接口 <code>GET /api/plugins</code> 的 <code>catalog</code> 每项还包含 <code>permissions</code>（声明/可信/权限摘要）、<code>permission_warning</code>、<code>settings_count</code>、<code>ui_slots</code>、<code>drops</code>；错误项包含 <code>category</code> 与 <code>repair</code> 建议。</p>
 <h3 id="plugin-manage-4">4. HTTP 接口</h3>
 <table>
 <tr><th>方法与路径</th><th>权限</th><th>请求体</th><th>成功响应 data</th><th>主要错误</th></tr>
@@ -1004,6 +1028,15 @@ node --test tests/lorahub.test.cjs</code></pre>
 <tr><td><code>POST /api/plugins/disable</code></td><td>本机管理员</td><td><code>{&quot;id&quot;: &quot;&lt;plugin-id&gt;&quot;}</code></td><td><code>{&quot;id&quot;,&quot;enabled&quot;:false,&quot;loaded&quot;:false}</code></td><td>400 参数错误；403 非本机管理员或只读账号；404 插件不存在；500 停止失败</td></tr>
 <tr><td><code>POST /api/plugins/enable</code></td><td>本机管理员</td><td><code>{&quot;id&quot;: &quot;&lt;plugin-id&gt;&quot;}</code></td><td><code>{&quot;id&quot;,&quot;enabled&quot;:true,&quot;loaded&quot;:bool,&quot;fallback&quot;:bool}</code></td><td>同上；<code>loaded:false</code> 表示加载失败；<code>fallback:true</code> 表示重试失败仍用旧版；<code>close_failed</code> 时返回 500</td></tr>
 <tr><td><code>POST /api/plugins/uninstall</code></td><td>本机管理员</td><td><code>{&quot;id&quot;: &quot;&lt;plugin-id&gt;&quot;,&quot;confirm&quot;:true}</code>（<code>confirm</code> 必须为布尔 true）</td><td><code>{&quot;id&quot;,&quot;removed&quot;:true,&quot;archive&quot;:&quot;&lt;目录名&gt;&quot;,&quot;warnings&quot;:[]}</code>，<code>warnings</code> 为字符串列表，可能含 <code>leftover_staging</code></td><td>400 缺 confirm 或多余字段；403；404；500 移动失败或目录不安全</td></tr>
+<tr><td><code>POST /api/plugins/reload</code></td><td>本机管理员</td><td><code>{&quot;id&quot;: &quot;&lt;plugin-id&gt;&quot;}</code></td><td><code>{&quot;id&quot;,&quot;loaded&quot;:bool,&quot;version&quot;:&quot;…&quot;,&quot;error&quot;?}</code></td><td>已关闭或不存在的插件返回错误</td></tr>
+<tr><td><code>POST /api/plugins/install-local</code></td><td>本机管理员</td><td><code>{&quot;archive_base64&quot;:&quot;…&quot;,&quot;confirm&quot;:true,&quot;upgrade&quot;?:bool}</code></td><td><code>{&quot;id&quot;,&quot;version&quot;,&quot;installed&quot;:true,&quot;upgraded&quot;:bool,&quot;loaded&quot;:true,&quot;warnings&quot;:[]}</code></td><td>非法 zip/清单/越界/覆盖预装/加载失败</td></tr>
+<tr><td><code>POST /api/plugins/rollback</code></td><td>本机管理员</td><td><code>{&quot;id&quot;:&quot;&lt;plugin-id&gt;&quot;,&quot;confirm&quot;:true}</code></td><td><code>{&quot;id&quot;,&quot;version&quot;,&quot;rolled_back&quot;:true,&quot;load&quot;:…}</code></td><td>没有历史版本或路径不安全</td></tr>
+<tr><td><code>GET /api/plugins/logs</code></td><td>本机管理员（回环）</td><td>查询 <code>plugin</code> / <code>level</code> / <code>category</code> / <code>limit</code></td><td><code>{&quot;items&quot;:[…],&quot;stats&quot;:{…}}</code></td><td>403 非本机管理员</td></tr>
+<tr><td><code>POST /api/plugins/logs/clear</code></td><td>本机管理员（回环）</td><td><code>{&quot;plugin&quot;?: &quot;&lt;id&gt;&quot;}</code></td><td><code>{&quot;cleared&quot;:n}</code></td><td>403</td></tr>
+<tr><td><code>GET /api/plugins/diagnostics</code></td><td>本机管理员（回环）</td><td>无</td><td>错误分类、日志统计、本地包注册表、UI 槽位/拖入计数</td><td>403</td></tr>
+<tr><td><code>GET /api/plugin-settings</code></td><td>已登录用户</td><td>可选 <code>id</code> 查询</td><td>单个或全部声明 settings 插件的 schema 与有效值</td><td>400/404</td></tr>
+<tr><td><code>POST /api/plugin-settings</code></td><td>本机管理员（回环）</td><td><code>{&quot;id&quot;,&quot;values&quot;:{…}}</code> 或 <code>{&quot;id&quot;,&quot;reset&quot;:true,&quot;keys&quot;?:[…]}</code></td><td>更新后的 schema 与有效值</td><td>类型/范围/必填校验失败</td></tr>
+<tr><td><code>GET /api/ui-slots</code>、<code>GET /api/plugin_drops</code></td><td>已登录用户</td><td>无</td><td>当前已加载插件贡献的槽位与拖入规则</td><td>—</td></tr>
 </table>
 <p>写接口统一要求：管理员角色 + 回环来源（非空 remote）；保留既有 Host、Origin、Referer 与 Cookie 校验；请求体上限 64 KiB，超出返回 413 且文案按 KB/MB 自适应。</p>
 <h3 id="plugin-manage-5">5. 配置与状态文件</h3>
@@ -1222,6 +1255,7 @@ if ($LASTEXITCODE) { throw &#x27;插件校验失败&#x27; }
 <p>LoRA 触发词联动、工作流草稿和模型组件选择参考了 <a href="https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/presentation/screens/comfyui_workbench">L.Y_Comfyui_Launcher 的工作台交互</a>，由 Bridge Studio 独立实现。</p>
 <p>区域空间关系与本地打标参考了 luoye240 的 <a href="https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/penna/core/harness">L.Y_Comfyui_Launcher</a> 中的 Penna 功能，感谢 <a href="https://github.com/storyAura/Penna">Penna</a> 和 L.Y 项目贡献者。Bridge Studio 使用原生 JavaScript 和 Python 独立实现，未引入上游应用代码、词库、提示词预设或模型权重。</p></section><section id="changes"><a class="back" href="#home">回到首页 ↑</a><h2>版本变更</h2><div class="toc"><a href="#changes-1">未发布（main 后续修补）</a><a href="#changes-2">0.21.8 B+ UI3.3 发布候选版（2026-12-25）</a><a href="#changes-3">0.21.8 B+ 本地开发版</a><a href="#changes-4">0.21.8（实验版）</a><a href="#changes-5">0.21.7（实验版）</a><a href="#changes-6">0.21.6（实验版）</a><a href="#changes-7">0.21.5（实验版）</a><a href="#changes-8">0.21.3</a><a href="#changes-9">0.21.2</a><a href="#changes-10">0.21.1</a><a href="#changes-11">0.21.0</a><a href="#changes-12">0.20.0</a><a href="#changes-13">0.19.0</a><a href="#changes-14">0.18.0</a><a href="#changes-15">0.17.0</a><a href="#changes-16">0.16.1</a><a href="#changes-17">0.16.0</a><a href="#changes-18">0.15.0</a><a href="#changes-19">0.14.0</a></div><h3 id="changes-1">未发布（main 后续修补）</h3>
 <ul>
+<li>吸收 Kano 审计清单 K-01..K-23（详见 <code>docs/kano-absorption.md</code>）：多 ComfyUI 实例与共享模型目录、环境体检/依赖/加速组件/快照回滚/配方、自定义节点管理与 Git 镜像加速、统一模型库与下载队列、宿主任务中心与顶栏多卡监控、插件声明式设置/权限门面/日志诊断台/事件与服务/本地插件包安装回滚/UI 槽位与拖入规则、更新说明与手动指引、工作流整理元数据与依赖清单、图库参数差异与批量文件操作、命令面板（Ctrl+K）、本机管理员文件编辑与系统终端、ComfyUI 原生界面入口。新增 <code>env_manager</code>、<code>node_manager</code>、<code>model_hub</code>、<code>console</code>、<code>webui</code> 五个插件，插件总数 35。保留既有 30 个内置插件向后兼容；桌面壳 WebView2 内嵌页签暂以独立窗口打开替代。</li>
 <li>新导入工作流支持多采样器分组和高级采样器的 noise_seed。图库双图对比增加跟随鼠标、锁定分割位置、单图切换与并排独立缩放。</li>
 <li>LoRA 中心在安装前重新校验暂存文件内容，避免同大小且时间戳未变化的改写被漏检。安装时会额外读取一次文件。</li>
 <li>创作中心 AI 新增本地标签和角色检索、按模型设置思考强度、交互式问卷与选段改稿。结构化建议可查看原文并重试格式化，选段建议沿用待审流程。</li>
