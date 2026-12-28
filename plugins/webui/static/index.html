@@ -8,16 +8,17 @@
 </head><body>
 <main class="wrap">
   <h1>ComfyUI 原生界面</h1>
-  <p class="hint">原生节点操作请使用 ComfyUI 界面；这里只等待就绪、显示启动日志并打开当前实例地址，不代理页面。</p>
+  <p class="hint">桌面版可在独立页签打开本机实例。切回工作台保留画布，关闭页签不会停止 ComfyUI。远程实例请用浏览器打开。</p>
   <section class="card">
     <div class="row"><span>实例</span><strong id="inst">—</strong></div>
     <div class="row"><span>地址</span><code id="url">—</code></div>
     <div class="row"><span>状态</span><strong id="state">检测中…</strong></div>
-    <p class="hint" id="msg"></p>
+    <p class="hint" id="msg" role="status"></p>
     <div class="row">
       <button id="retry" type="button">重新检测</button>
-      <button id="open" type="button" class="primary">在新窗口打开</button>
-      <button id="copy" type="button">复制地址</button>
+      <button id="native" type="button" class="primary" hidden>在桌面页签打开</button>
+      <button id="open" type="button" disabled>用浏览器打开</button>
+      <button id="copy" type="button" disabled>复制地址</button>
     </div>
   </section>
   <section class="card">

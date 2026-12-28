@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using System.Linq;
+using System.Net;
 using System.Text;
 using System.Security.Cryptography;
 using System.Threading;
@@ -202,6 +203,7 @@ namespace BridgeDesktop
             }
             FormClosed += delegate {
                 closed = true; closing.Cancel();
+                CloseNative();
                 if (tray != null) {
                     tray.Visible = false;
                     tray.ContextMenuStrip.Dispose();
@@ -264,6 +266,8 @@ namespace BridgeDesktop
             if (hidden) pressId = armedId = null;
             foreach (Form popup in OwnedForms)
                 if (popup is StudioWindow) ((StudioWindow)popup).UpdateVisibility();
+            if (nativePanel != null && nativePanel.Visible && minimized) nativePanel.Hide();
+            if (nativeActive && !minimized && nativePanel != null) { nativePanel.Show(); return; }
             if (!ready) return;
             if (minimized)
             {
@@ -282,7 +286,7 @@ namespace BridgeDesktop
             {
                 suspending = false;
                 // The user may have restored the window before suspension completed.
-                if (!hidden && !closed && !Failed && !view.IsDisposed) RestoreView();
+                if (!hidden && !nativeActive && !closed && !Failed && !view.IsDisposed) RestoreView();
             }
         }
 
@@ -295,6 +299,7 @@ namespace BridgeDesktop
         void Error(string message)
         {
             if (closed || Failed) return;
+            CloseNative();
             Failed = true;
             if (!Visible) Show();
             state.Text = "Bridge Studio\n\n" + message + "\n\n请关闭此窗口后重试。";
@@ -364,6 +369,7 @@ namespace BridgeDesktop
             return @"(() => {
                 if (window !== top || location.origin !== '" + service.Origin.GetLeftPart(UriPartial.Authority) + @"' ||
                     !['/', '/index.html'].includes(location.pathname)) return;
+                Object.defineProperty(window, 'bridgeNativeComfy', { value: true });
                 const bridge = window.chrome.webview, emit = bridge.postMessage.bind(bridge);
                 const closest = Function.call.bind(Element.prototype.closest);
                 const within = (element, target) => target === element || !!element?.contains?.(target);
@@ -526,6 +532,7 @@ namespace BridgeDesktop
             core.NavigationStarting += (s, e) => {
                 if (secondary && e.Uri == "about:blank") return;
                 if (!Internal(e.Uri)) { e.Cancel = true; if (e.IsUserInitiated) OfferExternal(e.Uri); return; }
+                CloseNative();
                 navigation = e.NavigationId;
                 documentId = pressId = armedId = null;
                 try { if (service.OwnsPort) return; } catch (InvalidOperationException) { }
@@ -580,10 +587,202 @@ namespace BridgeDesktop
             });
         }
 
+        Panel nativePanel;
+        WebView2 nativeView;
+        Label nativeStatus;
+        Uri nativeTarget;
+        bool nativeActive;
+        int nativeRequest;
+
+        // Only the host resolves the target. No URL is accepted from a plugin or a window message.
+        static Uri LocalComfy(string text, int studioPort)
+        {
+            Uri target;
+            if (!Uri.TryCreate(text, UriKind.Absolute, out target) ||
+                (target.Scheme != "http" && target.Scheme != "https") ||
+                !target.IsLoopback || target.Port == studioPort || target.Port < 1 ||
+                target.UserInfo.Length != 0 || target.PathAndQuery != "/" || target.Fragment.Length != 0)
+                return null;
+            return target;
+        }
+
+        static bool SameComfyOrigin(string url, Uri target)
+        {
+            Uri u;
+            return Uri.TryCreate(url, UriKind.Absolute, out u) && u.Scheme == target.Scheme &&
+                u.Host == target.Host && u.Port == target.Port && u.UserInfo.Length == 0;
+        }
+
+        async Task<Uri> ResolveNative(int requestId)
+        {
+            var cookies = await view.CoreWebView2.CookieManager.GetCookiesAsync(service.Origin.AbsoluteUri);
+            var session = cookies.Single(c => c.Name == "ab_token" && c.IsHttpOnly && c.Path == "/" &&
+                c.Domain == service.Origin.Host);
+            if (requestId != nativeRequest || !service.OwnsPort) throw new OperationCanceledException();
+            var request = (HttpWebRequest)WebRequest.Create(new Uri(service.Origin, "api/webui/desktop"));
+            request.Proxy = null;
+            request.AllowAutoRedirect = false;
+            request.CookieContainer = new CookieContainer();
+            request.CookieContainer.Add(service.Origin, new Cookie(session.Name, session.Value, "/"));
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(closing.Token))
+            using (timeout.Token.Register(request.Abort))
+            {
+                timeout.CancelAfter(5000);
+                using (var response = (HttpWebResponse)await request.GetResponseAsync())
+                {
+                    if (response.StatusCode != HttpStatusCode.OK || response.ContentLength < 1 ||
+                        response.ContentLength > 512 || !response.ContentType.StartsWith("text/plain"))
+                        throw new InvalidDataException();
+                    using (var reader = new StreamReader(response.GetResponseStream()))
+                    {
+                        Uri target = LocalComfy(await reader.ReadToEndAsync(), service.Origin.Port);
+                        if (target == null || !service.OwnsPort) throw new InvalidDataException();
+                        return target;
+                    }
+                }
+            }
+        }
+
+        void CloseNative()
+        {
+            nativeRequest++;
+            nativeActive = false;
+            if (nativePanel != null) nativePanel.Dispose();
+            nativePanel = null;
+            nativeView = null;
+            nativeTarget = null;
+            nativeStatus = null;
+        }
+
+        void BackToStudio(bool close)
+        {
+            nativeRequest++;
+            nativeActive = false;
+            if (nativePanel != null) nativePanel.Hide();
+            if (close || nativeTarget == null) CloseNative();
+            if (!closed && !Failed && !hidden) { RestoreView(); view.Focus(); }
+        }
+
+        void CreateNativePanel()
+        {
+            nativePanel = new Panel { Dock = DockStyle.Fill, BackColor = BackColor };
+            var bar = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top };
+            bar.Items.Add("← 工作台", null, delegate { BackToStudio(false); });
+            bar.Items.Add(new ToolStripSeparator());
+            bar.Items.Add("ComfyUI · 重新检测", null, delegate { OpenNative(); });
+            bar.Items.Add("启动日志", null, delegate {
+                BackToStudio(false);
+                view.CoreWebView2.ExecuteScriptAsync("window.agentBridgePanels?.open('webui')");
+            });
+            bar.Items.Add("浏览器打开", null, delegate {
+                if (nativeTarget != null) OfferExternal(nativeTarget.AbsoluteUri);
+            });
+            bar.Items.Add("关闭页签", null, delegate { BackToStudio(true); });
+            nativeStatus = new Label { Dock = DockStyle.Fill, ForeColor = Color.White,
+                TextAlign = ContentAlignment.MiddleCenter, Font = state.Font };
+            nativePanel.Controls.Add(nativeStatus);
+            nativePanel.Controls.Add(bar);
+            Controls.Add(nativePanel);
+        }
+
+        async void OpenNative()
+        {
+            if (closed || Failed || hidden || secondary || !ShelfPage(view.CoreWebView2.Source)) return;
+            int id = ++nativeRequest;
+            try
+            {
+                if (nativePanel == null) CreateNativePanel();
+                nativeActive = true;
+                view.Hide();
+                nativePanel.Show();
+                nativePanel.BringToFront();
+                nativeStatus.Show();
+                if (nativeView != null) nativeView.Hide();
+                Uri target = null;
+                for (int attempt = 1; attempt <= 15; attempt++)
+                {
+                    nativeStatus.Text = "正在等待本机 ComfyUI 就绪…  " + attempt + "/15\n\n未启动时，请先返回工作台启动 ComfyUI。";
+                    try { target = await ResolveNative(id); }
+                    catch (WebException ex)
+                    {
+                        using (var response = ex.Response as HttpWebResponse)
+                        {
+                            if (response == null || response.StatusCode != HttpStatusCode.ServiceUnavailable) throw;
+                        }
+                    }
+                    if (id != nativeRequest) return;
+                    if (target != null) break;
+                    if (attempt < 15) await Task.Delay(2000, closing.Token);
+                    if (id != nativeRequest) return;
+                }
+                if (target == null) { nativeStatus.Text = "ComfyUI 尚未就绪。请查看启动日志，再点击重新检测。"; return; }
+                if (nativeView != null && target == nativeTarget)
+                {
+                    nativeStatus.Hide(); nativeView.Show(); nativeView.Focus();
+                    return;
+                }
+                if (nativeView != null) nativeView.Dispose();
+                nativeTarget = null;
+                var tab = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BackColor };
+                nativeView = tab;
+                nativePanel.Controls.Add(tab);
+                tab.BringToFront();
+                var options = environment.CreateCoreWebView2ControllerOptions();
+                options.ProfileName = "ComfyUI-" + target.Port;
+                await tab.EnsureCoreWebView2Async(environment, options);
+                if (id != nativeRequest || tab.IsDisposed) return;
+                var core = tab.CoreWebView2;
+                core.Settings.AreHostObjectsAllowed = false;
+                core.Settings.IsWebMessageEnabled = false;
+                core.Settings.AreDevToolsEnabled = false;
+                core.Settings.IsGeneralAutofillEnabled = false;
+                core.Settings.IsPasswordAutosaveEnabled = false;
+                core.PermissionRequested += (s, e) => { e.State = CoreWebView2PermissionState.Deny; };
+                core.NavigationStarting += (s, e) => {
+                    if (SameComfyOrigin(e.Uri, target)) return;
+                    e.Cancel = true;
+                    if (e.IsUserInitiated) OfferExternal(e.Uri);
+                };
+                core.NewWindowRequested += (s, e) => {
+                    e.Handled = true;
+                    if (e.IsUserInitiated) OfferExternal(e.Uri);
+                };
+                core.NavigationCompleted += (s, e) => {
+                    if (nativeView != tab || e.IsSuccess || e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
+                    nativeTarget = null;
+                    tab.Hide(); nativeStatus.Show();
+                    nativeStatus.Text = "ComfyUI 页面加载失败：" + e.WebErrorStatus + "。请重新检测。";
+                };
+                core.ProcessFailed += (s, e) => {
+                    if (nativeView != tab) return;
+                    nativeTarget = null;
+                    tab.Hide(); nativeStatus.Show();
+                    nativeStatus.Text = "ComfyUI 页面进程异常，请重新检测。";
+                };
+                nativeTarget = target;
+                nativeStatus.Hide();
+                core.Navigate(target.AbsoluteUri);
+                tab.Focus();
+            }
+            catch (Exception)
+            {
+                if (id != nativeRequest || closed || nativeStatus == null) return;
+                if (nativeView != null) nativeView.Hide();
+                nativeStatus.Show();
+                nativeStatus.Text = "无法打开原生页签。请在启动日志页核对本机实例、连接和管理员状态，或用浏览器打开。";
+            }
+        }
+
         async void NewWindow(object sender, CoreWebView2NewWindowRequestedEventArgs e)
         {
             e.Handled = true;
             if (closed || !e.IsUserInitiated) return;
+            if (!secondary && e.Uri == new Uri(service.Origin, "plugin/webui/#desktop").AbsoluteUri &&
+                ShelfPage(view.CoreWebView2.Source) && !hidden && !Failed)
+            {
+                BeginInvoke((Action)OpenNative);
+                return;
+            }
             if (!Internal(e.Uri) && e.Uri != "about:blank") { OfferExternal(e.Uri); return; }
             var deferral = e.GetDeferral();
             StudioWindow popup = null;

@@ -45,6 +45,6 @@
 | Hello 示例插件 | `hello` 1.0.0 | 用于学习注册接口，不要把样例当成生产数据源。 |
 | 模型库 | `model_hub` 1.0.0 | 全类型模型扫描、只读共享目录、哈希去重、整理与回收站、Civitai/HuggingFace 检索与统一下载队列。 |
 | 文件与终端 | `console` 1.0.0 | 本机管理员限定根目录浏览、纯文本编辑（乐观锁+备份）与系统终端入口。 |
-| ComfyUI 原生界面 | `webui` 1.0.0 | 等待就绪、重试提示、启动日志与在新窗口打开当前实例原生 WebUI。 |
+| ComfyUI 原生界面 | `webui` 1.0.0 | 桌面版点顶栏 ComfyUI，在独立页签打开当前本机实例。自动检测就绪，返回工作台保留画布，关闭页签不停止服务。可按批次看启动日志；远程实例或网页版用浏览器打开。 |
 
 外装的 [ComfyUI 节点](../companions/ComfyUI-Image-Meta-Inspector/README.md)和 [AstrBot 适配器](../companions/astrbot_plugin_studio_inbox/README.md)不计入以上 35 个顶层插件，需单独安装。

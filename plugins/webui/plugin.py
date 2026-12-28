@@ -1,4 +1,4 @@
-"""ComfyUI 原生 WebUI 入口（K-14）：就绪等待、重试提示、日志与外链打开。
+"""ComfyUI 原生 WebUI 入口（K-14）：桌面页签、就绪等待、日志与外链打开。
 
 不经过 BS HTTP 服务代理 ComfyUI；本插件只做只读探测与日志读取，桌面壳/浏览器
 负责打开当前实例的 comfy_url。
@@ -37,6 +37,9 @@ def _probe_view(url: str, cfg=None):
                 "message": res.get("message") or "ComfyUI 尚未响应（未启动或端口不可达）"}
     stats = res.get("stats") if isinstance(res.get("stats"), dict) else {}
     system = stats.get("system") if isinstance(stats.get("system"), dict) else {}
+    if not isinstance(stats.get("system"), dict) or not isinstance(stats.get("devices"), list):
+        return {"ok": False, "error_code": "not_comfy",
+                "message": "端口有响应，但 /system_stats 不是 ComfyUI 状态。请检查当前实例地址。"}
     devices = []
     for dev in (stats.get("devices") or [])[:8]:
         if not isinstance(dev, dict):
@@ -73,8 +76,25 @@ def setup(ctx):
             "devices": probe.get("devices", []),
         }
 
+    status.no_store = True
     status.local_browser_only = True
     ctx.register_route("GET", "/api/webui/status", status)
+
+    def desktop(query=None, body=None):
+        # The native tab resolves the active instance itself, never from a page-supplied URL.
+        authorize()
+        cfg = ctx.config()
+        url = str(cfg.get("comfy_url") or "").rstrip("/")
+        headers = {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "private, no-store"}
+        if not remote.url_loopback(url):
+            return 403, headers, b""
+        probe = _probe_view(url, cfg)
+        if not probe["ok"]:
+            return (409 if probe["error_code"] in ("not_comfy", "bad_param") else 503), headers, b""
+        return 200, headers, url.encode("utf-8")
+
+    desktop.local_browser_only = True
+    ctx.register_route("GET", "/api/webui/desktop", desktop)
 
     def log(query, body=None):
         authorize()
@@ -85,6 +105,7 @@ def setup(ctx):
             raise CliError("bad_param", "清空日志需要指定 name")
         return comfy_log.read(config.state_dir("logs"), body)
 
+    log.no_store = True
     log.local_browser_only = True
     ctx.register_route("GET", "/api/webui/log", log)
     ctx.register_route("POST", "/api/webui/log", log)

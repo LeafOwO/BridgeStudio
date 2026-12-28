@@ -210,16 +210,14 @@
     btn.id = 'openComfyUIBtn';
     btn.type = 'button';
     btn.className = 'hbtn';
-    btn.title = status.up ? '在新窗口打开 ComfyUI 原生界面' : 'ComfyUI 未就绪：点击后可按状态重试';
+    btn.title = '打开当前实例的 ComfyUI 原生界面与启动日志';
     btn.textContent = 'ComfyUI';
     btn.onclick = function () {
-      var url = '';
-      try {
-        var u = new URL(status.url);
-        if (u.protocol === 'http:' || u.protocol === 'https:') url = u.href;
-      } catch (e) { url = ''; }
-      if (!url) { notify('ComfyUI 地址不可用', 3000); return; }
-      window.open(url, '_blank', 'noopener,noreferrer');
+      if (window.bridgeNativeComfy === true && status.loopback) {
+        window.open('/plugin/webui/#desktop', '_blank', 'noopener,noreferrer');
+      } else if (!window.agentBridgePanels || !window.agentBridgePanels.open('webui')) {
+        window.open('/plugin/webui/', '_blank', 'noopener,noreferrer');
+      }
     };
     header.insertBefore(btn, el('comfyAction') || null);
   }

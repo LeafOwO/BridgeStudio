@@ -192,6 +192,46 @@ class ConsoleWebuiTests(unittest.TestCase):
             with self.assertRaises(CliError):
                 plugins.call_route(log_route, {})
 
+    def test_native_tab_only_returns_ready_local_target(self):
+        route = _route(self.webui, "GET", "/api/webui/desktop")
+        status = _route(self.webui, "GET", "/api/webui/status")
+        self.assertTrue(route.local_browser_only)
+        with plugins.request_context("viewer", "127.0.0.1"), self.assertRaises(CliError):
+            plugins.call_route(route, {})
+        with plugins.request_context("admin", "192.0.2.1"), self.assertRaises(CliError):
+            plugins.call_route(route, {})
+        with self._admin(), patch("agentbridge.remote.probe") as probe:
+            probe.return_value = {"ok": False, "error_code": "unreachable"}
+            self.assertEqual(plugins.call_route(route, {})[0], 503)
+            for stats in ({}, {"system": {}, "devices": "GPU"}, {"devices": []}):
+                probe.return_value = {"ok": True, "stats": stats}
+                self.assertEqual(plugins.call_route(status, {})["error_code"], "not_comfy")
+                self.assertEqual(plugins.call_route(route, {})[0], 409)
+            probe.return_value = {"ok": True, "stats": {"system": {"os": "nt"}, "devices": []}}
+            for port in (8188, 18188):
+                url = f"http://127.0.0.1:{port}"
+                self._set_instance(url, False)
+                code, headers, body = plugins.call_route(route, {"url": "https://example.invalid"})
+                self.assertEqual((code, body), (200, url.encode()))
+                self.assertIn("no-store", headers["Cache-Control"])
+            self._set_instance("http://gpu.example.invalid:8188", True)
+            probe.reset_mock()
+            self.assertEqual(plugins.call_route(route, {})[0], 403)
+            probe.assert_not_called()
+
+    def test_webui_log_reads_selected_batch(self):
+        route = _route(self.webui, "POST", "/api/webui/log")
+        logs = config.state_dir("logs")
+        with self._admin():
+            for index in range(2):
+                name = f"comfy_run_20260101_123456_00000{index}.log"
+                (logs / name).write_text(f"batch {index}", encoding="utf-8")
+            for index in range(2):
+                name = f"comfy_run_20260101_123456_00000{index}.log"
+                result = plugins.call_route(route, {}, {"name": name})
+                self.assertEqual(result["name"], name)
+                self.assertIn(f"batch {index}", result["text"])
+
     def test_remote_status_route_reports_policy(self):
         config.update(lambda c: c.__setitem__("comfy_url", "http://gpu.example.invalid:8188"))
         config.update(lambda c: c.__setitem__("allow_remote_comfy", False))

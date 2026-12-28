@@ -67,6 +67,14 @@ class DesktopContract(unittest.TestCase):
                          '".state", "desktop", "WebView2"', 'service.OwnsPort', 'AreHostObjectsAllowed = false',
                          'IsWebMessageEnabled = false', 'AreDevToolsEnabled = false', 'AutoScaleMode.Dpi'):
             self.assertIn(fragment, src)
+        for fragment in ('api/webui/desktop', 'target.IsLoopback', 'target.Port == studioPort',
+                         'request.AllowAutoRedirect = false', 'options.ProfileName = "ComfyUI-"',
+                         'SameComfyOrigin(e.Uri, target)', 'id != nativeRequest', 'BackToStudio(true)'):
+            self.assertIn(fragment, src)
+        native = src[src.index('async void OpenNative()'):src.index('async void NewWindow(')]
+        self.assertIn('IsWebMessageEnabled = false', native)
+        self.assertIn('AreHostObjectsAllowed = false', native)
+        self.assertNotIn('WebMessageReceived +=', native)
         self.assertNotIn('Forms.Timer', src)
         self.assertIn('if (!first) return RequestActivation(name, wake)', src)
         self.assertIn('reply.WaitOne(5000) ? 0 : 1', src)

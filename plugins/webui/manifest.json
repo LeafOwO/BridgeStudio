@@ -5,7 +5,7 @@
   "api": 2,
   "min_framework_version": "0.21.8",
   "entry": "plugin.py",
-  "description": "等待 ComfyUI 就绪、查看启动日志并在独立窗口打开原生 WebUI",
+  "description": "在桌面页签打开本机 ComfyUI，支持就绪等待、启动日志与外部浏览器",
   "author": "agent-bridge",
   "group": "extension",
   "permissions": {

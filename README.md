@@ -258,7 +258,7 @@ python -m venv .venv
 | [`web`](plugins/web/manifest.json) | Web 界面 | 1.1.0 | 启动手机可访问的单页界面 |
 | [`model_hub`](plugins/model_hub/manifest.json) | 模型库 | 1.0.0 | 统一模型库、只读共享目录、哈希去重、回收站、Civitai/HuggingFace 与下载队列 |
 | [`console`](plugins/console/manifest.json) | 文件与终端 | 1.0.0 | 本机管理员文件浏览、纯文本编辑（乐观锁/备份）与系统终端入口 |
-| [`webui`](plugins/webui/manifest.json) | ComfyUI 原生界面 | 1.0.0 | 等待就绪、日志查看与新窗口打开原生 WebUI |
+| [`webui`](plugins/webui/manifest.json) | ComfyUI 原生界面 | 1.0.0 | 桌面本机页签、就绪重试、启动日志与浏览器入口 |
 
 > 另有 3 个可选伴随组件（Windows 桌面壳 [companions/desktop](companions/desktop/README.md)、ComfyUI 节点 [Image-Meta-Inspector](companions/ComfyUI-Image-Meta-Inspector/README.md)、AstrBot 采集适配器 [astrbot_plugin_studio_inbox](companions/astrbot_plugin_studio_inbox/README.md)），不计入上述 35 个顶层插件；解压主包不会自动把它们安装到外部软件。
 
