@@ -458,7 +458,7 @@ def register(sub, root):
     r.add_argument("--continue-on-error", action="store_true", help="某条失败后继续提交剩下的")
     r.set_defaults(handler=run_batch)
 
-    gg = sp.add_parser("gen", help="用 V6 生成器抽 N 条不重复提示词并排队")
+    gg = sp.add_parser("gen", help="用另装的本地引擎抽 N 条不重复提示词并排队")
     gg.add_argument("--wf", required=True)
     gg.add_argument("--count", type=int, required=True, help="出几张（1-50）")
     gg.add_argument("--level", default="sfw", help="sfw / suggestive / explicit / hardcore / extreme / any")

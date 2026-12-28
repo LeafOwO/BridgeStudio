@@ -5,7 +5,7 @@ function library(){
     btn('导出',()=>download('Bridge-创作工程.json',JSON.stringify(S.doc,null,2)))),
     el('div','subtabs',...['系列','角色','技能','素材'].map(t=>btn(t,()=>{S.tool=t;library();},t===S.tool?'active':''))));
   if(S.tool==='素材'){
-    box.append(btn('画师与图鉴',tagsView,'line'),btn('图库选图',galleryView,'line'),
+    box.append(btn('随机搭配',promptPreview,'line'),btn('画师与图鉴',tagsView,'line'),btn('图库选图',galleryView,'line'),
       unifiedAssets(),
       btn('导入创作台正文',async()=>{
         const info=await bridge.request('creative.inspect',{});addText(info.params[info.slot]||'','创作台');
@@ -80,6 +80,60 @@ function useCharacter(x){
       btn('加入系列设定',()=>{S.s.notes+='\n'+[x.title,x.traits,dress.value].join(' ');modal.close();change('角色设定',true);}),
       btn('编辑',()=>editResource('characters',x))));
 }
+async function promptPreview(){
+  const page=S.p;
+  const request=(op,data)=>BridgeSDK.api('/api/prompt/v1/'+op,{method:'POST',body:JSON.stringify(data)});
+  const {pools}=await request('sources',{});
+  if(S.p!==page||modal.open)return;
+  const options=[...pools.map((p,i)=>[String(i),'本地池 · '+p.label]),['wardrobe','Anima 衣橱 V6']];
+  const source=select(options,options[0][0],reset,'提示词来源');
+  const seed=field('','抽词种子，留空随机',reset);
+  seed.inputMode='numeric';
+  const info=hint(''),status=hint(''),text=area('','预览结果');
+  text.readOnly=true;text.rows=7;
+  status.setAttribute('aria-live','polite');
+  let result=null;
+  function reset(){
+    result=null;insert.disabled=true;text.value='';status.textContent='';
+    info.textContent=source.value==='wardrobe'
+      ?'需本机 ComfyUI 已安装衣橱 V6。仅请求 SFW，不自动选角。请核对结果。'
+      :'从本地提示词池抽取，保留原有占位符。';
+  }
+  const insert=btn('追加到本页',()=>{
+    if(!result||!modal.open||!insert.isConnected)return;
+    if(S.p!==page)throw Error('当前页面已切换，请重新预览');
+    if(page.sections.length>=250)throw Error('本页段落已满');
+    const item=result;
+    result=null;modal.close();
+    addText(item.text,item.source==='wardrobe'?'衣橱搭配':'随机池');
+  },'primary');
+  const draw=btn('抽取预览',async()=>{
+    reset();
+    const data=source.value==='wardrobe'?{source:'wardrobe'}:{source:'pool',pool:pools[Number(source.value)].id};
+    if(seed.value.trim()){
+      if(!/^\d+$/.test(seed.value.trim())||!Number.isSafeInteger(Number(seed.value))){
+        status.textContent='请填写非负安全整数，或留空随机抽取';return;
+      }
+      data.seed=Number(seed.value);
+    }
+    draw.disabled=seed.disabled=source.disabled=true;
+    status.textContent='正在抽取…';
+    try{
+      const item=await request('preview',data);
+      if(!modal.open||!draw.isConnected||S.p!==page)return;
+      result=item;text.value=item.text;
+      status.textContent=[item.version&&('V'+item.version),'抽词种子 '+item.seed,item.summary].filter(Boolean).join(' · ');
+      insert.disabled=false;
+    }catch(error){
+      status.textContent=error.message;
+    }finally{
+      draw.disabled=seed.disabled=source.disabled=false;
+    }
+  });
+  reset();
+  dialog('随机搭配',source,info,seed,row(draw,insert),status,text);
+}
+
 function tagsView(){
   const frame=el('iframe'),ticket=M.id();
   frame.src='/plugin/tag_library/?picker=extractor&ticket='+ticket;

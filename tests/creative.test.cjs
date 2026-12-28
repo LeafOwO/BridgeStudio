@@ -152,3 +152,66 @@ test('character aliases match whole English words and at most three cards',()=>{
   assert.deepEqual(replies.actors(actors,'annual 艾玛 星空 旅人 万物'),actors.slice(1,4));
   assert.deepEqual(replies.actors(actors,'EMILIA'),[actors[1]]);
 });
+
+function previewHarness(){
+  const fs=require('node:fs'),vm=require('node:vm'),buttons={},calls=[],added=[];
+  const modal={open:false,close(){this.open=false;}};
+  const ctx={S:{p:{sections:[]}},modal,window:{addEventListener(){}},
+    BridgeSDK:{api:async(path,options)=>{
+      calls.push([path,JSON.parse(options.body)]);
+      if(path.endsWith('/sources'))return {pools:[{id:'local',label:'Local'}]};
+      return ctx.reply();
+    }},
+    btn:(label,click)=>buttons[label]={click,isConnected:true},hint:()=>({setAttribute(){}}),
+    area:()=>({}),row:()=>{},select:(opts,value,change)=>({value,change}),
+    field:(value,title,change)=>({value,change}),
+    dialog:(title,source,info,seed,actions,status,text)=>{
+      modal.open=true;Object.assign(ctx,{source,seed,status,text});
+    },addText:t=>added.push(t)};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../plugins/creative_studio/static/library.js'),'utf8'),ctx);
+  return {ctx,buttons,calls,added};
+}
+
+test('preview is opt-in and appends only the confirmed draw',async()=>{
+  const {ctx,buttons,calls,added}=previewHarness();
+  await ctx.promptPreview();
+  const draw=buttons['抽取预览'],insert=buttons['追加到本页'];
+  assert.equal(calls.length,1);
+  ctx.reply=()=>({text:'sky',source:'pool',seed:0});
+  ctx.seed.value='0';
+  await draw.click();
+  assert.deepEqual(calls[1],['/api/prompt/v1/preview',{source:'pool',pool:'local',seed:0}]);
+  assert.equal(ctx.text.value,'sky');
+  assert.deepEqual(added,[]);
+  ctx.source.value='wardrobe';ctx.source.change();
+  assert.equal(insert.disabled,true);
+  assert.equal(ctx.text.value,'');
+  ctx.reply=()=>({text:'forest',source:'wardrobe',seed:0});
+  await draw.click();
+  assert.deepEqual(calls[2][1],{source:'wardrobe',seed:0});
+  insert.click();insert.click();
+  assert.deepEqual(added,['forest']);
+});
+
+test('preview rejects unsafe seeds, recovers on error and ignores late replies',async()=>{
+  const {ctx,buttons,calls,added}=previewHarness();
+  await ctx.promptPreview();
+  const draw=buttons['抽取预览'],insert=buttons['追加到本页'];
+  ctx.seed.value='9007199254740992';
+  await draw.click();
+  assert.equal(calls.length,1);
+  ctx.seed.value='';
+  ctx.reply=()=>{throw Error('offline');};
+  await draw.click();
+  assert.equal(ctx.status.textContent,'offline');
+  assert.equal(draw.disabled,false);
+  let finish;
+  ctx.reply=()=>new Promise(resolve=>finish=resolve);
+  const pending=draw.click();
+  ctx.S.p={sections:[]};
+  finish({text:'late'});
+  await pending;
+  assert.equal(insert.disabled,true);
+  insert.click();
+  assert.deepEqual(added,[]);
+});

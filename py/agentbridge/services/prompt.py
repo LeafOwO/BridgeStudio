@@ -41,8 +41,11 @@ BREAST_SIZES = ["不指定", "平胸", "小胸", "中等", "大胸", "巨乳", "
 
 
 def register(sub, root):
-    p = sub.add_parser("prompt", help="提示词：build / check / random / pools / gen")
+    p = sub.add_parser("prompt", help="提示词：build / check / random / pools / preview / gen")
     sp = p.add_subparsers(dest="prompt_action", required=True)
+
+    from . import prompt_sources
+    prompt_sources.register(sp)
 
     b = sp.add_parser("build", help="把 draft.json 编译成提示词")
     b.add_argument("draft")
@@ -68,7 +71,7 @@ def register(sub, root):
     l = sp.add_parser("pools", help="列出所有池")
     l.set_defaults(handler=run_pools)
 
-    g = sp.add_parser("gen", help="Anima V6 随机词（6.30.0）：15 段 / 57 字段 / 1139 词条")
+    g = sp.add_parser("gen", help="本地随机引擎（需另装）。单次预览请用 prompt preview")
     g.add_argument("--level", default="sfw", choices=LEVELS)
     g.add_argument("--seed", type=int, help="-1 = 每次重抽；>=0 = 可复现")
     g.add_argument("--tag-cap", default="自动", choices=TAG_CAPS, help="tag 数量上限")
@@ -94,7 +97,7 @@ def register(sub, root):
     g.add_argument("--batch", type=int, default=1, help="一次生成几条（上限 50）")
     g.add_argument("--unique", action="store_true", help="批次内去重")
     g.add_argument("--engine", default="anima", choices=["anima", "moss"],
-                   help="anima = V6 tag 串（6.30.0）；moss = MOSS 散文/法典/景别")
+                   help="anima = 本地 tag 引擎；moss = MOSS 散文/法典/景别")
     g.add_argument("--person-mode", default="自动", choices=["自动", "强制单人", "强制多人", "群交转触手"])
     g.add_argument("--output-mode", default="词条", choices=["词条", "散文"])
     g.add_argument("--comp-mode", default="默认", choices=["默认", "壁纸"])
@@ -388,7 +391,7 @@ def run_gen(args) -> int:
     """随机词生成（anima / moss 两套引擎）。--batch 时档位对每一条都生效。"""
     from importlib.util import find_spec
     if find_spec(__package__ + '.animav4') is None:
-        raise CliError('not_found', '当前安装未包含随机引擎。请导入自己的工作流或配置随机池。')
+        raise CliError('not_found', '当前安装未包含本地随机引擎。可用 prompt preview --source wardrobe 或 prompt random --pool <id>。')
     from .animav4 import R
 
     count = max(1, int(args.batch or 1))
