@@ -32,7 +32,7 @@ for _key in list(os.environ):
 os.environ.update(AGENT_BRIDGE_HOME=str(HOME), AGENT_BRIDGE_ROOT=str(APP))
 sys.path[:0] = [str(APP / "py"), str(APP / "web")]
 
-from agentbridge import config, plugin_settings, plugins  # noqa: E402
+from agentbridge import comfy, config, plugin_settings, plugins  # noqa: E402
 from agentbridge.output import CliError  # noqa: E402
 import server  # noqa: E402
 
@@ -66,10 +66,20 @@ class ConsoleWebuiTests(unittest.TestCase):
         cls.webui = next(c for c in plugins.discover() if c.plugin_id == "webui")
         config.update(lambda c: c.__setitem__("comfy_dir", str(COMFY)))
 
+    def _set_instance(self, url, remote):
+        config.update(lambda c: (
+            c.__setitem__("comfy_dir", str(COMFY)),
+            c.__setitem__("instances", [{"id": "default", "name": "默认实例",
+                                          "comfy_url": url, "comfy_dir": str(COMFY),
+                                          "remote": remote}]),
+            c.__setitem__("active_instance", "default"),
+            c.__setitem__("comfy_url", url),
+            c.__setitem__("remote", remote),
+            c.__setitem__("allow_remote_comfy", False),
+        ))
+
     def setUp(self):
-        config.update(lambda c: c.__setitem__("comfy_dir", str(COMFY)))
-        config.update(lambda c: c.__setitem__("comfy_url", "http://127.0.0.1:8188"))
-        config.update(lambda c: c.__setitem__("allow_remote_comfy", False))
+        self._set_instance("http://127.0.0.1:8188", False)
 
     def _admin(self):
         return plugins.request_context("admin", "127.0.0.1")
@@ -108,6 +118,17 @@ class ConsoleWebuiTests(unittest.TestCase):
             new_file = plugins.call_route(save_file, {}, {"root_id": "comfy", "path": "sub/new.txt", "content": "new", "confirm": True})
             self.assertTrue(new_file["saved"])
             self.assertEqual((COMFY / "sub" / "new.txt").read_text(encoding="utf-8"), "new")
+            # GBK 文本可读取，保存后统一按 UTF-8 写盘
+            gbk_file = COMFY / "gbk.txt"
+            gbk_file.write_bytes("中文 GBK".encode("gbk"))
+            opened_gbk = plugins.call_route(read_file, {}, {"root_id": "comfy", "path": "gbk.txt"})
+            self.assertEqual(opened_gbk["content"], "中文 GBK")
+            saved_gbk = plugins.call_route(save_file, {}, {
+                "root_id": "comfy", "path": "gbk.txt", "content": opened_gbk["content"] + "，已编辑",
+                "expected_sha256": opened_gbk["sha256"], "confirm": True,
+            })
+            self.assertTrue(saved_gbk["saved"])
+            self.assertEqual(gbk_file.read_text(encoding="utf-8"), "中文 GBK，已编辑")
             with self.assertRaises(CliError):
                 plugins.call_route(save_file, {}, {"root_id": "comfy", "path": "nodir/new.txt", "content": "x", "confirm": True})
             with self.assertRaises(CliError) as ex:
@@ -180,6 +201,33 @@ class ConsoleWebuiTests(unittest.TestCase):
             self.assertFalse(data["allowed"])
             self.assertEqual(data["probe"]["error_code"], "remote_not_allowed")
             self.assertFalse(data["tunnel"]["configured"])
+
+    def test_remote_gate_covers_active_instance_and_comfy_client(self):
+        url = "http://gpu.example.invalid:8188"
+        stats = {"system": {"comfyui_version": "0.test"}, "devices": []}
+        status = _route(self.webui, "GET", "/api/webui/status")
+        # 实例 remote:true + 全局 false：webui/status 与 ComfyClient 均放行
+        self._set_instance(url, True)
+        with patch("agentbridge.remote.probe", return_value={"ok": True, "error_code": "", "message": "", "stats": stats}):
+            with self._admin():
+                allowed = plugins.call_route(status, {})
+                self.assertTrue(allowed["up"])
+        client = comfy.ComfyClient(timeout=0.01)
+        self.assertEqual(client.base_url, url)
+        client.close()
+        # 实例 remote:false + 全局 false：webui/status 拒绝，ComfyClient 抛 remote_not_allowed
+        self._set_instance(url, False)
+        with self._admin():
+            denied = plugins.call_route(status, {})
+            self.assertEqual(denied["error_code"], "remote_not_allowed")
+        with self.assertRaises(CliError) as ex:
+            comfy.ComfyClient(timeout=0.01)
+        self.assertEqual(ex.exception.code, "remote_not_allowed")
+        # 回环地址不受门禁影响
+        self._set_instance("http://127.0.0.1:8188", False)
+        local = comfy.ComfyClient(timeout=0.01)
+        self.assertEqual(local.base_url, "http://127.0.0.1:8188")
+        local.close()
 
 
 if __name__ == "__main__":

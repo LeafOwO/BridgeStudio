@@ -36,7 +36,8 @@ def _bad(msg: str, hint: str = "") -> CliError:
 
 
 def _state_root() -> Path:
-    return config.state_dir()
+    # 插件注册表/备份/暂存属于全局插件根，不随当前实例切换（K-21）。
+    return config.global_state_dir()
 
 
 def _registry_path() -> Path:
@@ -92,13 +93,14 @@ def _validate_entry(info: zipfile.ZipInfo, names_seen: set[str]) -> str:
     if file_type in (stat.S_IFLNK, stat.S_IFCHR, stat.S_IFBLK, stat.S_IFIFO, stat.S_IFSOCK):
         raise _bad(f"压缩包包含链接或特殊文件：{name[:80]}")
     is_dir = name.endswith("/")
-    if is_dir:
-        if file_type not in (0, stat.S_IFDIR):
-            raise _bad(f"目录条目类型不合法：{name[:80]}")
-        return name.rstrip("/")
-    if file_type not in (0, stat.S_IFREG):
+    normalized = name.rstrip("/") if is_dir else name
+    if is_dir and file_type not in (0, stat.S_IFDIR):
+        raise _bad(f"目录条目类型不合法：{name[:80]}")
+    if not is_dir and file_type not in (0, stat.S_IFREG):
         raise _bad(f"条目不是普通文件：{name[:80]}")
-    parts = name.split("/")
+    if not normalized:
+        raise _bad(f"压缩包条目路径不合法：{name[:80]}")
+    parts = normalized.split("/")
     for part in parts:
         if part in ("", ".", ".."):
             raise _bad(f"压缩包条目路径越界：{name[:80]}")
@@ -106,15 +108,15 @@ def _validate_entry(info: zipfile.ZipInfo, names_seen: set[str]) -> str:
             raise _bad(f"压缩包条目含非法字符：{name[:80]}")
         if _RESERVED.match(part):
             raise _bad(f"压缩包条目使用系统保留名：{name[:80]}")
-    if len(name) > MAX_PATH_LEN:
+    if len(normalized) > MAX_PATH_LEN:
         raise _bad("压缩包条目路径过长")
-    key = name.casefold()
+    key = normalized.casefold()
     if key in names_seen:
         raise _bad(f"压缩包包含重复条目：{name[:80]}")
     names_seen.add(key)
-    if info.file_size > MAX_TOTAL_BYTES:
+    if not is_dir and info.file_size > MAX_TOTAL_BYTES:
         raise _bad(f"条目过大：{name[:80]}")
-    return name
+    return normalized
 
 
 def _extract_zip(data: bytes, staging: Path) -> tuple[str, list[str]]:
@@ -260,6 +262,10 @@ def install_local(data: bytes, *, confirm: bool = False, upgrade: bool = False) 
         _prefix, names = _extract_zip(bytes(data), staging)
         manifest = _validate_package_manifest(staging)
         pid = manifest["id"]
+        if permissions.is_trusted(pid):
+            raise CliError("forbidden",
+                           f"插件 {pid} 是内置插件 id，不能通过本地包安装或替换。",
+                           hint="内置插件即使已卸载也保留可信身份，请使用新的插件 id。")
         target = _plugins_root() / pid
         registry = _registry_load()
         managed = registry["packages"].get(pid) if isinstance(registry["packages"].get(pid), dict) else None

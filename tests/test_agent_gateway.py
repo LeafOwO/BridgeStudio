@@ -22,7 +22,7 @@ def fixture(app):
         shutil.copyfile(ROOT / name, dest)
 
     install('bin/agent.cmd')
-    for name in ('__init__ config plugins cli output registry pathsafe comfy workflow_store permissions plugin_logs plugin_settings '
+    for name in ('__init__ config plugins cli output registry pathsafe comfy remote workflow_store permissions plugin_logs plugin_settings '
                  'sqlite_util win_dpapi media_meta filelock plugin_catalog comfy_media '
                  'services/__init__ services/gallery services/queue services/queue_memory services/meta services/studio '
                  'services/run_api services/workflow').split():

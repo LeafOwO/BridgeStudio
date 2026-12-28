@@ -321,7 +321,7 @@
   async function loadHealthCard() {
     if (healthLoaded) return;
     var data;
-    try { data = await call('/api/env_manager/health', { timeout: 12000 }); }
+    try { data = await call('/api/env_manager/health?include_network=1', { timeout: 12000 }); }
     catch (e) { return; }
     healthLoaded = true;
     [el('envHealthCard'), el('setupHealthCard')].forEach(function (box) {

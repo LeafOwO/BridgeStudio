@@ -1866,7 +1866,7 @@ def summary() -> list[dict]:
 
 
 def reload_plugin(plugin_id: str) -> dict:
-    """重新加载单个已启用插件：退役旧上下文后从同目录激活新上下文。"""
+    """重新加载单个已启用插件：先激活新候选，成功后再退役旧上下文；失败保留旧版。"""
     global _loaded, _errors
     if not isinstance(plugin_id, str) or not _PLUGIN_ID.match(plugin_id):
         raise CliError("bad_param", "插件 ID 不合法")
@@ -1879,18 +1879,29 @@ def reload_plugin(plugin_id: str) -> dict:
             raise CliError("bad_param", "插件已关闭，请先启用再重新加载")
         directory, _ = _plugin_dir(plugin_id, require_manifest_id=True)
         old = next((c for c in loaded if c.plugin_id == plugin_id), None)
-        if old is not None:
-            ok, msg, trace = _retire_context(old, replaced=False)
-            if not ok:
-                _errors = _replace_error(_set_close_failed(plugin_id, trace, _error_for(plugin_id)))
-                raise CliError("plugin_error", "停止插件失败，请重试关闭或重启服务")
-        candidate, err = _activate_context(directory)
+        # 旧上下文在候选成功前保持可用（与 discover(refresh=True) 的 reload_fallback 一致）。
+        candidate, err = _activate_context(directory, publish=False)
         if candidate is None:
-            _loaded = [c for c in loaded if c.plugin_id != plugin_id]
             entry = dict(err or _entry_error(plugin_id, "插件重新加载失败", "activate"))
             entry["dir"] = plugin_id
+            if old is not None:
+                entry["kind"] = "reload_fallback"
+                _errors = _replace_error(entry)
+                return {"id": plugin_id, "loaded": True, "fallback": True,
+                        "version": old.manifest.get("version", ""),
+                        "error": _public_error(entry.get("error"))}
+            _loaded = [c for c in loaded if c.plugin_id != plugin_id]
             _errors = _replace_error(entry)
             return {"id": plugin_id, "loaded": False, "error": _public_error(entry.get("error"))}
+        candidate_process = getattr(candidate, "_worker", None) is not None
+        if old is not None:
+            ok, msg, trace = _retire_context(old, replaced=not candidate_process)
+            if not ok:
+                _retire_context(candidate, replaced=False)
+                _errors = _replace_error(_set_close_failed(plugin_id, trace, _error_for(plugin_id)))
+                raise CliError("plugin_error", "停止插件失败，请重试关闭或重启服务")
+        if not candidate_process:
+            _publish_package(candidate)
         new_loaded = [c for c in loaded if c.plugin_id != plugin_id]
         new_loaded.append(candidate)
         _loaded = sorted(new_loaded, key=lambda c: c.plugin_id)

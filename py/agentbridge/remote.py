@@ -62,12 +62,26 @@ def parse_target(url: str) -> dict:
         raise _bad("地址不合法") from None
 
 
+def _active_instance_from_cfg(cfg: dict) -> dict | None:
+    insts = cfg.get("instances") if isinstance(cfg, dict) else None
+    if not isinstance(insts, list):
+        return None
+    active = cfg.get("active_instance")
+    for item in insts:
+        if isinstance(item, dict) and item.get("id") == active:
+            return item
+    if insts and isinstance(insts[0], dict):
+        return insts[0]
+    return None
+
+
 def check_allowed(url: str, cfg: dict | None = None, instance: dict | None = None) -> dict:
     target = parse_target(url)
     if target["loopback"]:
         return target
     cfg = config.load() if cfg is None else cfg
-    inst = instance if isinstance(instance, dict) else None
+    # 未显式传实例时按当前活动实例判断（实例 remote:true 与全局开关取或）。
+    inst = instance if isinstance(instance, dict) else _active_instance_from_cfg(cfg)
     allowed = bool(cfg.get("allow_remote_comfy")) or bool(inst and inst.get("remote") is True)
     if not allowed:
         raise CliError(

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import quote
 
-from . import config, pathsafe
+from . import config, pathsafe, remote
 from .output import (
     CliError,
     E_BAD_PARAM,
@@ -164,6 +164,8 @@ class ComfyClient:
     def __init__(self, base_url: str | None = None, timeout: float = 20.0):
         cfg = config.load()
         self.base_url = (base_url or cfg["comfy_url"]).rstrip("/")
+        # K-17：所有经 ComfyClient 的请求都必须先过远端门禁（回环默认放行）。
+        remote.check_allowed(self.base_url, cfg)
         self.timeout = timeout
         self.client_id = bridge_client_id()
         self._session = _rq().Session()

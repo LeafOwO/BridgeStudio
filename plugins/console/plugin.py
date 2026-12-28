@@ -76,18 +76,21 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _decode_text(data: bytes) -> str | None:
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    try:
+        return data.decode("gbk")
+    except UnicodeDecodeError:
+        return None
+
+
 def _is_text(data: bytes) -> bool:
     if b"\x00" in data[:8192]:
         return False
-    try:
-        data.decode("utf-8-sig")
-        return True
-    except UnicodeDecodeError:
-        try:
-            data.decode("gbk")
-            return True
-        except UnicodeDecodeError:
-            return False
+    return _decode_text(data) is not None
 
 
 def _list_dir(root: Path, rel: str) -> dict:
@@ -137,7 +140,8 @@ def _read_file(ctx, root: Path, rel: str) -> dict:
         raise CliError("too_large", f"文件超过 {limit // 1024} KB 编辑上限：{target.name}",
                        hint="可在插件设置中调整上限，或改用系统编辑器打开。")
     data = ctx.facade.fs_read_bytes(str(target), max_bytes=limit)
-    if not _is_text(data):
+    text = None if b"\x00" in data[:8192] else _decode_text(data)
+    if text is None:
         raise CliError("bad_param", "二进制文件不支持在线编辑")
     return {
         "path": rel.replace("\\", "/").lstrip("/"),
@@ -145,7 +149,7 @@ def _read_file(ctx, root: Path, rel: str) -> dict:
         "size": len(data),
         "mtime": int(st.st_mtime),
         "sha256": _sha256_bytes(data),
-        "content": data.decode("utf-8-sig"),
+        "content": text,
         "editable": True,
     }
 

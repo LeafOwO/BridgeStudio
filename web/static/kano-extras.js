@@ -17,6 +17,19 @@
     if (typeof window.toast === 'function') window.toast(msg, ms);
   }
   var metaCache = {};
+  var filterFav = false;
+  var filterTag = '';
+  function applyFilter() {
+    var chips = document.querySelectorAll('#wfChips .chip');
+    for (var i = 0; i < chips.length; i++) {
+      var chip = chips[i];
+      var meta = metaCache[chip.getAttribute('data-id')] || {};
+      var show = true;
+      if (filterFav) show = !!meta.favorite;
+      if (show && filterTag) show = (meta.tags || []).indexOf(filterTag) >= 0;
+      chip.hidden = !show;
+    }
+  }
   async function refreshMeta() {
     try {
       var data = await call('/api/workflow/meta');
@@ -42,8 +55,11 @@
       var title = [];
       if (meta.tags && meta.tags.length) title.push('标签：' + meta.tags.join('、'));
       if (meta.note) title.push('备注：' + meta.note);
+      if (meta.cover) title.push('封面：' + meta.cover);
+      if (meta.order != null) title.push('排序：' + meta.order);
       if (title.length) chip.title = title.join('\n');
     }
+    applyFilter();
   }
   async function ensureControls() {
     var bar = el('flowBar');
@@ -103,6 +119,68 @@
             window.prompt('复制依赖清单', text);
           }
         } catch (e) { notify(e.message, 4000); }
+      }],
+      ['wfCoverEdit', '编辑封面', async function () {
+        var id = window.state && window.state.wf;
+        if (!id) { notify('先选择工作流', 2500); return; }
+        var cur = metaCache[id] || {};
+        var raw = window.prompt('封面路径或 URL（留空清除）', cur.cover || '');
+        if (raw === null) return;
+        try {
+          var res = await post('/api/workflow/meta', { workflow: id, changes: { cover: raw.trim() } });
+          metaCache[id] = (res && res.meta) || {};
+          decorateChips();
+          notify(raw.trim() ? '封面已保存' : '封面已清除');
+        } catch (e) { notify(e.message, 4000); }
+      }],
+      ['wfOrderEdit', '设置排序', async function () {
+        var id = window.state && window.state.wf;
+        if (!id) { notify('先选择工作流', 2500); return; }
+        var cur = metaCache[id] || {};
+        var raw = window.prompt('排序值（0–100000 的整数，较小者靠前）', cur.order != null ? String(cur.order) : '');
+        if (raw === null) return;
+        var text = raw.trim();
+        if (!/^\d+$/.test(text)) { notify('排序值必须是非负整数', 3000); return; }
+        var order = parseInt(text, 10);
+        if (order < 0 || order > 100000) { notify('排序值必须在 0 到 100000 之间', 3000); return; }
+        try {
+          var res = await post('/api/workflow/meta', { workflow: id, changes: { order: order } });
+          metaCache[id] = (res && res.meta) || {};
+          decorateChips();
+          notify('排序已保存：' + order);
+        } catch (e) { notify(e.message, 4000); }
+      }],
+      ['wfTrash', '移入回收站', async function () {
+        var id = window.state && window.state.wf;
+        if (!id) { notify('先选择工作流', 2500); return; }
+        if (typeof window.confirm === 'function' && !window.confirm('将工作流「' + id + '」移入备份回收站？')) return;
+        try {
+          var res = await post('/api/workflow/trash', { id: id, confirm: true });
+          if (res && res.deleted === false) {
+            var refs = Array.isArray(res.references) ? res.references : [];
+            notify('该工作流仍被引用（' + refs.length + ' 处），未移入回收站', 4000);
+          } else {
+            notify('已移入备份回收站');
+            delete metaCache[id];
+            var load = window.loadWorkflows;
+            if (typeof load === 'function') await load();
+            await refreshMeta();
+          }
+        } catch (e) { notify(e.message, 4000); }
+      }],
+      ['wfFavFilter', '只看收藏：关', async function () {
+        filterFav = !filterFav;
+        var btn = el('wfFavFilter');
+        if (btn) btn.textContent = '只看收藏：' + (filterFav ? '开' : '关');
+        applyFilter();
+      }],
+      ['wfTagFilter', '按标签筛选', async function () {
+        var raw = window.prompt('按标签筛选（留空清除筛选）', filterTag);
+        if (raw === null) return;
+        filterTag = raw.trim();
+        var btn = el('wfTagFilter');
+        if (btn) btn.textContent = filterTag ? ('按标签筛选：' + filterTag) : '按标签筛选';
+        applyFilter();
       }]
     ];
     buttons.forEach(function (spec) {

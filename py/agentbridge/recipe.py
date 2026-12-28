@@ -768,6 +768,7 @@ def _apply_comfy(validated: dict, facade, handle=None) -> tuple[dict, list[str]]
     current = env_snapshot._git_info(facade, comfy_path, handle=handle)
     if not current.get("is_git"):
         step["message"] = "ComfyUI 目录不是 git 仓库，跳过核心版本同步"
+        warnings.append(step["message"])
         return step, warnings
     current_commit = str(current.get("commit") or "")
     if _same_commit(current_commit, target_commit):
@@ -1099,6 +1100,32 @@ def _apply_models(validated: dict) -> tuple[dict, list[dict]]:
     return step, missing
 
 
+def _apply_launch(validated: dict) -> tuple[dict, list[str]]:
+    """把配方 launch 白名单字段写回配置（已由 validate_recipe 校验过白名单）。"""
+    launch = validated.get("launch") or {}
+    args = list(launch.get("comfy_extra_args") or [])
+    skip_prep = launch.get("skip_dependency_prep") is True
+    cfg = config.load()
+    changed: list[str] = []
+    if cfg.get("comfy_extra_args") != args:
+        changed.append("comfy_extra_args")
+    if bool(cfg.get("skip_dependency_prep")) != skip_prep:
+        changed.append("skip_dependency_prep")
+    if changed:
+        def mutate(target: dict) -> None:
+            if "comfy_extra_args" in changed:
+                target["comfy_extra_args"] = args
+            if "skip_dependency_prep" in changed:
+                target["skip_dependency_prep"] = skip_prep
+        config.update(mutate)
+    step = {
+        "id": "launch", "label": "启动配置",
+        "status": "done" if changed else "skipped",
+        "message": ("已写入配置：" + "、".join(changed)) if changed else "启动配置已与配方一致",
+    }
+    return step, []
+
+
 def apply_recipe(data, *, confirm=False, facade=None, handle=None,
                  allow_downgrade=False) -> dict:
     """按配方幂等应用（confirm 必填）：只处理已声明步骤，不删除多余节点。"""
@@ -1117,6 +1144,9 @@ def apply_recipe(data, *, confirm=False, facade=None, handle=None,
     comfy_step, comfy_warnings = _apply_comfy(validated, facade, handle=handle)
     steps.append(comfy_step)
     warnings.extend(comfy_warnings)
+    launch_step, launch_warnings = _apply_launch(validated)
+    steps.append(launch_step)
+    warnings.extend(launch_warnings)
     if handle is not None:
         handle.check_cancel()
         handle.update(detail="同步自定义节点…", progress=25)
@@ -1162,6 +1192,7 @@ def apply_recipe(data, *, confirm=False, facade=None, handle=None,
         "warnings": warnings,
         "summary": summary,
         "comfy": {"step": comfy_step},
+        "launch": launch_step,
         "custom_nodes": nodes_summary,
         "packages": packages_summary,
         "missing_models": missing_models,

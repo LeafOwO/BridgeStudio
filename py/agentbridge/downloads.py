@@ -147,15 +147,39 @@ def _valid_url(url: str) -> bool:
         return False
 
 
+_SENSITIVE_QUERY = frozenset((
+    "token", "api_key", "apikey", "key", "signature", "sig", "auth", "authorization",
+    "access_token", "x-amz-signature", "x-amz-credential", "x-amz-security-token",
+    "x-goog-signature", "x-goog-credential", "secret", "password", "passwd", "credential",
+))
+_SENSITIVE_PARTS = ("token", "secret", "signature", "credential", "password", "passwd")
+
+
+def _sensitive_query_key(key: str) -> bool:
+    low = str(key or "").lower()
+    if low in _SENSITIVE_QUERY:
+        return True
+    return any(part in low for part in _SENSITIVE_PARTS)
+
+
+def _url_has_sensitive(url: str) -> bool:
+    try:
+        u = urllib.parse.urlsplit(str(url))
+    except Exception:
+        return False
+    q = urllib.parse.parse_qsl(u.query, keep_blank_values=True)
+    return any(_sensitive_query_key(k) for k, _v in q)
+
+
 def _redact_url(url: str) -> str:
     try:
-        u = urllib.parse.urlsplit(url)
-        if not u.query:
-            return url
+        u = urllib.parse.urlsplit(str(url))
         q = urllib.parse.parse_qsl(u.query, keep_blank_values=True)
-        clean = [(k, v if k.lower() not in ("token", "api_key", "key", "signature", "sig", "auth") else "<已隐藏>")
-                 for k, v in q]
-        return urllib.parse.urlunsplit((u.scheme, u.netloc, u.path, urllib.parse.urlencode(clean), ""))
+        if not q and not u.fragment:
+            return url
+        clean = [(k, "<已隐藏>" if _sensitive_query_key(k) else v) for k, v in q]
+        return urllib.parse.urlunsplit((u.scheme, u.netloc, u.path,
+                                        urllib.parse.urlencode(clean) if q else "", ""))
     except Exception:
         return url
 
@@ -165,7 +189,10 @@ def _public(job: dict) -> dict:
     total = job.get("bytes_total")
     done = job.get("bytes_done") or 0
     out["percent"] = round(min(100.0, 100.0 * done / total), 1) if total else None
-    out["url"] = _redact_url(job.get("url", ""))
+    raw_url = str(job.get("url", ""))
+    redacted = _redact_url(raw_url)
+    out["url"] = redacted
+    out["url_redacted"] = bool(job.get("url_redacted")) or redacted != raw_url
     return out
 
 
@@ -179,6 +206,12 @@ def _save() -> None:
         rows = []
         for job in _jobs.values():
             row = {k: v for k, v in job.items() if not k.startswith("_")}
+            raw_url = str(row.get("url") or "")
+            redacted = _redact_url(raw_url)
+            if redacted != raw_url:
+                # 含凭据的地址只以脱敏形式落盘；内存中的 job.url 仍保留原始值供当前任务使用。
+                row["url"] = redacted
+                row["url_redacted"] = True
             rows.append(row)
         data = {"version": 1, "jobs": rows[-MAX_RECORDS:]}
         path = _state_path()
@@ -218,13 +251,16 @@ def _load() -> None:
         job = {k: row.get(k) for k in (
             "id", "url", "target_dir", "filename", "expected_sha256", "status", "bytes_done",
             "bytes_total", "speed_bps", "eta_sec", "error", "error_code", "created_at",
-            "updated_at", "finished_at", "attempts", "checksum", "size_limit")}
+            "updated_at", "finished_at", "attempts", "checksum", "size_limit", "overwrite",
+            "url_redacted")}
         job["bytes_done"] = int(job.get("bytes_done") or 0)
         job["bytes_total"] = int(job["bytes_total"]) if job.get("bytes_total") is not None else None
         job["attempts"] = int(job.get("attempts") or 1)
         job["error"] = str(job.get("error") or "")
         job["error_code"] = str(job.get("error_code") or "")
         job["size_limit"] = int(job["size_limit"]) if job.get("size_limit") else None
+        job["url_redacted"] = job.get("url_redacted") is True or (
+            _url_has_sensitive(job.get("url") or "") and "<已隐藏>" in str(job.get("url") or ""))
         if job["status"] in ("queued", "running", "paused"):
             job["status"] = "failed"
             job["error"] = "服务重启后下载已中断，可重试"
@@ -245,7 +281,13 @@ def _prune() -> None:
 
 
 def _active_count() -> int:
-    return sum(1 for j in _jobs.values() if j["status"] == "running")
+    """并发计数按仍存活的下载线程统计（暂停中的线程同样占用并发槽）。"""
+    count = 0
+    for job in _jobs.values():
+        thread = job.get("_thread")
+        if thread is not None and thread.is_alive():
+            count += 1
+    return count
 
 
 def _schedule() -> None:
@@ -366,6 +408,9 @@ def _run(job_id: str) -> None:
         headers = dict(job.get("_headers") or {})
         cancel = job["_cancel"]
         resume = job["_resume"]
+    if job.get("url_redacted"):
+        _fail(job, "url_redacted", "含凭据的地址已脱敏，请重新添加下载")
+        return
     part = target_dir / (filename + ".part")
     final = target_dir / filename
 
@@ -376,10 +421,7 @@ def _run(job_id: str) -> None:
     def wait_if_paused():
         while not resume.is_set():
             check_cancel()
-            time.sleep(0.1)
-            with _lock:
-                if job["status"] == "paused" or job["status"] == "running":
-                    pass
+            time.sleep(0.05)
             check_cancel()
 
     try:
@@ -399,7 +441,12 @@ def _run(job_id: str) -> None:
         try:
             resp = opener.open(req, timeout=30)
         except urllib.error.HTTPError as exc:
-            if exc.code == 416 and offset and not job.get("_restart_used"):
+            http_code = exc.code
+            try:
+                exc.close()
+            except Exception:
+                pass
+            if http_code == 416 and offset and not job.get("_restart_used"):
                 part.unlink(missing_ok=True)
                 job["_restart_used"] = True
                 job["bytes_done"] = 0
@@ -417,10 +464,9 @@ def _run(job_id: str) -> None:
                     _save()
                 _schedule()
                 return
-            code = f"http_{exc.code}"
             msg = {401: "需要登录或令牌无效（401）", 403: "无权限下载（403）", 404: "文件不存在（404）"}.get(
-                exc.code, f"下载服务器返回 {exc.code}")
-            _fail(job, code, msg)
+                http_code, f"下载服务器返回 {http_code}")
+            _fail(job, f"http_{http_code}", msg)
             return
         except Exception as exc:  # noqa: BLE001
             _fail(job, "network", f"网络错误：{type(exc).__name__}")
@@ -458,7 +504,9 @@ def _run(job_id: str) -> None:
             with _lock:
                 job["bytes_total"] = total
                 job["bytes_done"] = offset
-                job["status"] = "running"
+                # 响应头到达前可能已被暂停：暂停时不要覆盖状态，由 resume 置位后继续。
+                if resume.is_set() and job["status"] != "paused":
+                    job["status"] = "running"
                 job["updated_at"] = _now()
             speed_window = []
             with open(part, mode) as fh:
@@ -592,11 +640,20 @@ def pause(job_id: str) -> dict:
 def resume(job_id: str) -> dict:
     job = _find(job_id)
     with _lock:
-        if job["status"] not in ("paused", "failed"):
+        status = job["status"]
+        if status not in ("paused", "failed"):
+            # 极端竞态兜底：若状态已是 running 但恢复事件被清掉，重新置位避免卡死。
+            ev = job.get("_resume")
+            if status == "running" and ev is not None and not ev.is_set():
+                ev.set()
             return _public(job)
-        if job["status"] == "failed" and job["error_code"] not in ("network", "io", "interrupted", "http_416"):
+        if status == "failed" and job.get("url_redacted"):
+            raise CliError("bad_param", "含凭据的地址已脱敏，请重新添加下载")
+        if status == "failed" and job["error_code"] not in ("network", "io", "interrupted", "http_416"):
             return _public(job)
-        if job["status"] == "failed":
+        thread = job.get("_thread")
+        alive = thread is not None and thread.is_alive()
+        if status == "failed":
             job["error"] = ""
             job["error_code"] = ""
             job["finished_at"] = None
@@ -606,9 +663,18 @@ def resume(job_id: str) -> dict:
             job["_resume"] = threading.Event()
             job["_resume"].set()
             job["_thread"] = None
+            job["status"] = "queued"
+        elif alive:
+            # 线程仍存活（例如在等待响应头时被暂停）：置位事件即可恢复，不重复调度。
+            job["_resume"].set()
+            job["status"] = "running"
+            job["updated_at"] = _now()
+            _save()
+            return _public(job)
         else:
             job["_resume"].set()
-        job["status"] = "queued"
+            job["_thread"] = None
+            job["status"] = "queued"
         job["updated_at"] = _now()
         _save()
         _schedule()
@@ -654,6 +720,8 @@ def retry(job_id: str) -> dict:
             raise CliError("bad_param", "只有失败或已取消的任务可以重试")
         if job.get("_thread") is not None:
             raise CliError("bad_param", "任务仍在运行")
+        if job.get("url_redacted"):
+            raise CliError("bad_param", "含凭据的地址已脱敏，请重新添加下载")
         job["error"] = ""
         job["error_code"] = ""
         job["finished_at"] = None

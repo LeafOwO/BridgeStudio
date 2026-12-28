@@ -36,6 +36,13 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         srv = self.server
         srv.requests.append({"path": self.path, "range": self.headers.get("Range")})
+        if self.path.startswith("/missing") and not getattr(srv, "missing_ok", False):
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if self.path.startswith("/slowheaders") and getattr(srv, "header_delay", 0):
+            time.sleep(srv.header_delay)
         data = srv.payload
         rng = self.headers.get("Range")
         start = 0
@@ -75,6 +82,8 @@ class DownloadTests(unittest.TestCase):
         cls.server.requests = []
         cls.server.payload = bytes((i * 37) % 256 for i in range(160 * 1024))
         cls.server.delay = 0
+        cls.server.header_delay = 0
+        cls.server.missing_ok = False
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         cls.port = cls.server.server_address[1]
@@ -93,6 +102,8 @@ class DownloadTests(unittest.TestCase):
         config.update(lambda c: c.__setitem__("download_dirs", [str(self.allowed)]))
         self.server.requests = []
         self.server.delay = 0
+        self.server.header_delay = 0
+        self.server.missing_ok = False
         self.server.payload = bytes((i * 37) % 256 for i in range(160 * 1024))
 
     def _url(self):
@@ -172,10 +183,58 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "file_exists")
 
     def test_http_error_and_retry(self):
-        job = downloads.enqueue(self._url() + "?missing", self.allowed, "err.bin")
-        # 服务器不关心 query 时仍返回内容；构造 404 需专用路径
+        job = downloads.enqueue(f"http://127.0.0.1:{self.port}/missing", self.allowed, "err.bin")
         done = downloads.wait(job["id"], 10)
-        self.assertEqual(done["status"], "done")
+        self.assertEqual(done["status"], "failed")
+        self.assertEqual(done["error_code"], "http_404")
+        self.assertIn("404", done["error"])
+        self.assertFalse((self.allowed / "err.bin").exists())
+        self.server.missing_ok = True
+        retried = downloads.retry(job["id"])
+        self.assertIn(retried["status"], ("queued", "running", "done"))
+        done = downloads.wait(job["id"], 10)
+        self.assertEqual(done["status"], "done", done)
+        self.assertEqual((self.allowed / "err.bin").read_bytes(), self.server.payload)
+
+    def test_pause_during_delayed_headers_then_resume(self):
+        self.server.header_delay = 0.4
+        slow = downloads.enqueue(f"http://127.0.0.1:{self.port}/slowheaders",
+                                 self.allowed, "race.bin")
+        time.sleep(0.12)
+        paused = downloads.pause(slow["id"])
+        self.assertEqual(paused["status"], "paused")
+        # 等响应头到达后再确认状态没有被 _run 覆盖成 running
+        time.sleep(0.45)
+        self.assertEqual(downloads.get_download(slow["id"])["status"], "paused")
+        resumed = downloads.resume(slow["id"])
+        self.assertIn(resumed["status"], ("running", "queued", "done"))
+        done = downloads.wait(slow["id"], 15)
+        self.assertEqual(done["status"], "done", done)
+        self.assertEqual((self.allowed / "race.bin").read_bytes(), self.server.payload)
+
+    def test_url_credentials_redacted_at_rest_and_retry_refused(self):
+        url = (f"http://127.0.0.1:{self.port}/missing?"
+               "token=SUPERSECRET123&x-amz-signature=SIGSECRET456&x=1")
+        job = downloads.enqueue(url, self.allowed, "secret.bin")
+        self.assertNotIn("SUPERSECRET123", job["url"])
+        self.assertNotIn("SIGSECRET456", job["url"])
+        self.assertTrue(job["url_redacted"])
+        done = downloads.wait(job["id"], 10)
+        self.assertEqual(done["status"], "failed")
+        self.assertEqual(done["error_code"], "http_404")
+        raw = (config.state_dir("downloads") / "jobs.json").read_text(encoding="utf-8")
+        self.assertNotIn("SUPERSECRET123", raw)
+        self.assertNotIn("SIGSECRET456", raw)
+        # 模拟服务重启：从磁盘加载脱敏任务后不能拿脱敏地址重试
+        downloads.reset_for_tests()
+        rows = downloads.list_downloads()
+        row = next(r for r in rows if r["id"] == job["id"])
+        self.assertTrue(row["url_redacted"])
+        self.assertNotIn("SUPERSECRET123", row["url"])
+        with self.assertRaises(CliError) as ex:
+            downloads.retry(job["id"])
+        self.assertIn("已脱敏", ex.exception.message)
+        self.assertIn("重新添加下载", ex.exception.message)
 
 
 class TaskTests(unittest.TestCase):

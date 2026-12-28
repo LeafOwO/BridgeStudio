@@ -1297,7 +1297,6 @@ def api_plugins_install_local(q, body):
                 plugin_packages.rollback_local(pid, confirm=True)
                 with plugins.request_context(None, None):
                     plugins.discover(refresh=True)
-                plugin_packages.discard_registry_previous(pid)
             else:
                 plugin_packages.discard_install(pid)
                 with plugins.request_context(None, None):
@@ -2021,6 +2020,15 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 except Exception as exc:  # noqa: BLE001
                     self._log_internal(exc, f"plugin {p_path}")
+                    try:
+                        owner = plugins.route_owner(method, p_path)
+                        if owner:
+                            plugin_logs.log(owner, "error",
+                                            f"路由 {p_path} 异常: {type(exc).__name__}: {exc}",
+                                            category="runtime",
+                                            detail=traceback.format_exc()[-1500:])
+                    except Exception:
+                        pass
                     self._send(err("plugin_error", "插件内部错误，详情见开发者日志", status=500))
                 return
 

@@ -8,8 +8,8 @@
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![Version 0.21.8 B+ UI3.3-RC](https://img.shields.io/badge/version-0.21.8%20UI3.3--RC-2ea44f?style=flat-square)](CHANGELOG.md)
 [![License: CC BY-NC 4.0](https://img.shields.io/badge/license-CC%20BY--NC%204.0-orange?style=flat-square&logo=creativecommons&logoColor=white)](LICENSE)
-[![tests: 819 Python · 217 JS](https://img.shields.io/badge/tests-819%20Python%20%C2%B7%20217%20JS-6f42c1?style=flat-square)](tests/run_release.py)
-[![30 plugins](https://img.shields.io/badge/plugins-30-8b5cf6?style=flat-square)](docs/features.md)
+[![tests: 955 Python · 236 JS](https://img.shields.io/badge/tests-955%20Python%20%C2%B7%20236%20JS-6f42c1?style=flat-square)](tests/run_release.py)
+[![35 plugins](https://img.shields.io/badge/plugins-35-8b5cf6?style=flat-square)](docs/features.md)
 [![Windows portable | Web UI](https://img.shields.io/badge/Windows-portable%20%7C%20Web%20UI-0078D6?style=flat-square&logo=windows&logoColor=white)](docs/quickstart.md)
 [![Prerelease UI3.3-RC](https://img.shields.io/badge/download-UI3.3--RC%20Prerelease-0969DA?style=flat-square&logo=github)](https://github.com/LeafOwO/BridgeStudio/releases/tag/v0.21.8-ui3.3-rc)
 
@@ -125,7 +125,7 @@ flowchart LR
 
     subgraph Instance["Bridge Studio 本机实例"]
         Web["Web 服务<br/>127.0.0.1:8196 · Python stdlib"]
-        Bus["Plugin Bus<br/>30 plugins · registry<br/>capability · workflow_store"]
+        Bus["Plugin Bus<br/>35 plugins · registry<br/>capability · workflow_store"]
         Local["本地数据<br/>.state · 图库索引 · 提示词/画风库<br/>工作流 · 配置"]
     end
 
@@ -380,7 +380,7 @@ python -I -B -X utf8 tools/build_manual.py
 python -I -B -X utf8 tools/build_manual.py --out "$env:TEMP\bridge-manual-review"
 ```
 
-- 当前发布回归基线：**819 Python tests · 217 JS tests · 63 JS syntax checks**（当前 `main` 基线；RC 原包提交 `6ad4535` 为 817 Python，多出的 2 项为新增元数据兼容测试），无跳过；`tests/run_release.py` 会在独立临时目录复制公开源码，清空 `AGENT_BRIDGE_*` 等环境变量后逐套件执行。
+- 当前发布回归基线：**955 Python tests · 236 JS tests · 73 JS syntax checks**（`feat/kano-absorption-20261228` 实测基线；`main` 基线为 819 Python · 217 JS · 63 JS syntax checks），无跳过；`tests/run_release.py` 会在独立临时目录复制公开源码，清空 `AGENT_BRIDGE_*` 等环境变量后逐套件执行。
 - 完整回归需要 Node.js 与已安装 `requirements.txt` 的 Python；Windows 桌面 `windows-full` 还需匹配的桌面构建与测试环境，未配置桌面构建条件时 `run_release.py` 报告 `standard` profile（本 RC 与本提交实测均为 `standard` profile 全量通过、0 跳过；`windows-full` 桌面实机回归未在本次重跑）。便携运行时为固定 CPython 3.14.7 x64（详见 [docs/release.md](docs/release.md)）。
 - 单插件开发与约束见 [docs/plugin-dev.md](docs/plugin-dev.md)；新插件必须登记到 `tools/source_release.py` 的公开白名单，并补充正常、拒绝、恢复与回滚测试。
 - 修改行为或文档后，按需同步 `docs/` Markdown、根目录离线手册（`tools/build_manual.py`）与 `tools/source_release.py` 白名单；不要在真实使用中的实例目录里运行构建或测试。

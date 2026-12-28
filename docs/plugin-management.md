@@ -63,7 +63,7 @@
 | `POST /api/plugin-settings` | 本机管理员（回环） | `{"id","values":{…}}` 或 `{"id","reset":true,"keys"?:[…]}` | 更新后的 schema 与有效值 | 类型/范围/必填校验失败 |
 | `GET /api/ui-slots`、`GET /api/plugin_drops` | 已登录用户 | 无 | 当前已加载插件贡献的槽位与拖入规则 | — |
 
-写接口统一要求：管理员角色 + 回环来源（非空 remote）；保留既有 Host、Origin、Referer 与 Cookie 校验；请求体上限 64 KiB，超出返回 413 且文案按 KB/MB 自适应。
+写接口统一要求：管理员角色 + 回环来源（非空 remote）；保留既有 Host、Origin、Referer 与 Cookie 校验；请求体上限 64 KiB，超出返回 413 且文案按 KB/MB 自适应（`/api/plugins/install-local` 的 `archive_base64` 例外，上限 12 MiB 对应最大 8 MiB 压缩包）。
 
 ## 5. 配置与状态文件
 

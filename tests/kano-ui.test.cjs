@@ -7,8 +7,9 @@ const test = require('node:test');
 
 const root = join(__dirname, '..');
 
-function loadPalette() {
+function loadPalette(doc) {
   const context = {console};
+  context.document = doc;
   context.window = context;
   context.globalThis = context;
   vm.createContext(context);
@@ -60,6 +61,40 @@ test('index wires new host scripts, styles and UI containers', () => {
   }
   assert.ok(html.indexOf('/static/command-palette.js') > html.indexOf('/static/core.js'));
   assert.ok(html.indexOf('/static/platform-ui.js') > html.indexOf('/static/core.js'));
+});
+
+test('command palette open-comfy resolves panel buttons by data-panel or data-panel-id', () => {
+  let clicked = 0;
+  const seen = [];
+  const fakeDoc = {
+    querySelector(sel) {
+      seen.push(sel);
+      if (sel.indexOf('[data-panel="webui"]') >= 0) return {click() { clicked += 1; }};
+      return null;
+    },
+    querySelectorAll: () => [],
+    getElementById: () => null,
+  };
+  const ctx = loadPalette(fakeDoc);
+  const cmd = ctx.BridgeCommandPalette.staticCommands().find(c => c.id === 'open-comfy');
+  assert.ok(cmd);
+  cmd.run();
+  assert.equal(clicked, 1);
+  assert.ok(seen.some(sel => sel.indexOf('[data-panel="webui"]') >= 0));
+});
+
+test('kano extras exposes workflow cover, order, trash and filter controls', () => {
+  const text = readFileSync(join(root, 'web/static/kano-extras.js'), 'utf8');
+  for (const token of ['wfCoverEdit', 'wfOrderEdit', 'wfTrash', 'wfFavFilter', 'wfTagFilter',
+    '/api/workflow/meta', '/api/workflow/trash', 'changes: { cover:', 'changes: { order:']) {
+    assert.ok(text.includes(token), token);
+  }
+  assert.ok(!/\binnerHTML\s*=/.test(text));
+});
+
+test('platform-ui health card asks for the ComfyUI network probe', () => {
+  const text = readFileSync(join(root, 'web/static/platform-ui.js'), 'utf8');
+  assert.ok(text.includes('/api/env_manager/health?include_network=1'));
 });
 
 test('new classic scripts are guarded IIFEs and avoid inline handlers', () => {

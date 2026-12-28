@@ -60,6 +60,8 @@ DEFAULTS: dict = {
     "allow_remote_comfy": False,
     # 顶栏硬件监控偏好（K-06）
     "health_badge": {"enabled": True, "pinned_gpu": 0, "warn_percent": 90},
+    # 启动参数白名单（K-02；只保存用户确认过的参数，不改启动脚本）
+    "comfy_extra_args": [],
     # 可选：跳过依赖准备（K-02；不自动装包，只是提示与体检不阻塞启动）
     "skip_dependency_prep": False,
     "skill_dirs": [],
@@ -185,6 +187,10 @@ def _clean_instance(raw: dict, fallback_id: str) -> dict:
     ssh = raw.get("ssh")
     out["ssh"] = copy.deepcopy(ssh) if isinstance(ssh, dict) else {}
     out["remote"] = raw.get("remote") is True
+    notes = raw.get("notes")
+    if not isinstance(notes, str):
+        notes = ""
+    out["notes"] = "".join(ch for ch in notes if ord(ch) >= 32).strip()[:500]
     return out
 
 
@@ -303,15 +309,29 @@ def skill_dirs() -> list[Path]:
     return [_expand(x) for x in raw if str(x).strip()]
 
 
+def global_state_root() -> Path:
+    """全局状态根（不随当前实例变化；插件注册表/备份等跨实例共享）。"""
+    cfg = load()
+    raw = str(cfg.get("data_dir") or "").strip()
+    base = _expand(raw) if raw else data_root()
+    return base / ".state"
+
+
+def global_state_dir(sub: str = "") -> Path:
+    base = global_state_root()
+    d = (base / sub) if sub else base
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 def state_root() -> Path:
     """当前实例的数据根（不自动创建子目录）；默认实例保持 `.state/`。"""
+    base = global_state_root()
     cfg = load()
-    base = _expand(str(cfg.get("data_dir") or "").strip()) if str(cfg.get("data_dir") or "").strip() else data_root()
-    root = base / ".state"
     iid = cfg.get("active_instance") or "default"
     if iid != "default" and _INSTANCE_ID.match(str(iid)):
-        return root / "instances" / iid
-    return root
+        return base / "instances" / iid
+    return base
 
 
 def state_dir(sub: str = "") -> Path:

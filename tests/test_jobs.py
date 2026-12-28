@@ -97,7 +97,7 @@ class Jobs(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(dir=ROOT / 'tests', prefix='out-')
         self.addCleanup(self.tmp.cleanup)
         self.out = Path(self.tmp.name)
-        for p in (patch.object(config, 'load', return_value={'comfy_url': BASE}),
+        for p in (patch.object(config, 'load', return_value={'comfy_url': BASE, 'allow_remote_comfy': True}),
                   patch.object(comfy, '_rq', return_value=self.up),
                   patch.object(config, 'output_dir', return_value=self.out),
                   patch.object(queue_memory, 'cache_dir', return_value=self.out / 'queue-cache'),
@@ -487,7 +487,8 @@ class Jobs(unittest.TestCase):
         self.assertEqual(payload["client_id"], comfy.bridge_client_id())
         for value, expected in [("none", "none"), ("default", None), ("", None), ("bogus", "latent2rgb")]:
             self.up.replies = [{"prompt_id": PID}]
-            with patch.object(config, "load", return_value={"comfy_url": BASE, "preview_method": value}):
+            with patch.object(config, "load", return_value={"comfy_url": BASE, "preview_method": value,
+                                                            "allow_remote_comfy": True}):
                 self.client = comfy.ComfyClient()
                 self.client.submit(graph)
             payload = self.up.writes[-1][2]

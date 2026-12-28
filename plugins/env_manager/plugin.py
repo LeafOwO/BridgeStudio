@@ -265,7 +265,18 @@ def setup(ctx):
                 raw = raw[0] if raw else ""
             if isinstance(raw, str):
                 flag = raw.strip().lower() in ("1", "true", "yes", "on")
-        return env_ops.health_check(ctx.facade, include_network=flag)
+        result = env_ops.health_check(ctx.facade, include_network=flag)
+        skip_prep = bool(setting("skip_dependency_prep", False)) or bool(config.get("skip_dependency_prep"))
+        result["skip_dependency_prep"] = skip_prep
+        if skip_prep:
+            result.setdefault("items", []).append({
+                "id": "skip_dependency_prep",
+                "label": "依赖准备",
+                "status": "info",
+                "message": "已启用跳过依赖准备：体检只提示问题，不会自动安装依赖，也不阻塞启动。",
+                "action": "",
+            })
+        return result
 
     def snapshots_route(query):
         require_admin()

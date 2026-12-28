@@ -130,8 +130,7 @@ def validate_instance(raw: dict, *, allow_existing_id: str | None = None) -> dic
     out["remote"] = raw.get("remote") is True
     out["ssh"] = _clean_tunnel(raw.get("ssh"))
     notes = _text(raw.get("notes", ""), "notes", 500)
-    if notes:
-        out["notes"] = notes
+    out["notes"] = notes
     return out
 
 

@@ -1,6 +1,7 @@
 """插件平台治理：声明式设置/权限门面/日志诊断/事件与服务/UI 贡献点/本地插件包。"""
 from __future__ import annotations
 
+import base64
 import contextlib
 import io
 import json
@@ -355,6 +356,30 @@ class PluginPlatformTests(unittest.TestCase):
                 ("manifest.json", json.dumps(dict(manifest, id="gallery"))),
                 ("plugin.py", "def setup(ctx): pass"),
             ]),
+            "builtin_hello": _zip_bytes([
+                ("manifest.json", json.dumps(dict(manifest, id="hello"))),
+                ("plugin.py", "def setup(ctx): pass"),
+            ]),
+            "dir_traversal": _zip_bytes([
+                ("manifest.json", json.dumps(manifest)), ("plugin.py", "def setup(ctx): pass"),
+                ("../evil/", b""),
+            ]),
+            "dir_reserved": _zip_bytes([
+                ("manifest.json", json.dumps(manifest)), ("plugin.py", "def setup(ctx): pass"),
+                ("CON/", b""),
+            ]),
+            "dir_badchar": _zip_bytes([
+                ("manifest.json", json.dumps(manifest)), ("plugin.py", "def setup(ctx): pass"),
+                ("a|b/", b""),
+            ]),
+            "dir_long": _zip_bytes([
+                ("manifest.json", json.dumps(manifest)), ("plugin.py", "def setup(ctx): pass"),
+                ("x" * 260 + "/", b""),
+            ]),
+            "dir_duplicate": _zip_bytes([
+                ("manifest.json", json.dumps(manifest)), ("plugin.py", "def setup(ctx): pass"),
+                ("dup/", b""), ("dup/", b""),
+            ]),
         }
         duplicate_buf = io.BytesIO()
         with zipfile.ZipFile(duplicate_buf, "w") as zf:
@@ -404,6 +429,89 @@ class PluginPlatformTests(unittest.TestCase):
         row = next(x for x in plugins.catalog() if x["id"] == "third")
         self.assertEqual(row["version"], "1.0.0")
         self.assertTrue((HOME / ".state" / "plugin_registry.json").is_file())
+
+    def test_registry_shared_across_instances(self):
+        manifest = {"id": "scoped", "name": "Scoped", "version": "1.0.0", "api": 2,
+                    "min_framework_version": "0.21.8", "entry": "plugin.py",
+                    "permissions": {"storage": True}}
+        v1 = _zip_bytes([
+            ("manifest.json", json.dumps(manifest)),
+            ("plugin.py", "def setup(ctx):\n    ctx.store.update({'version': '1'})\n"),
+        ])
+        res = plugin_packages.install_local(v1, confirm=True)
+        self.assertEqual(res["id"], "scoped")
+
+        def mutate(cfg):
+            insts = cfg.get("instances") if isinstance(cfg.get("instances"), list) else []
+            if not any(isinstance(i, dict) and i.get("id") == "second" for i in insts):
+                insts.append({"id": "second", "name": "二号实例", "comfy_url": "http://127.0.0.1:8190"})
+            cfg["instances"] = insts
+            cfg["active_instance"] = "second"
+        config.update(mutate)
+        try:
+            self.assertIn("instances", str(config.state_root()))
+            snap = plugin_packages.registry_snapshot()["packages"]
+            self.assertIn("scoped", snap)
+            self.assertEqual(snap["scoped"]["version"], "1.0.0")
+            v2 = _zip_bytes([
+                ("manifest.json", json.dumps(dict(manifest, version="1.1.0"))),
+                ("plugin.py", "def setup(ctx):\n    ctx.store.update({'version': '2'})\n"),
+            ])
+            up = plugin_packages.install_local(v2, confirm=True, upgrade=True)
+            self.assertTrue(up["upgraded"])
+            self.assertEqual(plugin_packages.registry_snapshot()["packages"]["scoped"]["version"], "1.1.0")
+            rb = plugin_packages.rollback_local("scoped", confirm=True)
+            self.assertEqual(rb["version"], "1.0.0")
+            self.assertEqual(plugin_packages.registry_snapshot()["packages"]["scoped"]["previous"], [])
+        finally:
+            config.update(lambda c: c.__setitem__("active_instance", "default"))
+
+    def test_reload_failure_keeps_old_context(self):
+        old = next(c for c in plugins.discover() if c.plugin_id == "alpha")
+        with patch.object(plugins, "_activate_context",
+                          return_value=(None, {"dir": "alpha", "error": "RuntimeError: broken",
+                                               "trace": "", "category": "activate"})):
+            res = plugins.reload_plugin("alpha")
+        self.assertTrue(res["loaded"])
+        self.assertTrue(res["fallback"])
+        self.assertIs(next(c for c in plugins.discover() if c.plugin_id == "alpha"), old)
+        self.assertTrue(any(e.get("dir") == "alpha" and e.get("kind") == "reload_fallback"
+                            for e in plugins.errors()))
+        # 成功重载后清除回退错误
+        with contextlib.redirect_stderr(io.StringIO()):
+            ok = plugins.reload_plugin("alpha")
+        self.assertTrue(ok["loaded"])
+        self.assertFalse(ok.get("fallback", False))
+        self.assertFalse(any(e.get("dir") == "alpha" for e in plugins.errors()))
+
+    def test_upgrade_failure_rollback_keeps_earlier_history(self):
+        manifest = {"id": "multi", "name": "Multi", "version": "1.0.0", "api": 2,
+                    "min_framework_version": "0.21.8", "entry": "plugin.py",
+                    "permissions": {"storage": True}}
+
+        def pack(version, code):
+            return _zip_bytes([
+                ("manifest.json", json.dumps(dict(manifest, version=version))),
+                ("plugin.py", code),
+            ])
+        good_code = "def setup(ctx):\n    pass\n"
+        plugin_packages.install_local(pack("1.0.0", good_code), confirm=True)
+        plugin_packages.install_local(pack("1.1.0", good_code), confirm=True, upgrade=True)
+        snap = plugin_packages.registry_snapshot()["packages"]["multi"]
+        self.assertEqual(snap["version"], "1.1.0")
+        self.assertEqual([p["version"] for p in snap["previous"]], ["1.0.0"])
+        bad_v3 = pack("1.2.0", "def setup(ctx):\n    raise RuntimeError('boom')\n")
+        body = {"archive_base64": base64.b64encode(bad_v3).decode("ascii"),
+                "confirm": True, "upgrade": True}
+        with plugins.request_context("admin", "127.0.0.1"):
+            with self.assertRaises(CliError) as ex:
+                server.api_plugins_install_local({}, body)
+        self.assertEqual(ex.exception.code, "plugin_error")
+        snap = plugin_packages.registry_snapshot()["packages"]["multi"]
+        # 回滚后应保留更早的 1.0.0 历史，而不是被二次 pop 丢掉
+        self.assertEqual(snap["version"], "1.1.0")
+        self.assertEqual([p["version"] for p in snap["previous"]], ["1.0.0"])
+        self.assertIn("pass", (APP / "plugins" / "multi" / "plugin.py").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

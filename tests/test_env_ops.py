@@ -17,7 +17,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "py"))
 
-from agentbridge import config, env_ops, env_snapshot, plugins, recipe
+from agentbridge import config, env_ops, env_snapshot, plugin_settings, plugins, recipe
 from agentbridge.output import CliError
 from agentbridge.permissions import PluginPermissionDenied
 
@@ -423,6 +423,19 @@ class PackageOpTests(EnvTestBase):
         with self.assertRaises(CliError) as ctx3:
             env_ops.install_packages(facade, str(py), ["requests"], index_url=bad_index)
         self.assertEqual(ctx3.exception.code, "bad_param")
+        # 查询串里的 token 不再允许出现在 index_url，并被脱敏
+        query_index = "https://example.invalid/simple?token=QUERYSECRET123"
+        with self.assertRaises(CliError) as ctx4:
+            env_ops.install_packages(facade, str(py), ["requests"], index_url=query_index)
+        self.assertEqual(ctx4.exception.code, "bad_param")
+        self.assertNotIn("QUERYSECRET123", ctx4.exception.message + " " + str(ctx4.exception.hint))
+        argv = env_ops._display_argv(
+            ["python", "-m", "pip", "install", "--index-url",
+             "https://example.invalid/simple?token=ARGSSECRET456&x=1"], None)
+        self.assertNotIn("ARGSSECRET456", " ".join(argv))
+        argv_proxy = env_ops._display_argv(["pip", "--proxy", proxy_with_creds], proxy_with_creds)
+        self.assertIn("<代理已隐藏>", argv_proxy)
+        self.assertNotIn("topsecret", " ".join(argv_proxy))
 
     def test_uninstall_export_and_requirements_install(self):
         py = self.make_python()
@@ -760,6 +773,9 @@ class RecipeTests(EnvTestBase):
         self.assertTrue(result["ok"])
         steps = {step["id"]: step for step in result["steps"]}
         self.assertEqual(steps["comfy"]["status"], "skipped")
+        self.assertEqual(steps["launch"]["status"], "done")
+        self.assertEqual(config.load().get("comfy_extra_args"), ["--use-sage-attention"])
+        self.assertEqual(config.load().get("skip_dependency_prep"), False)
         self.assertEqual(steps["custom_nodes"]["status"], "done")
         self.assertEqual(steps["packages"]["status"], "skipped")
         self.assertEqual(steps["models"]["status"], "warning")
@@ -781,6 +797,8 @@ class RecipeTests(EnvTestBase):
         with patch.object(recipe.gitmirror, "git_clone", side_effect=fake_clone):
             again = recipe.apply_recipe(recipe_data, confirm=True, facade=facade)
         self.assertTrue(again["ok"])
+        again_steps = {step["id"]: step for step in again["steps"]}
+        self.assertEqual(again_steps["launch"]["status"], "skipped")
         self.assertEqual(len(clone_calls), 1)
         self.assertEqual(again["custom_nodes"]["created"], [])
         self.assertEqual(facade.install_calls(), [])
@@ -824,6 +842,30 @@ class RecipeTests(EnvTestBase):
         self.assertEqual(facade.packages["numpy"], "1.26.4")
         self.assertTrue(allowed["packages"]["downgraded"])
         self.assertEqual(allowed["packages"]["downgraded"][0]["name"], "numpy")
+
+    def test_apply_recipe_writes_launch_config_and_warns_non_git_comfy(self):
+        py = self.make_python()
+        self.write_config({"comfy_dir": str(self.comfy), "comfy_python": str(py),
+                           "comfy_extra_args": [], "skip_dependency_prep": False})
+        self.comfy.mkdir(exist_ok=True)  # 不是 git 仓库
+        facade = FakeFacade(packages={})
+        data = {
+            "schema": 1,
+            "kind": "bridge-studio-env-recipe",
+            "comfy": {"remote": "https://github.com/example/comfy.git", "commit": "bbbb2222", "branch": "master"},
+            "custom_nodes": [],
+            "packages": {"python_version": "3.11.9", "requirements": []},
+            "launch": {"comfy_extra_args": ["--use-triton-backend"], "skip_dependency_prep": True},
+            "models": [],
+        }
+        result = recipe.apply_recipe(data, confirm=True, facade=facade)
+        self.assertTrue(result["ok"])
+        steps = {step["id"]: step for step in result["steps"]}
+        self.assertEqual(steps["comfy"]["status"], "skipped")
+        self.assertTrue(any("不是 git 仓库" in w for w in result["warnings"]))
+        self.assertEqual(config.load().get("comfy_extra_args"), ["--use-triton-backend"])
+        self.assertEqual(config.load().get("skip_dependency_prep"), True)
+        self.assertEqual(steps["launch"]["status"], "done")
 
 
 class PluginDiscoverTests(unittest.TestCase):
@@ -904,6 +946,23 @@ class PluginDiscoverTests(unittest.TestCase):
             self.assertIsInstance(service, dict)
             self.assertIn("inspect", service)
             self.assertIn("install_packages", service)
+
+            # skip_dependency_prep 设置会在健康卡片中给出明确提示
+            health_handler = next(fn for m, p, fn in ctx._routes
+                                  if (m, p) == ("GET", "/api/env_manager/health"))
+            schema = ctx.settings_schema or []
+            plugin_settings.set_values("env_manager", schema, {"skip_dependency_prep": True})
+            try:
+                with patch.object(env_ops, "health_check",
+                                  return_value={"ok": True, "items": [], "env": {}}) as hc:
+                    with plugins.request_context("admin", "127.0.0.1"):
+                        health = health_handler({"include_network": ["1"]})
+                hc.assert_called_once()
+                self.assertEqual(hc.call_args.kwargs.get("include_network"), True)
+                self.assertTrue(health["skip_dependency_prep"])
+                self.assertTrue(any(item["id"] == "skip_dependency_prep" for item in health["items"]))
+            finally:
+                plugin_settings.reset("env_manager", schema, ["skip_dependency_prep"])
 
             # 路由权限：非管理员 / 非回环拒绝
             with plugins.request_context("viewer", "127.0.0.1"):

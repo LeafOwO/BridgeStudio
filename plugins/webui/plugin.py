@@ -26,9 +26,9 @@ def _instance_info(cfg):
     return iid, name
 
 
-def _probe_view(url: str):
+def _probe_view(url: str, cfg=None):
     try:
-        remote.check_allowed(url, config.load())
+        remote.check_allowed(url, config.load() if cfg is None else cfg)
     except CliError as exc:
         return {"ok": False, "error_code": exc.code, "message": exc.message}
     res = remote.probe(url, timeout=2.0)
@@ -60,7 +60,7 @@ def setup(ctx):
         cfg = ctx.config()
         url = str(cfg.get("comfy_url") or "").rstrip("/")
         iid, name = _instance_info(cfg)
-        probe = _probe_view(url)
+        probe = _probe_view(url, cfg)
         return {
             "url": url,
             "instance": {"id": iid, "name": name},

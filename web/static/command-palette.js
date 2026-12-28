@@ -42,7 +42,7 @@
       { id: 'open-settings', group: '导航', label: '打开设置', run: function () { clickIf('headerSettings'); } },
       { id: 'open-machine', group: '工具', label: '查看本机性能', run: function () { clickIf('machineTrigger'); } },
       { id: 'refresh-panel', group: '工具', label: '刷新当前面板', run: function () { refreshCurrentPanel(); } },
-      { id: 'open-comfy', group: '工具', label: '打开 ComfyUI 原生界面', run: function () { var btn = doc && doc.querySelector ? doc.querySelector('[data-panel-id="webui"]') : null; if (btn) btn.click(); } }
+      { id: 'open-comfy', group: '工具', label: '打开 ComfyUI 原生界面', run: function () { var btn = doc && doc.querySelector ? doc.querySelector('[data-panel="webui"],[data-panel-id="webui"]') : null; if (btn) btn.click(); } }
     ];
     if (doc && doc.querySelectorAll) {
       var navs = doc.querySelectorAll('nav [data-tab]');

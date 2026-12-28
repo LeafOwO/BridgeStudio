@@ -75,12 +75,29 @@ def _scrub(text, secrets=()) -> str:
         if isinstance(item, str) and len(item) >= 4:
             out = out.replace(item, "<已隐藏>")
     out = re.sub(r"(?i)(https?://)[^/\s@]+@", r"\1<已隐藏>@", out)
-    out = re.sub(
-        r"(?i)\b(password|token|secret|api[_-]?key)(\s*[=:]\s*)[^\s&\"']+",
-        r"\1\2<已隐藏>",
-        out,
-    )
-    return out
+    out = re.sub(r"(?i)\b(password|token|secret|api[_-]?key|access_token|x-amz-signature|x-amz-credential|x-amz-security-token)(\s*[=:]\s*)[^\s&\"']+",
+                 r"\1\2<已隐藏>", out)
+    return _clean_tail_url_query(out)
+
+
+def _clean_tail_url_query(text: str) -> str:
+    """隐藏 URL 查询串中的敏感参数值（保留参数名便于诊断）。"""
+    def repl(match):
+        prefix, query = match.group(1), match.group(2)
+        pairs = query.split("&")
+        cleaned = []
+        for pair in pairs:
+            if "=" in pair:
+                key, value = pair.split("=", 1)
+                low = key.lower()
+                if (low in _SENSITIVE_QUERY or "token" in low or "secret" in low
+                        or "signature" in low or "credential" in low or "password" in low):
+                    value = "<已隐藏>"
+                cleaned.append(key + "=" + value)
+            else:
+                cleaned.append(pair)
+        return prefix + "&".join(cleaned)
+    return re.sub(r"(?i)(https?://[^\s?#\"']+\?)([^\s#\"']+)", repl, text)
 
 
 def _looks_permission_error(text: str) -> bool:
@@ -568,6 +585,8 @@ def _clean_index_url(raw) -> str | None:
         raise _bad("index_url 只接受 http(s) 地址")
     if parsed.username is not None or parsed.password is not None:
         raise _bad("index_url 不能包含用户名或密码", hint="索引地址不要内嵌凭据。")
+    if parsed.query:
+        raise _bad("index_url 不能包含查询参数", hint="索引地址不要带 token 等查询参数；可使用无凭据的镜像地址。")
     if parsed.fragment:
         raise _bad("index_url 不能包含片段")
     return text
@@ -613,11 +632,13 @@ def _clean_extra_args(raw) -> list[str]:
 
 
 def _display_argv(argv: list[str], proxy: str | None) -> list[str]:
-    out = list(argv)
-    if proxy:
-        for index, item in enumerate(out):
-            if item == proxy:
-                out[index] = "<代理已隐藏>"
+    out: list[str] = []
+    secrets = (proxy,) if proxy else ()
+    for item in argv:
+        if proxy and item == proxy:
+            out.append("<代理已隐藏>")
+        else:
+            out.append(_scrub(item, secrets))
     return out
 
 

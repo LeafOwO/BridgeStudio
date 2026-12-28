@@ -95,6 +95,22 @@ class InstanceTests(unittest.TestCase):
         with self.assertRaises(CliError):
             instances.delete_instance("default", confirm=True)
 
+    def test_instance_notes_roundtrip(self):
+        instances.add_instance({"id": "noted", "name": "备注实例", "notes": "  第一版备注  "})
+        self.assertEqual(instances.get_instance("noted")["notes"], "第一版备注")
+        instances.update_instance("noted", {"notes": "第二版备注"})
+        self.assertEqual(instances.get_instance("noted")["notes"], "第二版备注")
+        # 从磁盘重新加载后仍保留
+        config.reset_cache()
+        self.assertEqual(instances.get_instance("noted")["notes"], "第二版备注")
+        # 更新其它字段不会丢 notes，清空后回落为空串
+        instances.update_instance("noted", {"name": "改名实例"})
+        self.assertEqual(instances.get_instance("noted")["notes"], "第二版备注")
+        instances.update_instance("noted", {"notes": ""})
+        self.assertEqual(instances.get_instance("noted")["notes"], "")
+        with self.assertRaises(CliError):
+            instances.update_instance("noted", {"notes": "x" * 501})
+
     def test_shared_dirs_validation_and_scope(self):
         res = instances.set_shared_model_dirs([str(HOME / "s1"), ""], scope="global")
         self.assertEqual(res["dirs"][0]["scope"], "global")
