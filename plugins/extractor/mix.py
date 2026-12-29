@@ -12,7 +12,7 @@ import threading
 import time
 from typing import NamedTuple
 
-from agentbridge import config, plugins, registry
+from agentbridge import plugins, registry
 from agentbridge.output import CliError, E_COMFY_DOWN, E_VALIDATION
 from agentbridge.services import prompt_sources, run_api, workflow as workflows
 
@@ -27,12 +27,7 @@ class _Preview(NamedTuple):
     digest: str
     remote: str | None
     draws: list | None
-    target: tuple | None
-
-
-def _target():
-    cfg = config.load()
-    return cfg.get('active_instance'), cfg.get('comfy_url')
+    target: tuple[str, str]
 
 
 def _source(**data):
@@ -307,8 +302,8 @@ def _compose(options, prepared_jobs=None):
 class _Inventory:
     """一批共用同一份节点定义。特殊栈没有下拉时查上游，不回退本机文件。"""
 
-    def __init__(self, prepared):
-        self.client = run_api.ComfyClient(timeout=10)
+    def __init__(self, prepared, target):
+        self.client = run_api.ComfyClient(base_url=target[1], timeout=10)
         if not self.client.alive():
             raise CliError(E_COMFY_DOWN, 'ComfyUI 离线，无法核验节点和模型清单。')
         nodes = [node for item in prepared for node in item['graph'].values() if isinstance(node, dict)]
@@ -418,7 +413,8 @@ def register(ctx):
     def preview(payload, *, generated=False):
         options = deepcopy(payload)
         options['seed'] = _seed(options)
-        draws = target = None
+        target = run_api.submission_target()
+        draws = None
         if generated:
             allowed = {'workflow', 'source', 'pool', 'count', 'seed', 'style_library', 'style_tag',
                        'unique', 'include_style_text', 'no_style', 'character', 'characters', 'scene', 'weights', 'locks'}
@@ -427,7 +423,6 @@ def register(ctx):
                     any(not isinstance(options.get(k, ''), str) or len(options.get(k, '')) > 512
                         for k in ('pool', 'workflow', 'style_library', 'style_tag'))):
                 raise CliError('bad_param', '请检查搭配参数。')
-            target = _target()
             workflow = options.get('workflow')
             if not isinstance(workflow, str) or not workflow.strip():
                 raise CliError('bad_param', '请选择工作流。')
@@ -506,7 +501,7 @@ def register(ctx):
             if (saved.draws is not None) != generated:
                 raise CliError('stale_preview', '预览来源不同，请在原面板确认。')
             pending.pop(ticket)
-        if generated and saved.target != _target():
+        if saved.target != run_api.submission_target():
             raise CliError('stale_preview', '当前实例已切换，请重新预览。')
         prepared = []
         result = (_compose_draws(saved.options, saved.draws, prepared) if generated
@@ -522,7 +517,7 @@ def register(ctx):
 
         pos = 1
         try:
-            inventory = _Inventory(prepared)
+            inventory = _Inventory(prepared, saved.target)
             for pos, job in enumerate(jobs, 1):
                 _preflight(inventory, job, prepared[pos - 1])
         except Exception as exc:
@@ -541,7 +536,9 @@ def register(ctx):
         for pos, job in enumerate(jobs, 1):
             row = record(pos, 'submit')
             try:
-                sent = run_api.submit(result['workflow'], job['params'], validate=True, remote=plugins.current_remote())
+                sent = run_api.submit(result['workflow'], job['params'], validate=True,
+                                      remote=plugins.current_remote(), expected_target=saved.target,
+                                      expected_graph_hash=job['graph_hash'])
                 row.update(status='queued', prompt_id=sent['prompt_id'])
             except Exception as exc:
                 row.update(status='failed', error=getattr(exc, 'code', 'submit_failed'),

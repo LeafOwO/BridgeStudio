@@ -237,9 +237,9 @@ def _wardrobe(seed, options):
             item = lookup("characters", key)
             expected.append(item.pop("_trigger", None))
             chosen.append(item)
+        if not all(expected) or len(set(expected)) != len(ids):
+            raise CliError(E_BAD_PARAM, "所选角色触发词缺失或重复，无法确认角色，请重新选择")
         if len(ids) > 1:
-            if not all(expected) or len(set(expected)) != len(ids):
-                raise CliError(E_BAD_PARAM, "所选角色触发词缺失或重复，请重新选择")
             selection["characters"] = chosen
         elif ids:
             selection["character"] = chosen[0]
@@ -272,9 +272,7 @@ def _wardrobe(seed, options):
     if "scene" in selection and (not isinstance(state, dict) or state.get("n_canon") != options["scene"]):
         raise CliError(E_COMFY_HTTP, "节点未确认所选场景，请刷新目录或清除场景")
     roles = report.get("role_full")
-    if ids and (not isinstance(roles, list) or len(roles) != len(ids)
-                or any(not isinstance(r, str) or not r.strip() for r in roles)
-                or (all(expected) and roles != expected)):
+    if ids and roles != expected:
         raise CliError(E_COMFY_HTTP, "节点未确认角色，请刷新目录或清除角色")
     output = {"text": result.get("text"), "summary": result.get("cn_summary", ""),
               "version": version, "real_level": level, "selection": selection}

@@ -96,6 +96,14 @@ class Preview(unittest.TestCase):
                 sources.preview(dict(source="wardrobe", **extra))
         self.assertTrue(all(method == "GET" for method, _, _ in calls))
 
+    def test_single_role_requires_a_verifiable_trigger_before_draw(self):
+        calls, replies = self.start_server()
+        replies["characters"] = (200, {"characters": [{"tag": "hero"}, {"tag": "blank", "trigger": " "}]})
+        for extra in (dict(character="hero"), dict(characters=["blank"])):
+            with self.assertRaisesRegex(CliError, "触发词缺失"):
+                sources.preview(dict(source="wardrobe", **extra))
+        self.assertTrue(all(method == "GET" for method, _, _ in calls))
+
     def test_unconfirmed_selection_fails(self):
         calls, replies = self.start_server()
         replies["characters"] = (200, {"characters": [{"tag": "hero", "trigger": "traveler"}]})

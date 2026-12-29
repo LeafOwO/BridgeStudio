@@ -126,8 +126,13 @@ def _remote_restricted(remote: str | None) -> bool:
     return bool(effective and not plugins.is_loopback(str(effective)))
 
 
+def submission_target() -> tuple[str, str]:
+    cfg = config.load()
+    return cfg['active_instance'], cfg['comfy_url']
+
+
 def _stage_images(spec: dict, params: dict, dry: bool = False,
-                  remote: str | None = None) -> dict:
+                  remote: str | None = None, *, client: ComfyClient | None = None) -> dict:
     """`type=image` 的字段：本地路径先传到 ComfyUI 的 input 目录，换成引用名。
 
     没给值的 image 字段不碰（继续用图里原本写死的那张）；`--dry-run` 只校验路径，
@@ -135,7 +140,6 @@ def _stage_images(spec: dict, params: dict, dry: bool = False,
     """
     fmap = {f["key"]: f for f in spec.get("fields", [])}
     restricted = _remote_restricted(remote)
-    client = None
     for key, val in list(params.items()):
         f = fmap.get(key)
         if not f or f.get("type") != "image" or not isinstance(val, str) or not val.strip():
@@ -184,7 +188,7 @@ def _apply_hook_result(
 
 
 def prepare_submission(workflow: str, params: dict, *, dry_run: bool = False,
-                       remote: str | None = None) -> dict:
+                       remote: str | None = None, client: ComfyClient | None = None) -> dict:
     """构建 graph 并跑 before_run；不提交。"""
     spec = registry.get(workflow)
     if not isinstance(params, dict):
@@ -212,7 +216,7 @@ def prepare_submission(workflow: str, params: dict, *, dry_run: bool = False,
     effective_remote = _effective_remote(remote)
     if effective_remote is not None and not plugins.is_loopback(str(effective_remote)):
         validate_remote_images(spec, params, effective_remote)
-    staged = _stage_images(spec, merged, dry=bool(dry_run), remote=effective_remote)
+    staged = _stage_images(spec, merged, dry=bool(dry_run), remote=effective_remote, client=client)
     graph = registry.apply_values(graph, spec, staged)
     if dynamic:
         graph = lora.insert_studio_loras(graph, staged, variant)
@@ -230,11 +234,11 @@ def prepare_submission(workflow: str, params: dict, *, dry_run: bool = False,
     }
 
 
-def _preflight(graph: dict) -> None:
+def _preflight(graph: dict, *, client: ComfyClient | None = None) -> None:
     """提交前预检：节点 / 必填 / 下拉值 / 范围，错了当场拦，不排进队列。"""
     from .workflow import validate_graph
 
-    c = ComfyClient(timeout=10)
+    c = client or ComfyClient(timeout=10)
     if not c.alive():
         raise CliError(E_COMFY_DOWN, f"ComfyUI 没在跑，无法预检（{c.base_url}）")
     classes = sorted(
@@ -265,9 +269,16 @@ def _checked_graph_snapshot(graph: dict, expected: str) -> dict:
 
 
 def submit(workflow: str, params: dict, *, dry_run: bool = False, validate: bool = False,
-           remote: str | None = None, expected_graph_hash: str | None = None) -> dict:
+           remote: str | None = None, expected_graph_hash: str | None = None,
+           expected_target: tuple[str, str] | None = None) -> dict:
     """dry_run 只构建。提供预览摘要时，在钩子和可选预检后校验实际待发图。"""
-    prepared = prepare_submission(workflow, params, dry_run=dry_run, remote=remote)
+    bound = None
+    if expected_target is not None and not dry_run:
+        if expected_target != submission_target():
+            raise CliError("stale_preview", "当前实例已切换，请重新预览。")
+        # 暂存、预检和发送固定同一地址，即使配置在最后一次检查后变化也不会改投。
+        bound = ComfyClient(base_url=expected_target[1])
+    prepared = prepare_submission(workflow, params, dry_run=dry_run, remote=remote, client=bound)
     spec = prepared["spec"]
     graph = prepared["graph"]
     user_params = prepared["params"]
@@ -281,11 +292,13 @@ def submit(workflow: str, params: dict, *, dry_run: bool = False, validate: bool
             "status": "dry_run",
         }
     if validate:
-        _preflight(graph)
+        _preflight(graph, client=bound)
     if expected_graph_hash is not None:
         graph = _checked_graph_snapshot(graph, expected_graph_hash)
 
-    client = ComfyClient()
+    if expected_target is not None and expected_target != submission_target():
+        raise CliError("stale_preview", "当前实例已切换，请重新预览。")
+    client = bound or ComfyClient()
     pid = client.submit(graph)
     return {
         "prompt_id": pid,

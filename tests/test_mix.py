@@ -190,10 +190,50 @@ class MixTests(unittest.TestCase):
             self.draw_send(batch)
         with patch.object(self.mix.prompt_sources, 'preview', side_effect=self.draw_item):
             batch = self.draw_preview()
-        with patch.object(self.mix, '_target', return_value=('other', None)):
+        with patch.object(self.run_api, 'submission_target', return_value=('other', None)):
             with self.assertRaisesRegex(self.error, '实例已切换'):
                 self.draw_send(batch)
         self.new_client.assert_not_called()
+
+    def test_generated_switch_after_first_stops_remaining_jobs(self):
+        original = self.run_api.submission_target()
+        with patch.object(self.mix.prompt_sources, 'preview', side_effect=self.draw_item):
+            batch = self.draw_preview()
+        with patch.object(self.run_api, 'submission_target', return_value=original) as target:
+            def switch(graph):
+                target.return_value = ('other', 'http://127.0.0.1:8189')
+                return 'first'
+            self.client.submit.side_effect = switch
+            result = self.draw_send(batch)
+        self.assertEqual(result['queued'], 1)
+        self.assertEqual(result['items'][1]['error'], 'stale_preview')
+        self.client.submit.assert_called_once()
+        self.assertTrue(all(c.kwargs['base_url'] == original[1] for c in self.new_client.call_args_list))
+
+    def test_switch_during_final_validation_never_sends(self):
+        batch = self.preview()
+        original = self.run_api.submission_target()
+        with patch.object(self.run_api, 'submission_target', return_value=original) as target:
+            def switch(graph, *, client):
+                self.assertIs(client, self.client)
+                target.return_value = ('other', original[1])
+            with patch.object(self.run_api, '_preflight', side_effect=switch):
+                result = self.send(batch)
+        self.assertEqual(result['queued'], 0)
+        self.assertEqual(result['items'][0]['error'], 'stale_preview')
+        self.client.submit.assert_not_called()
+
+    def test_generated_graph_change_after_first_stops_remaining_jobs(self):
+        with patch.object(self.mix.prompt_sources, 'preview', side_effect=self.draw_item):
+            batch = self.draw_preview()
+        def change(graph):
+            self.graph['1']['inputs']['review_marker'] = 'changed'
+            return 'first'
+        self.client.submit.side_effect = change
+        result = self.draw_send(batch)
+        self.assertEqual(result['queued'], 1)
+        self.assertEqual(result['items'][1]['error'], 'stale_preview')
+        self.client.submit.assert_called_once()
 
     def test_generated_missing_lora_stops_entire_batch(self):
         with patch.object(self.mix.prompt_sources, 'preview', side_effect=self.draw_item):
