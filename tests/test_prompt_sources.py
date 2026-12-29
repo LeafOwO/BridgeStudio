@@ -1,5 +1,7 @@
 """Offline prompt preview tests. All fixtures and HTTP responses are synthetic."""
 import argparse
+import base64
+import io
 import json
 import sys
 import tempfile
@@ -105,6 +107,149 @@ class Preview(unittest.TestCase):
                 sources.preview(dict(source="wardrobe", **extra))
 
 
+    def test_thumbnail_paths_and_redaction(self):
+        calls, replies = self.start_server()
+        replies["characters"] = (200, {"characters": [
+            {"tag": "one", "name": "Scout", "thumb": "portrait_1", "work": "Valley"},
+            {"tag": "two", "thumb": "../private"}, {"tag": "three", "level": 1, "thumb": "private"}]})
+        replies["scenes"] = (200, {"scenes": [{"id": "sc_01", "thumb": True, "level": 0},
+                                              {"id": "sc_hide", "thumb": True, "level": 2}]})
+        replies["outfit-library"] = (200, {"outfits": [{"id": "coat", "thumb": True, "level": 0},
+                                                       {"id": "skip", "thumb": True, "level": False}]})
+        items = sources.directory({"kind": "characters"})["items"]
+        self.assertTrue(items[0]["thumb"])
+        self.assertNotIn("portrait_1", str(items))
+        self.assertEqual(len(items), 2)
+        self.assertEqual(len(calls), 2)
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new("RGB", (640, 320), "navy").save(buf, format="PNG")
+        for kind, ids, endpoint in (("characters", ["one", "two", "three", "x"], "thumb/portrait_1"),
+                                    ("scenes", ["sc_01", "sc_hide"], "scene-thumb/sc_01"),
+                                    ("outfits", ["coat", "skip"], "outfit-thumb/coat")):
+            replies[endpoint.split("/")[-1]] = (200, buf.getvalue() + b"private trailing data")
+            result = sources.thumbnails(dict(kind=kind, ids=ids))
+            self.assertEqual(list(result["images"]), [ids[0]])
+            self.assertEqual(calls[-1], ("GET", sources.WARDROBE + "/" + endpoint, None))
+            raw = base64.b64decode(result["images"][ids[0]].split(",")[1])
+            self.assertNotIn(b"private", raw)
+            with Image.open(io.BytesIO(raw)) as thumb:
+                self.assertEqual((thumb.format, thumb.size), ("JPEG", (240, 120)))
+        self.assertEqual(len(calls), 11)
+
+    def test_thumbnails_bad_images_and_redirects(self):
+        calls, replies = self.start_server()
+        ids = ["sc_" + str(i) for i in range(6)]
+        replies["scenes"] = (200, {"scenes": [dict(id=i, thumb=True, level=0) for i in ids]})
+        for key, data in zip(ids, [(404, {}), (302, {}), (200, b"<svg/>"), (200, b"x" * 1048577),
+                                   (200, b"RIFFbad"), (500, {})]):
+            replies[key] = data
+        self.assertEqual(sources.thumbnails(dict(kind="scenes", ids=ids)), {"images": {}})
+        self.assertEqual(len(calls), 8)
+        for body in (None, {}, {"kind": [], "ids": ids}, {"kind": "characters", "ids": ["x"], "url": "/"},
+                     *[dict(kind="outfits", ids=v) for v in ([], ids + ["x"], ["x", "x"], [{}], "x")]):
+            with self.assertRaises(CliError):
+                sources.thumbnails(body)
+        self.assertEqual(len(calls), 8)
+
+    def test_multi_role_exact_confirmation_and_cli(self):
+        calls, replies = self.start_server()
+        names = ["scout, valley", "guide, coast"]
+        replies["characters"] = (200, {"characters": [dict(tag=k, trigger=t) for k,t in zip("ab", names)]})
+        replies["roll"] = (200, {"text": "walking", "report": {"real_level": 0, "role_full": names}})
+        parser = argparse.ArgumentParser()
+        prompt.register(parser.add_subparsers(), parser)
+        args = parser.parse_args("prompt preview --source wardrobe --character a --character b".split())
+        args.human = False
+        with patch.object(sources, "emit_ok") as emit:
+            args.handler(args)
+            result = emit.call_args.args[0]
+        self.assertEqual([r["id"] for r in result["selection"]["characters"]], ["a", "b"])
+        self.assertNotIn("trigger", str(result))
+        payload = calls[-1][2]
+        self.assertEqual(payload["selected_roles"], "a|b")
+        self.assertFalse(payload["duo_role_fill"])
+        self.assertNotIn("force_role", payload)
+        for roles in (names[:1], names[::-1], names + ["other"], ["scout", "guide"]):
+            replies["roll"][1]["report"]["role_full"] = roles
+            with self.assertRaisesRegex(CliError, "未确认角色"):
+                sources.preview(dict(source="wardrobe", characters=["a", "b"]))
+
+    def test_multi_role_selection_rejects_invalid_lists(self):
+        calls, replies = self.start_server()
+        replies["characters"] = (200, {"characters": [{"tag": "a", "trigger": "hero"},
+            {"tag": "b", "trigger": "hero"}, {"tag": "c"}, {"tag": "a|c"}]})
+        for ids in ([], ["a", "a"], ["a", "b"], ["a", "c"], ["a|c"], ["x"], [[]], "ab", list("abcde")):
+            with self.assertRaises(CliError):
+                sources.preview(dict(source="wardrobe", characters=ids))
+        with self.assertRaises(CliError):
+            sources.preview(dict(source="wardrobe", character="a", characters=["c"]))
+        self.assertTrue(all(method == "GET" for method, _, _ in calls))
+
+    def setup_tuning(self):
+        calls, replies = self.start_server()
+        sections = [dict(id="light", max_level=0, fields=[
+            dict(key=k, lab=k.title(), type="select") for k in ("time", "sky", "role", "n_canon")]),
+            dict(id="mixed", max_level=1, fields=[dict(key="other", lab="Other", type="select")])]
+        replies["contract"] = (200, dict(plugin="Comfyui-Anima-Wardrobe-V6", weights=dict(min=0, max=3),
+                                         sections=sections))
+        replies["roll-options"] = (200, dict(sections=sections, weights_default={}))
+        replies["roll"] = (200, dict(text="dawn", report=dict(real_level=0),
+                                     state=dict(time="dawn", other="hidden", _private="private")))
+        data = sources.preview(dict(source="wardrobe", tune=True))
+        self.assertEqual(data["tuning"]["fields"], [dict(key="time", label="Time", value="dawn"),
+                                                     dict(key="sky", label="Sky", value="")])
+        return calls, replies, dict(id=data["tuning"]["id"], fields=["time"])
+
+    def test_verified_lock_weights_and_cache(self):
+        calls, replies, locks = self.setup_tuning()
+        body = dict(source="wardrobe", locks=locks, weights={"sky": 0.5})
+        cache = {}
+        for seed in (1, 2):
+            result = sources.preview(dict(body, seed=seed), directory_cache=cache)
+            self.assertEqual(result["selection"]["locked"], {"time": "dawn"})
+            self.assertNotIn(locks["id"], str(result))
+            self.assertEqual(json.loads(calls[-1][2]["weights_json"]),
+                             {"fields": {"sky": 0.5}, "options": {"time": {"dawn": 3}}})
+        self.assertEqual(sum(c[1].endswith("/contract") for c in calls), 2)
+        replies["roll"][1]["state"]["time"] = "noon"
+        with self.assertRaisesRegex(CliError, "未保留"):
+            sources.preview(body)
+
+    def test_lock_token_rejection_and_invalid_weights(self):
+        calls, replies, locks = self.setup_tuning()
+        for params in [dict(locks=dict(locks, fields=["sky"])), dict(locks=dict(locks, id="expired")),
+                       dict(locks=dict(locks, time="override")), dict(locks=locks, weights={"time": 1}),
+                       dict(weights={"other": 1}), dict(weights={"role": 0}), dict(weights={"n_canon": 3}),
+                       *[dict(weights={"sky": v}) for v in (-1, 3.1, True, float("nan"), [], "2")]]:
+            with self.assertRaises(CliError):
+                sources.preview(dict(source="wardrobe", **params))
+        replies["health"][1]["version"] = "6.2.0"
+        with self.assertRaisesRegex(CliError, "快照"):
+            sources.preview(dict(source="wardrobe", locks=locks))
+        self.assertEqual(sum(c[0] == "POST" for c in calls), 1)
+
+    def test_same_address_instance_change_invalidates_lock_and_batch(self):
+        calls, replies, locks = self.setup_tuning()
+        cache = {}
+        sources.preview(dict(source="wardrobe", locks=locks), directory_cache=cache)
+        self.cfg["active_instance"] = "another"
+        with self.assertRaisesRegex(CliError, "实例"):
+            sources.preview(dict(source="wardrobe", locks=locks), directory_cache=cache)
+        with self.assertRaisesRegex(CliError, "快照"):
+            sources.preview(dict(source="wardrobe", locks=locks))
+        self.assertEqual(sum(c[0] == "POST" for c in calls), 2)
+
+    def test_tuning_optional_when_contract_missing(self):
+        calls, replies, locks = self.setup_tuning()
+        replies["contract"] = (404, {})
+        with self.assertRaises(CliError):
+            sources.preview(dict(source="wardrobe", tune=True))
+        result = sources.preview(dict(source="wardrobe"))
+        self.assertNotIn("tuning", result)
+        self.assertNotIn("weights_json", calls[-1][2])
+
+
     def test_validation_before_network(self):
         with patch.object(sources, "ComfyClient") as client:
             for body in [None, {}, {"source": []}, {"source": "missing"}, {"source": "pool"},
@@ -119,7 +264,7 @@ class Preview(unittest.TestCase):
     def test_browser_guard(self):
         ctx = Mock()
         plugin.setup(ctx)
-        self.assertEqual(ctx.register_route.call_count, 3)
+        self.assertEqual(ctx.register_route.call_count, 4)
         for call in ctx.register_route.call_args_list:
             method, path, handler = call.args
             self.assertEqual(method, "POST")

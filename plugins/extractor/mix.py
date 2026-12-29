@@ -217,9 +217,9 @@ def _draw_prompts(options):
         raise CliError('bad_param', '抽词种子应为 0 到 9007199254740991 的整数。')
     if source == 'wardrobe' and options.get('pool'):
         raise CliError('bad_param', '衣橱抽取不使用本地池。')
-    selectors = {k: options[k] for k in ('character', 'scene') if k in options}
+    selectors = {k: options[k] for k in ('character', 'characters', 'scene', 'weights', 'locks') if k in options}
     if source != 'wardrobe' and selectors:
-        raise CliError('bad_param', '角色和场景仅限衣橱来源。')
+        raise CliError('bad_param', '选角、场景和微调仅限衣橱来源。')
     directory_cache = {}
     draws, seen = [], set()
     # 限制重复抽取成本，特别是需要两次 HTTP 请求的衣橱。
@@ -421,7 +421,7 @@ def register(ctx):
         draws = target = None
         if generated:
             allowed = {'workflow', 'source', 'pool', 'count', 'seed', 'style_library', 'style_tag',
-                       'unique', 'include_style_text', 'no_style', 'character', 'scene'}
+                       'unique', 'include_style_text', 'no_style', 'character', 'characters', 'scene', 'weights', 'locks'}
             if (options.keys() - allowed or
                     any(type(options.get(k, False)) is not bool for k in ('unique', 'include_style_text', 'no_style')) or
                     any(not isinstance(options.get(k, ''), str) or len(options.get(k, '')) > 512

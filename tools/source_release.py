@@ -72,7 +72,7 @@ GROUPS = {
     'plugins/tag_library/data': 'taxonomy.json static_tag_data.seed.json general_card_registry.seed.json',
     'plugins/tag_library/static': 'index.html app.css logic.js app.js',
     'plugins/intake/static': 'index.html app.css app.js app-core.js app-ingest.js app-styles.js app-gen.js app-gallery.js app-manage.js logic.js',
-    'plugins/extractor/static': 'index.html app.css app.js app-core.js app-render.js app-actions.js app-import.js app-pick.js core.js',
+    'plugins/extractor/static': 'index.html app.css app.js app-core.js app-render.js app-actions.js app-import.js app-pick.js app-wardrobe.js core.js',
     'plugins/toolflow/static': 'index.html app.css app.js',
     'plugins/viewer': 'README.md',
     'plugins/viewer/static': 'index.html app.css app.js',
@@ -82,8 +82,8 @@ GROUPS = {
     'plugins/civitai_hub/tests': 'test_assets_link.py test_buzz.py test_client.py test_daily.py test_generate.py test_http.py test_media.py test_proxy.py',
 }
 GROUPS['tests'] += ' test_group_files.py test_release_privacy.py test_instances.py test_gitmirror.py test_tasks_downloads.py test_plugin_platform.py test_workflow_gallery_extra.py test_console_webui.py test_update_notes.py test_node_ops.py test_model_hub.py test_env_ops.py kano-ui.test.cjs'
-GROUPS['py/agentbridge/services'] += ' prompt_sources.py'
-GROUPS['tests'] += ' test_prompt_sources.py'
+GROUPS['py/agentbridge/services'] += ' prompt_sources.py prompt_tuning.py'
+GROUPS['tests'] += ' test_prompt_sources.py wardrobe.test.cjs'
 GROUPS['tests'] += ' test_creative_studio.py creative.test.cjs'
 GROUPS['tests'] += ' inspector-ui.test.cjs'
 GROUPS['web/static'] += ' creative-bridge.js workspaces.js workspaces.css'

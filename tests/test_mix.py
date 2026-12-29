@@ -230,6 +230,24 @@ class MixTests(unittest.TestCase):
                 self.draw_preview(source='pool', pool='demo', scene='woods')
             self.assertEqual(fn.call_count, 4)
 
+    def test_locked_multi_role_batch_preserves_server_draws(self):
+        args = dict(characters=['scout', 'guide'], locks={'id': 'test', 'fields': ['time']},
+                    weights={'sky': 1.5})
+
+        def draw(body, *, directory_cache):
+            for key, value in args.items():
+                self.assertEqual(body[key], value)
+            return dict(self.draw_item(body), selection=dict(locked={'time': 'dawn'}, weights=body['weights']))
+
+        with patch.object(self.mix.prompt_sources, 'preview', side_effect=draw) as fn:
+            batch = self.draw_preview(**args)
+            self.assertEqual(self.draw_send(batch)['queued'], 2)
+            self.assertEqual(fn.call_count, 2)
+            self.assertEqual(self.history()[0]['sources']['prompt']['selection']['locked'], {'time': 'dawn'})
+            for opts in (dict(source='pool', pool='p'), dict(tune=True), dict(weights_json='{}')):
+                with self.assertRaises(self.error):
+                    self.draw_preview(**args, **opts)
+
     def test_generated_no_style_without_intake(self):
         with patch.object(self.mix.prompt_sources, 'preview', side_effect=self.draw_item) as draw:
             batch = self.draw_preview(source='pool', pool='demo', no_style=True)

@@ -118,6 +118,13 @@
         <div><button id="ward-characters" class="btn" type="button">选择角色</button><button id="clear-characters" class="btn" type="button" hidden>清除角色</button></div>
         <div><button id="ward-scenes" class="btn" type="button">选择场景</button><button id="clear-scenes" class="btn" type="button" hidden>清除场景</button></div>
         <button id="ward-outfits" class="btn" type="button">浏览服装 · 只读</button>
+        <label><input id="wardTune" type="checkbox"> 单抽后显示字段锁定与权重</label>
+        <section id="wardTuning" hidden>
+          <p class="hint">勾选保留本次值，右侧调整抽取权重。锁定和调权各限 16 项，同样用于批量。</p>
+          <div id="wardFields"></div>
+          <button class="btn" id="wardReroll" type="button">换种子重抽未锁字段</button>
+          <button class="btn" id="wardReset" type="button">清除锁定与权重</button>
+        </section>
       </div>
       <p class="hint" id="mixHelp"></p>
       <label>组合种子<input id="mixSeed" placeholder="留空自动生成"></label>
@@ -155,10 +162,16 @@
   <form method="dialog" class="rowline"><h2 id="wardTitle">衣橱目录</h2><button class="btn">关闭</button></form>
   <p id="wardHint" class="hint"></p>
   <div class="ward-tools">
-    <input id="wardSearch" type="search" placeholder="搜索名称、分组或标签" aria-label="搜索衣橱">
+    <input id="wardSearch" type="search" placeholder="空格分词检索名称、作品、ID" aria-label="搜索衣橱">
     <select id="wardGroup" aria-label="分组"></select>
     <button id="wardRefresh" class="btn">刷新</button>
   </div>
+  <div class="rowline ward-options">
+    <label><input type="checkbox" id="wardThumbs"> 显示本机缩略图</label>
+    <label><input type="checkbox" id="wardMulti"> 多选角色</label>
+    <button class="btn btn-primary" id="wardApply" hidden>确定选用</button>
+  </div>
+  <div class="rowline" id="wardChips" hidden></div>
   <div id="wardList"></div>
   <div class="rowline"><span id="wardCount" role="status"></span><button id="wardBack" class="btn">上一页</button><button id="wardNext" class="btn">下一页</button></div>
 </dialog>
@@ -279,6 +292,7 @@
 <script src="app-actions.js"></script>
 <script src="app-import.js"></script>
 <script src="app-pick.js"></script>
+<script src="app-wardrobe.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

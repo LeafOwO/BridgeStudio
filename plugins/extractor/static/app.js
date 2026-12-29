@@ -41,7 +41,13 @@ function bindMix() {
     }
     if(job.positive){
       const origin=job.sources?.prompt||{};
-      box.appendChild(el('div',{class:'hint',text:[origin.version&&('V'+origin.version),origin.selection?.character?.label,origin.selection?.scene?.label,origin.summary].filter(Boolean).join(' · ')}));
+      box.appendChild(el('div',{class:'hint',text:[origin.version&&('V'+origin.version),origin.selection?.character?.label,origin.selection?.characters?.map(x=>x.label).join('、'),origin.selection?.scene?.label,origin.summary].filter(Boolean).join(' · ')}));
+      const settings=origin.selection;
+      if(settings?.locked||settings?.weights){
+        const info=Object.entries(settings.locked||{}).map(([k,v])=>k+' = '+v)
+          .concat(Object.entries(settings.weights||{}).map(([k,v])=>k+' × '+v));
+        box.appendChild(el('div',{class:'hint',text:'微调 · '+info.join(' · ')}));
+      }
       appendDraft(box,job.positive);
     }
     if (job.sources) {
@@ -114,6 +120,7 @@ function bindMix() {
     msg.textContent='预览不会排队。确认后先核对整批节点、模型和 LoRA。';msg.className='';
   }
   function sync(){
+    wardrobe.sync(drawing||sending||loading);
     const generated=provider.value!=='index', local=provider.value==='pool';
     if(generated&&!defaultStyle.parentNode){style.prepend(defaultStyle);style.selectedIndex=0;}
     if(!generated&&defaultStyle.parentNode)defaultStyle.remove();
@@ -141,74 +148,12 @@ function bindMix() {
   form.onchange=form.oninput;
   dialog.onclose=()=>{if(!sending){session++;reset();}};
   const promptApi=(name,body)=>window.BridgeSDK.api('/api/prompt/v1/'+name,{method:'POST',body:JSON.stringify(body)});
-  const directory=$('#wardDirectory'), search=$('#wardSearch'), group=$('#wardGroup');
-  const list=$('#wardList'), count=$('#wardCount'), back=$('#wardBack'), next=$('#wardNext');
-  const labels={characters:'角色',scenes:'场景',outfits:'服装'};
-  const selected={}, pageSize=24;
-  let category='', rows=[], page=0, revision=0;
-  function selectionChanged(){
-    for(const kind of ['characters','scenes']){
-      const item=selected[kind], field=$('#ward-'+kind);
-      field.textContent=item?item.label:'选择'+labels[kind];
-      field.title=item?[item.label,item.group,item.id].join(' · '):field.textContent;
-      $('#clear-'+kind).hidden=!item;
-    }
-    reset();
-  }
-  function renderDirectory(){
-    const query=search.value.trim().toLowerCase();
-    const matches=rows.filter(x=>(!group.value||x.group===group.value)&&
-      [x.label,x.group,x.id].join(' ').toLowerCase().includes(query));
-    const pages=Math.ceil(matches.length/pageSize);
-    page=Math.min(page,Math.max(0,pages-1));
-    count.textContent=matches.length?matches.length+' 项 · '+(page+1)+' / '+pages:'没有匹配项';
-    back.disabled=!page;next.disabled=page+1>=pages;
-    list.replaceChildren();
-    for(const x of matches.slice(page*pageSize,(page+1)*pageSize)){
-      const readOnly=category==='outfits';
-      const card=el(readOnly?'div':'button',{class:'ward-card',title:x.id},
-        el('strong',{text:(x.active?'当前启用 · ':'')+x.label}),
-        el('span',{text:[x.group,x.no_role&&'不保留角色'].filter(Boolean).join(' · ')||x.id}));
-      if(!readOnly){
-        card.type='button';card.setAttribute('aria-pressed',String(selected[category]?.id===x.id));
-        card.onclick=()=>{selected[category]=x;selectionChanged();directory.close();};
-      }
-      list.appendChild(card);
-    }
-    list.scrollTop=0;
-  }
-  async function loadDirectory(kind){
-    const id=++revision;
-    category=kind;rows=[];page=0;search.value='';group.replaceChildren(new Option('全部分组',''));
-    $('#wardTitle').textContent=labels[kind]+'目录';
-    $('#wardHint').textContent=kind==='outfits'?'仅展示 0 级服装。启用状态由衣橱管理，此处不会修改全局设置。':
-      kind==='characters'?'按名称、标签或作品检索。选择后用于本轮单抽及批量搭配。':'仅列出 0 级场景。选择后用于本轮单抽及批量搭配。';
-    list.replaceChildren();count.textContent='正在读取本机衣橱…';
-    search.disabled=group.disabled=back.disabled=next.disabled=true;
-    if(!directory.open)directory.showModal();
-    try{
-      const data=await promptApi('directory',{kind});
-      if(id!==revision||!directory.open)return;
-      rows=data.items;
-      const groups=[...new Set(rows.map(x=>x.group).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
-      for(const name of groups)group.add(new Option(name,name));
-      search.disabled=group.disabled=false;renderDirectory();search.focus();
-    }catch(err){if(id===revision)count.textContent=err.message;}
-  }
-  directory.onclose=()=>{revision++;rows=[];list.replaceChildren();group.replaceChildren();search.value='';};
-  for(const kind of Object.keys(labels)){
-    $('#ward-'+kind).onclick=()=>loadDirectory(kind);
-    if(kind!=='outfits')$('#clear-'+kind).onclick=()=>{delete selected[kind];selectionChanged();};
-  }
-  search.oninput=group.onchange=()=>{page=0;renderDirectory();};
-  back.onclick=()=>{page--;renderDirectory();};
-  next.onclick=()=>{page++;renderDirectory();};
-  $('#wardRefresh').onclick=()=>loadDirectory(category);
+  const wardrobe=bindWardrobe(promptApi,reset,()=>draw(true,true));
 
   open.onclick=async()=>{
     if(sending){dialog.showModal();return;}
     const current=++session;
-    delete selected.characters;delete selected.scenes;selectionChanged();dialog.showModal();loadBatches();
+    wardrobe.clear();dialog.showModal();loadBatches();
     wf.replaceChildren();style.replaceChildren();pool.replaceChildren();$('#mixPrompt').replaceChildren();
     for(const w of S.workflows)wf.add(new Option(w.name||w.id,w.id,false,w.id===S.wfId));
     loading=true;indexReady=false;busy(false);
@@ -227,18 +172,17 @@ function bindMix() {
     loading=false;sync();
     if(!wf.value)msg.textContent='批量跑图需要工作流。本地池和衣橱可单独抽词。';
   };
-  async function draw(onlyText){
+  async function draw(onlyText,reroll=false){
     if(sending||drawing||loading)return;
     reset();const id=generation, current=session;
-    const generated=provider.value!=='index', seed=$('#mixSeed').value.trim();
+    const generated=provider.value!=='index', seed=reroll?'':$('#mixSeed').value.trim();
     if(generated&&seed&&(!/^\d{1,16}$/.test(seed)||!Number.isSafeInteger(Number(seed)))){
       msg.textContent='种子须为 0 到 9007199254740991 的整数，或留空。';return;
     }
     const source={source:provider.value};
     if(provider.value==='pool')source.pool=pool.value;
     if(provider.value==='wardrobe'){
-      if(selected.characters)source.character=selected.characters.id;
-      if(selected.scenes)source.scene=selected.scenes.id;
+      Object.assign(source,wardrobe.options(onlyText));
     }
     busy(true);msg.textContent='正在抽取，请稍候…';
     try{
@@ -247,6 +191,8 @@ function bindMix() {
         const item=await promptApi('preview',source);
         if(id!==generation)return;
         msg.textContent=['抽词种子 '+item.seed,item.version&&('V'+item.version),item.summary].filter(Boolean).join(' · ');
+        if(source.source==='wardrobe')wardrobe.showTuning(item.tuning,source);
+        if(reroll)$('#mixSeed').value=String(item.seed);
         appendDraft(jobs,item.text);
       }else{
         const body={workflow:wf.value,count:Number($('#mixCount').value),seed,
