@@ -16,7 +16,7 @@
 - **场景与对象**：人偶（7.5 头身层级骨骼、26 关节 + 4 旧别名）、Box/Plane/Frame；5 个内置场景；多选、吸附叠放（`stackOn`）、贴地、复制/删除、三轴 G/R/S 手柄、指南针、2D 排版框（前/后层）。
 - **姿势**：32 套内置库姿势 + 9 个快捷短姿势（支持 ID 大小写、中文名、`lib_` 前缀互配）；自由摆姿抽屉（双腿/双臂/头躯干 360° 球关节、镜像、画布关节拖动与单轴胶囊）；收藏当前姿势到用户扩展库。
 - **MOSS 编译**：相机光学、焦距、机位高度、pitch/roll、地平线、`center_pole`、`has_circular_mask`、`distortion_cue`、`pitch_constraints`、主光与投影、对象 BBox/头框/深度/偏航、肢体锚点 `limb_anchors`、空间关系 `spatial_relations`、2D `layout_boxes`、`composition_summary`、16px 对齐的 `moss_draft_skeleton` 与 5 类诊断。
-- **导出**：PNG 四通道（标准/Depth/Lineart/Normal，1x–4K 预设，透明背景、图层开关）；MOSS 编号框截图与 JSON；SVG 矢量透视线；AI 镜头提示词；v4 工程 JSON 导入/导出（兼容导入 v3）。
+- **导出**：PNG 四通道（标准/Depth/Lineart/Normal，1x–4K 预设，透明背景、图层开关）；MOSS 编号框截图与 JSON；SVG 矢量透视线；AI 镜头提示词；v4 工程 JSON 导入/导出（兼容导入 v3）。无头 `--out-json` 写出的布局 JSON 额外含 `verification`（`png_sha256`、`skeleton_hash`、`items_signature`），字段口径对齐 prompt-craft 的 3D 视锥证明（生成器标识仍为 `bridge-studio-previz/1.0.0`）；创作中心内置的 `references/bridge-previz.md` 说明如何与本插件联动。
 - **无头渲染**：标准库 CDP 直连本机 Chrome/Chromium/Edge（无 Selenium/ChromeDriver 依赖）；单镜与批量、多通道、layout JSON、联系表；保留 `BYSTANDER_CAMERA_WARN` / `FLOATING_PROP_WARN` 额外警告。
 
 ## CLI

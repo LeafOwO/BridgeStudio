@@ -5,12 +5,13 @@ async function tuneModel(m,patch){
   S.config=await api('configure',{tune:m.id,effort:m.effort||'default',...patch});
 }
 function updateTrace(container,r){
-  const searches=r.lookups||[];
+  const searches=r.lookups||[],refs=r.refs||[];
   const summary=container.querySelector('summary');
-  container.hidden=!r.thinking&&!searches.length&&!r.note;
-  summary.textContent=[searches.length?'已查 '+searches.length+' 组':'',r.thinking?'模型思考':'',r.note?'兼容提示':''].filter(Boolean).join(' · ');
+  container.hidden=!r.thinking&&!searches.length&&!refs.length&&!r.note;
+  summary.textContent=[searches.length?'已查 '+searches.length+' 组':'',refs.length?'参考卡 '+refs.length+' 张':'',
+    r.thinking?'模型思考':'',r.note?'兼容提示':''].filter(Boolean).join(' · ');
   container.querySelector('pre').textContent=[r.note,...searches.map(x=>x.source+' · '+x.query+' · '+x.count+' 条'),
-    r.thinking].filter(Boolean).join('\n');
+    ...refs.map(x=>'prompt-craft · '+x),r.thinking].filter(Boolean).join('\n');
 }
 function trace(r={}){
   const details=el('details','aiTrace',el('summary'),el('pre'));
@@ -171,7 +172,7 @@ function assistant(){
     row(c?select(S.s.chats.map(t=>[t.id,t.title]),c.id,id=>{S.attachment=null;S.chat[S.s.id]=id;assistant();},'会话'):hint('新对话'),
       conf.models.length?model:btn('配置模型',settingsView,'active')),
     row(preset,check('后备',S.fallback,v=>S.fallback=v)),
-    row(hint('思考'),effort,check('本地查词',S.lookup,v=>S.lookup=v)),messages,reviewPatches(),
+    row(hint('思考'),effort,check('本地查词',S.lookup,v=>S.lookup=v),check('提示词技能',S.craft!==false,v=>{S.craft=v;assistant();})),messages,reviewPatches(),
     S.attachment?row(hint(S.attachment.name),btn('×',()=>{S.attachment=null;assistant();},'','移除附件')):div(),
     promptBox,controls);
   messages.scrollTop=messages.scrollHeight;
@@ -195,7 +196,7 @@ async function ask(mode,request,focus,targets){
   const base=structuredClone(pg.sections),source=structuredClone(pg);
   const skills=S.doc.skills.filter(t=>request.includes('@'+t.title)||S.preset==='@'+t.title);
   const actors=CreativeReplies.actors(S.doc.characters,request+'\n'+M.positive(s,pg));
-  const lookup=!!S.lookup;
+  const lookup=!!S.lookup,craft=S.craft!==false;
   const ctx={page:pg.title,style:s.style,sections:base.map(x=>[x.title,x.text,x.locked]),characters:actors.map(a=>[a.title,a.traits,a.clothes]),
     story:s.notes,layout:pg.boxes,panels:pg.panels};
   const question='只提出一个简短问题和一张选项卡。单选用 <options>，多选用 <options multi>，'+
@@ -216,6 +217,7 @@ async function ask(mode,request,focus,targets){
     (actors.length?'、匹配角色（'+actors.map(x=>x.title).join('、')+'）':'')+
     (S.config.enabled?'、长期偏好':'')+(attachment?'、附件 '+attachment.name:'')+
     (lookup?'\n已允许本地查词。命中的标签、译文、作品及上述角色特征将发给所选模型，最多 4 轮请求。':'')+
+    (craft?'\n已启用内置 prompt-craft 提示词技能（随包，离线）；模型可按需读取其中的参考卡。':'')+
     (S.fallback?'\n首选无输出时将依次尝试后备模型。':'')))return;
   const c=conversation()||newChat(),task={chat:c.id};S.task=task;
   let reply=null;
@@ -225,7 +227,7 @@ async function ask(mode,request,focus,targets){
     if(lookup||targets)await flush();
     if(task.cancel)return;
     const result=await api('start',{models:chain.map(m=>m.id),history,instruction,prompt:promptText,image:attachment?.image,
-      lookup,actors:actors.map(x=>x.id),page:pg.id,rev:S.rev,sections:targets,
+      lookup,craft,actors:actors.map(x=>x.id),page:pg.id,rev:S.rev,sections:targets,
       include_memory:S.config.enabled,memory_version:S.config.memory_version,confirm:true});
     task.id=result.id;
     for(;;){
@@ -248,7 +250,7 @@ async function ask(mode,request,focus,targets){
         reply={role:'assistant',content:r.text,model:r.model,page:pg.id,failed:r.status!=='done',
           structured:['edit','layout','manga','polish','translate'].includes(mode)};
         c.messages.push(reply);
-        replyInfo.set(reply,{thinking:r.thinking,lookups:r.lookups,note:r.note});
+        replyInfo.set(reply,{thinking:r.thinking,lookups:r.lookups,refs:r.refs,note:r.note});
       }
       if(r.status!=='done')throw Error(r.error);
       if(CreativeReplies.options(r.text))break;

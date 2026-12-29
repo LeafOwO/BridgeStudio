@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'py'), str(ROOT)]
 from agentbridge.output import CliError
 from plugins.creative_studio import jobs, workspace as ws, assistant as ai, vision, assistant_tools as tools
+from plugins.creative_studio import prompt_craft as craft
 from plugins.agent_gateway import plugin as gateway
 
 
@@ -178,14 +179,67 @@ class Creative(unittest.TestCase):
             f.assert_called_once()
         self.assertEqual(task['status'],'error')
 
-    def run_ai(self, chunks, *, lookup=False, actors=None):
+    def run_ai(self, chunks, *, lookup=False, actors=None, craft_skill=False):
         a = ai.Assistant(self.store)
         task = dict(time=time.monotonic(), cancel=threading.Event(), text='', lookups=[],
-                    lookup=lookup, actors=actors or [])
+                    lookup=lookup, actors=actors or [], craft=craft_skill)
         messages = []
         with patch.object(ai, 'stream', side_effect=chunks) as stream:
             a._worker(task, [dict(model='first'), dict(model='fallback')], messages)
         return task, messages, stream.call_count
+
+    def test_prompt_craft_injected_by_default(self):
+        self.assertTrue(craft.available())
+        self.assertIn('prompt-craft v11.0', craft.core())
+        self.assertIn('director-core.md', craft.reference_names())
+        self.assertIn('bridge-previz.md', craft.reference_names())
+        self.assertIn('构图预演', craft.block())
+        a = ai.Assistant(self.store)
+        mid = a.configure(dict(url='http://localhost:8178/v1', model='abc'))['models'][0]['id']
+        req = dict(models=[mid], confirm=True, prompt='sample', instruction='润色并补充视觉细节')
+        with patch.object(ai.threading, 'Thread') as worker:
+            for extra, expected in (({}, True), ({'craft': False}, False), ({'diagnose': True}, False)):
+                a.start(dict(req, **extra))
+                system = worker.call_args.kwargs['args'][2][0]['content']
+                self.assertEqual('[内置提示词技能 prompt-craft]' in system, expected, extra)
+                self.assertEqual('director-core.md' in system, expected, extra)
+
+    def test_prompt_craft_reference_protocol_is_bounded(self):
+        self.assertEqual(craft.requests('<prompt-craft-ref>director-core</prompt-craft-ref>'), ['director-core.md'])
+        self.assertEqual(craft.requests('example <prompt-craft-ref>director-core.md</prompt-craft-ref>'), [])
+        self.assertEqual(craft.requests('<prompt-craft-ref>references/moss-layout.md，../SKILL.md</prompt-craft-ref>'),
+                         ['moss-layout.md', '../SKILL.md'])
+        self.assertEqual(len(craft.requests(
+            '<prompt-craft-ref>director-core.md moss-layout.md genre-playbooks.md</prompt-craft-ref>')), 2)
+        self.assertIn('text', craft.load('director-core.md'))
+        bridge = craft.load('bridge-previz.md')
+        self.assertIn('comfyctl previz render', bridge['text'])
+        self.assertIn('bridge-studio-previz/1.0.0', bridge['text'])
+        for name in ('../SKILL.md', 'nope.md', 'SKILL.md'):
+            self.assertIn('error', craft.load(name))
+        self.assertNotIn('<prompt-craft-ref>', craft.core())
+
+    def test_prompt_craft_reference_round_trip(self):
+        reply = '<prompt-craft-ref>director-core.md</prompt-craft-ref>'
+        task, messages, calls = self.run_ai([iter([reply]), iter(['answer'])], craft_skill=True)
+        self.assertEqual((calls, task['status'], task['text'], task['refs']),
+                         (2, 'done', 'answer', ['director-core.md']))
+        self.assertIn('<prompt-craft-references>', messages[-1]['content'])
+        self.assertIn('沙漏三步', messages[-1]['content'])
+        task, _, calls = self.run_ai([iter([reply])], craft_skill=False)
+        self.assertEqual((calls, task['status'], task['refs']), (1, 'done', []))
+
+    def test_invalid_craft_requests_do_not_become_drafts(self):
+        for name in ('nope.md', '../SKILL.md', '', 'x' * 241, 'nope.md director-core'):
+            with self.subTest(name=name):
+                reply = f'<prompt-craft-ref>{name}</prompt-craft-ref>'
+                task, messages, calls = self.run_ai([iter([reply]), iter(['fixed'])], craft_skill=True)
+                self.assertEqual((calls, task['status'], task['text']), (2, 'done', 'fixed'))
+                self.assertIn('未找到该参考卡', messages[-1]['content'])
+                self.assertEqual(task['refs'], ['director-core.md'] if 'director-core' in name else [])
+        reply = '<prompt-craft-ref>missing</prompt-craft-ref>'
+        task, _, calls = self.run_ai([iter([reply]) for _ in range(4)], craft_skill=True)
+        self.assertEqual((calls, task['status'], task['refs']), (4, 'error', []))
 
     def test_thinking_never_becomes_tools_or_draft(self):
         for name in ('think','thinking','thought','reasoning'):

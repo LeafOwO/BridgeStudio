@@ -13,7 +13,7 @@ PLUGINS = ('agent_gateway annotations batch civitai_hub extractor gallery hello 
            'creative_studio previz qqcollect qqinbox queue run setup status studio style tag_library toolflow viewer web workflow '
            'console webui node_manager model_hub env_manager').split()
 GROUPS = {
-    'plugins/creative_studio': 'README.md workspace.py assistant.py assistant_tools.py jobs.py vision.py',
+    'plugins/creative_studio': 'README.md workspace.py assistant.py assistant_tools.py jobs.py vision.py prompt_craft.py',
     'plugins/creative_studio/static': 'index.html studio.css model.js canvas.js app.js assistant.js replies.js library.js',
     '.github/workflows': 'offline.yml',
     '': '.gitignore .gitattributes LICENSE 00-使用与维护手册.html 01-给AI的操作与维护指南.txt README.md CHANGELOG.md FOR_AI.md SECURITY.md THIRD_PARTY.md requirements.txt pyproject.toml 启动面板.cmd',
@@ -91,6 +91,13 @@ GROUPS['web/static'] += ' studio-edits.js'
 GROUPS['py/agentbridge/services'] += ' studio_edits.py'
 GROUPS['plugins/creative_studio/static'] += ' studio-tools.js studio-ui.css icons.js'
 GROUPS['plugins/creative_studio'] += ' LUCIDE-LICENSE.txt'
+GROUPS['plugins/creative_studio/skills/prompt-craft'] = 'SKILL.md LICENSE'
+GROUPS['plugins/creative_studio/skills/prompt-craft/references'] = (
+    'aesthetic-craft.md anime-ip-pack.md bridge-previz.md cinematic-lighting.md critique-and-rules.md '
+    'directing-tensions.md director-core.md east-asian-poster.md genre-playbooks.md '
+    'kinetic-type-poster.md manga-and-storyboard.md micro-anatomy.md moss-layout.md '
+    'moss_pitfalls.json multi-engine-guide.md onboarding-aesthetic.md personal_profile.json '
+    'perspectives-27.md reverse-engineer.md starter_bank.json structure-bank.md user_bank.json')
 GROUPS['docs/images'] = 'studio.png composition.png storyboard.png'
 GROUPS['docs'] += ' screenshots.json'
 

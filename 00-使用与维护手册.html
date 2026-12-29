@@ -165,7 +165,7 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <h3 id="features-2">扩展工作台（20）</h3>
 <table>
 <tr><th>功能</th><th>插件 ID 与版本</th><th>适合做什么</th></tr>
-<tr><td>创作中心</td><td><code>creative_studio</code> 1.0.0</td><td>本地管理员面板，支持多页文稿、AI 修订、角色、反推、区域控制和漫画分镜。详见<a href="#creative-studio">使用说明</a>。</td></tr>
+<tr><td>创作中心</td><td><code>creative_studio</code> 1.0.0</td><td>本地管理员面板，支持多页文稿、AI 修订、角色、反推、区域控制和漫画分镜；AI 提示词辅助默认内置 prompt-craft 技能。详见<a href="#creative-studio">使用说明</a>。</td></tr>
 <tr><td>图片素材</td><td><code>image</code> 1.1.0</td><td>上传参考图至目标服务前核对文件和接收位置。</td></tr>
 <tr><td>图库</td><td><code>gallery</code> 2.1.0</td><td>添加媒体目录、筛选图片视频、补录、回收或重抽；首页优先复用带文件树变更签名的快照。</td></tr>
 <tr><td>图库查看器</td><td><code>viewer</code> 1.5.0</td><td>临时查看、复制、回填；需要留存请转入库。</td></tr>
@@ -197,7 +197,7 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <li><strong>字段锁定与权重</strong>需先勾选「单抽后显示字段锁定与权重」并单抽。勾选有值的字段即可保留它，其他字段可调整抽取权重（0 至 3，默认 1）。锁定和调权各限 16 项。点击「换种子重抽未锁字段」会更新组合种子，也可按当前设置预览整批。权重影响节点抽选，实际取值受角色、场景等约束。节点未保留锁定值时会停止预览。遇到冲突或快照过期，请清除锁定与权重后重新单抽。仅支持节点声明的 0 级可选字段，旧版节点可关闭微调继续使用。</li>
 <li><strong>批量跑图</strong>每次 1 至 50 张。池和衣橱可保留工作流默认画风，也可随机组合已入库画风。抽词种子从填写值逐次递增，留空自动生成，与采样种子独立。去重针对合并画风前的抽取正文。若不够、超时或结果过大，请减少张数或放宽去重条件。</li>
 <li><strong>确认提交</strong>前请展开预览核对正文和参数。修改设置后须重新预览。池和衣橱的正文保存在服务端临时预览中，确认时不会重新抽取。预览最多保留 15 分钟，服务重启或预览过多会提前失效。确认后先预检整批，再逐项排队。中途出现提交失败时先查批次历史和队列，以免重复提交。</li>
-</ul></section><section id="creative-studio"><a class="back" href="#home">回到首页 ↑</a><h2>创作中心 B+ · 本地开发版</h2><div class="toc"><a href="#creative-studio-1">一个作品的五种视图</a><a href="#creative-studio-2">随机搭配</a><a href="#creative-studio-3">写词与资料</a><a href="#creative-studio-4">本地 WD14 打标</a><a href="#creative-studio-5">AI 与隐私</a><a href="#creative-studio-6">AI 查词、问卷与选段</a><a href="#creative-studio-7">区域与分镜</a><a href="#creative-studio-8">本地 AI 网关</a></div><p>基于 Bridge Studio 0.21.8。从本机管理员面板的「创作」进入「创作中心」。首次设置可选择离线进入。无需安装 Penna。</p>
+</ul></section><section id="creative-studio"><a class="back" href="#home">回到首页 ↑</a><h2>创作中心 B+ · 本地开发版</h2><div class="toc"><a href="#creative-studio-1">一个作品的五种视图</a><a href="#creative-studio-2">随机搭配</a><a href="#creative-studio-3">写词与资料</a><a href="#creative-studio-4">本地 WD14 打标</a><a href="#creative-studio-5">AI 与隐私</a><a href="#creative-studio-6">AI 查词、问卷与选段</a><a href="#creative-studio-7">内置 prompt-craft 提示词技能</a><a href="#creative-studio-8">区域与分镜</a><a href="#creative-studio-9">本地 AI 网关</a></div><p>基于 Bridge Studio 0.21.8。从本机管理员面板的「创作」进入「创作中心」。首次设置可选择离线进入。无需安装 Penna。</p>
 <h3 id="creative-studio-1">一个作品的五种视图</h3>
 <p>写词、构图、区域、分镜、反推共用当前系列与页签。拖动左右栏边线调整宽度，双击恢复。桌面侧栏搜索工具，窄屏使用底部分组。资料库的素材列表可同时查询画风、提示词、抽取器和 LoRA 预设。</p>
 <p>「构图」直接嵌入现有预演。每页独立保存镜头和场景，切页后恢复。点「提取镜头」把描述追加为新段落，点「转区域」把投影框带回同一页，保留手工画框和锁定区域。关闭 previz 插件时该模式隐藏，重新启用后刷新。构图预演旧链接仍可用。</p>
@@ -245,7 +245,14 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <li>在输入框写想法后点「先提问」，可以要求单选、多选、分组问卷或选择文稿段落。模型需按约定格式作答才能显示卡片。选择答案后仍需确认发送。只有当前页最新问题可回答，选段时锁定项不可选。建议会显示原文与修改，点「采纳」才写入。模型返回格式不符时可查看原文并「重试格式化」，重试也需要确认。</li>
 <li>可展开回复下的查询记录和模型返回的思考。它们只在当前页面临时显示，不写入工程、历史消息或后续模型请求。回复正文和提交的选项答案仍随对话保存。</li>
 </ol>
-<h3 id="creative-studio-7">区域与分镜</h3>
+<h3 id="creative-studio-7">内置 prompt-craft 提示词技能</h3>
+<ul>
+<li>随包内置 <a href="https://github.com/Luxvanyu/prompt-craft">prompt-craft</a> v11.0（MIT）的 <code>SKILL.md</code> 与参考卡，位于 <code>plugins/creative_studio/skills/prompt-craft/</code>。AI 对话、改稿、润色、翻译、先提问、反推、区域与分镜的模型请求默认附带该技能；「AI 排障」不加载。可在 AI 对话取消勾选「提示词技能」关闭。</li>
+<li>默认发送 <code>SKILL.md</code> 全文，让模型按技能规则按需读取参考卡：模型整条回复只写一个或多个 <code>&lt;prompt-craft-ref&gt;文件名&lt;/prompt-craft-ref&gt;</code> 时，后台从 <code>references/</code> 白名单读取（单文件上限 128 KiB，每轮最多 2 张，合计仍受 4 轮请求上限约束）；其他回复即使夹带该标签也按普通回复处理。读取记录显示在回复下的查询记录中。</li>
+<li>随包未附带技能脚本、网页预览与测试，按技能中的无脚本降级规则执行。参考卡与 <code>SKILL.md</code> 随普通请求发给所选模型，不额外联网；来源与许可见根目录 <code>THIRD_PARTY.md</code>。</li>
+<li>3D 视锥与构图预演联动：内置参考卡 <code>references/bridge-previz.md</code> 说明用本框架「构图预演（previz）」承接技能的 Frustum 3D——27 个投影 ID 与 <code>perspectives-27.md</code> 一一对应，可在「创作中心 → 构图」或 <code>/plugin/previz/</code> 摆机位并导出 <code>layout.json</code> 与 <code>3d.png</code>（<code>comfyctl previz render --spec ... --out ... --out-json ...</code>）。导出的 <code>moss_draft_skeleton</code> 可回「区域」导入，布局 JSON 含与技能视锥证明同口径的 <code>verification</code> 字段；上游 <code>scripts/frustum_preview.py</code> 与 <code>assets/frustum_3d_moss.html</code> 不随包分发。</li>
+</ul>
+<h3 id="creative-studio-8">区域与分镜</h3>
 <ul>
 <li>区域模式可添加矩形、椭圆和多边形。拖动选中框或右下角调整范围，面板可设角色、前后顺序、文字、顶点与人偶。除构图直接转入外，也可导入带 moss_draft_skeleton 的 JSON 或布局文件。居中 yxyx 仅转换一次。导出保留外接框和形状描述。</li>
 <li>在「区域」勾选「包含自动空间关系」，可实时预览英文方位、面积、人物景别、贴边裁切和遮挡。开关按页保存，默认关闭。列表下方图层在前，编号对应图层。隐藏、画外区域和重叠不超过较小框 5% 的关系会被忽略。椭圆、多边形及斜切区域按外接框估计，密集布局最多描述靠前的 64 组。导出、复制、回填与提交共用同一份布局，手写镜头优先，原文和对白保持不变。</li>
@@ -253,7 +260,7 @@ $py = &#x27;.\.venv\Scripts\python.exe&#x27;
 <li>在创作台选好工作流、变体、参考素材和 LoRA 后，工坊可回填本次草稿或预览选页提交。负向为空时沿用原设置。布局 JSON 只交给明确支持该格式的工作流，使用前清空质量前缀，核对画布和工作流分辨率。离线编辑无需 ComfyUI，提交与刷新结果需要后端。</li>
 <li>出图记录独立于 queue_cache，保存版本、当时参数和任务编号。点更新结果核对历史并记录可定位的图库文件。超时显示回执未知，先核对任务中心，勿重复提交。仅明确失败的任务支持从记录重试。</li>
 </ul>
-<h3 id="creative-studio-8">本地 AI 网关</h3>
+<h3 id="creative-studio-9">本地 AI 网关</h3>
 <p>通过 bin/agent.cmd 的 list 查询 creative_studio 提供方。先调用 creative.catalog 取得页面 id，再对被授权的页面调用 creative.page。其 items 各段中 enabled 为可编辑状态。creative.suggest 只提交一条待审建议，需要顶层 confirm 为 true。将下列示例中的页面与段落编号替换为查询结果，original 必须与原文完全一致。</p>
 <div class="lang">json</div><pre><code>{&quot;id&quot;:&quot;list1&quot;,&quot;op&quot;:&quot;call&quot;,&quot;provider&quot;:&quot;creative_studio&quot;,&quot;name&quot;:&quot;creative.catalog&quot;,&quot;payload&quot;:{&quot;limit&quot;:10}}
 {&quot;id&quot;:&quot;read1&quot;,&quot;op&quot;:&quot;call&quot;,&quot;provider&quot;:&quot;creative_studio&quot;,&quot;name&quot;:&quot;creative.page&quot;,&quot;payload&quot;:{&quot;id&quot;:&quot;PAGE_ID&quot;}}
@@ -755,7 +762,7 @@ print(sum(row[&#x27;exposed&#x27;] is True for row in rows))</code></pre>
 <li><strong>场景与对象</strong>：人偶（7.5 头身层级骨骼、26 关节 + 4 旧别名）、Box/Plane/Frame；5 个内置场景；多选、吸附叠放（<code>stackOn</code>）、贴地、复制/删除、三轴 G/R/S 手柄、指南针、2D 排版框（前/后层）。</li>
 <li><strong>姿势</strong>：32 套内置库姿势 + 9 个快捷短姿势（支持 ID 大小写、中文名、<code>lib_</code> 前缀互配）；自由摆姿抽屉（双腿/双臂/头躯干 360° 球关节、镜像、画布关节拖动与单轴胶囊）；收藏当前姿势到用户扩展库。</li>
 <li><strong>MOSS 编译</strong>：相机光学、焦距、机位高度、pitch/roll、地平线、<code>center_pole</code>、<code>has_circular_mask</code>、<code>distortion_cue</code>、<code>pitch_constraints</code>、主光与投影、对象 BBox/头框/深度/偏航、肢体锚点 <code>limb_anchors</code>、空间关系 <code>spatial_relations</code>、2D <code>layout_boxes</code>、<code>composition_summary</code>、16px 对齐的 <code>moss_draft_skeleton</code> 与 5 类诊断。</li>
-<li><strong>导出</strong>：PNG 四通道（标准/Depth/Lineart/Normal，1x–4K 预设，透明背景、图层开关）；MOSS 编号框截图与 JSON；SVG 矢量透视线；AI 镜头提示词；v4 工程 JSON 导入/导出（兼容导入 v3）。</li>
+<li><strong>导出</strong>：PNG 四通道（标准/Depth/Lineart/Normal，1x–4K 预设，透明背景、图层开关）；MOSS 编号框截图与 JSON；SVG 矢量透视线；AI 镜头提示词；v4 工程 JSON 导入/导出（兼容导入 v3）。无头 <code>--out-json</code> 写出的布局 JSON 额外含 <code>verification</code>（<code>png_sha256</code>、<code>skeleton_hash</code>、<code>items_signature</code>），字段口径对齐 prompt-craft 的 3D 视锥证明（生成器标识仍为 <code>bridge-studio-previz/1.0.0</code>）；创作中心内置的 <code>references/bridge-previz.md</code> 说明如何与本插件联动。</li>
 <li><strong>无头渲染</strong>：标准库 CDP 直连本机 Chrome/Chromium/Edge（无 Selenium/ChromeDriver 依赖）；单镜与批量、多通道、layout JSON、联系表；保留 <code>BYSTANDER_CAMERA_WARN</code> / <code>FLOATING_PROP_WARN</code> 额外警告。</li>
 </ul>
 <h3 id="previz-3">CLI</h3>
@@ -1260,13 +1267,15 @@ if ($LASTEXITCODE) { throw &#x27;插件校验失败&#x27; }
 <li>两个包无重复成员、路径逃逸、链接条目、用户数据或内部记录。校验 CRC、清单、逐件摘要和两包共有源码。断网打开根目录中文手册，检查目录跳转、AI 示例和许可证入口。</li>
 <li>从解出的源码再构建源码归档，逐字节比较。Windows 重新编译可能改变 .NET 模块标识和绑定它的清单；逐件比较差异，不宣称 Windows ZIP 一定逐字节可复现。</li>
 <li>独立保存并分发 <code>SHA256SUMS</code>，核对第三方许可。保留旧包作为回退点，不把工作日志、临时目录或实际的配置混入 ZIP。以上测试不代表真实的外部账号或站点可用。</li>
-</ul></section><section id="licenses"><a class="back" href="#home">回到首页 ↑</a><h2>第三方组件与再分发</h2><div class="toc"><a href="#licenses-1">可选标签数据</a><a href="#licenses-2">Windows 包使用条件</a><a href="#licenses-3">创作中心与出图参数功能设计参考</a></div><p>创作中心的流程设计参考 <a href="https://github.com/storyAura/Penna">Penna</a>，在现有 Python 与 Web 插件架构中实现。未分发其模型、字库、角色数据或应用程序。</p>
+</ul></section><section id="licenses"><a class="back" href="#home">回到首页 ↑</a><h2>第三方组件与再分发</h2><div class="toc"><a href="#licenses-1">内置提示词技能 prompt-craft</a><a href="#licenses-2">可选标签数据</a><a href="#licenses-3">Windows 包使用条件</a><a href="#licenses-4">创作中心与出图参数功能设计参考</a></div><p>创作中心的流程设计参考 <a href="https://github.com/storyAura/Penna">Penna</a>，在现有 Python 与 Web 插件架构中实现。未分发其模型、字库、角色数据或应用程序。</p>
 <p>创作中心的 <code>static/icons.js</code> 是 <code>lucide-static</code> 0.468.0 中选用的图标路径数据，保留 <a href="plugins/creative_studio/LUCIDE-LICENSE.txt">Lucide 与 Feather 许可</a>。</p>
+<h3 id="licenses-1">内置提示词技能 prompt-craft</h3>
+<p>创作中心的 AI 提示词辅助内置 <a href="https://github.com/Luxvanyu/prompt-craft">prompt-craft</a> v11.0（MIT License，版权 © 2026 Luxvanyu）。随包原样分发 <code>SKILL.md</code>、<code>LICENSE</code> 与 <code>references/</code> 下的上游参考卡，位于 <code>plugins/creative_studio/skills/prompt-craft/</code>；未分发其脚本、测试、网页预览及后续更新。同目录的 <code>references/bridge-previz.md</code> 为本项目自行编写的构图预演联动说明，按仓库 CC BY-NC 4.0 许可，不属于上游 prompt-craft。该技能仅作为提示词创作与改稿的默认方法论发送给用户已确认的模型，不自行联网或执行脚本。该组件继续适用其 MIT 许可，不因与本项目打包而改为 CC BY-NC 4.0。</p>
 <p>随仓库分发的伴随组件 <code>companions/ComfyUI-Image-Meta-Inspector</code>（ComfyUI 节点）与 <code>companions/astrbot_plugin_studio_inbox</code>（AstrBot 适配器）由本项目原创实现，遵循仓库根目录的 CC BY-NC 4.0 许可；独立转发或分发时须保留署名 LeafOwO、来源仓库链接、许可链接与修改说明。两份组件早期 README 中的 “MIT” 字样为 0.14.0 时期的历史表述，现已更正，并不构成独立 MIT 授权。</p>
 <p><a href="LICENSE">CC BY-NC 4.0</a>（Creative Commons Attribution-NonCommercial 4.0 International）适用于项目自身的原创代码（版权 © 2026 LeafOwO）。<strong>禁止任何商业性使用</strong>（不得以获取商业利益或金钱报酬为主要目的使用、提供收费服务或用于商业产品）。<strong>拉取、复制、修改或再分发本项目代码或其衍生作品时，必须按许可证第 3(a) 节标注来源与署名</strong>：给出作者署名 <strong>LeafOwO</strong>、原始项目链接 <code>https://github.com/LeafOwO/BridgeStudio</code>、许可证名称与链接（CC BY-NC 4.0，<code>https://creativecommons.org/licenses/by-nc/4.0/</code>）、版权与许可声明，并明确说明是否进行了修改。依赖与第三方组件不因与本项目打包而改为 CC BY-NC 4.0，继续适用各自原许可证（见下表与各目录 LICENSE 文件）；第三方组件自身的 MIT、Apache-2.0、BSD 等条款仅约束对应第三方组件。此前已按 MIT 公开的历史提交与旧发行包仍以发布时的 MIT 条款为准。源码分发提供依赖声明、锁定摘要和构建脚本，不包含解释器或 SDK 二进制。</p>
-<h3 id="licenses-1">可选标签数据</h3>
+<h3 id="licenses-2">可选标签数据</h3>
 <p>「画师与图鉴」提供 <a href="https://huggingface.co/datasets/freedumb2000/anima-tagger-artifacts">Anima 社区标签来源</a> 的按需下载入口。源码和便携版均不附带该数据库、模型或衣橱预设。数据来源、固定修订、校验值和独立衣橱预设的说明见<a href="#tag-library">标签库文档</a>。</p>
-<h3 id="licenses-2">Windows 包使用条件</h3>
+<h3 id="licenses-3">Windows 包使用条件</h3>
 <p><strong>使用或再分发前，请阅读并同意包内 <code>runtime/LICENSE.txt</code> 中关于 Microsoft Distributable Code 的条件；若不同意，不要使用或转发该便携运行库。</strong> 微软运行库仅随本应用面向受支持的微软平台提供。不得移除或改变版权、商标或专利声明，不得暗示微软背书，不得将其纳入恶意、欺骗性或非法程序。再分发者须要求下游分发者与最终使用者接受保护程度不低于原文的条件。此段仅适用于相关微软代码，不改变本项目自身的 CC BY-NC 4.0 许可。</p>
 <table>
 <tr><th>组件</th><th>便携版中必须一起保留的材料</th></tr>
@@ -1281,12 +1290,13 @@ if ($LASTEXITCODE) { throw &#x27;插件校验失败&#x27; }
 <p>Python 包的许可路径相对 <code>runtime/packages</code> 下各包的 <code>.dist-info</code> 目录，同目录含 <code>METADATA</code>。certifi 的 Python 源文件和 CA 集随包以可读形式提供，另见<a href="https://pypi.org/project/certifi/2026.10.19/">对应版本及源码分发</a>与 <a href="https://www.mozilla.org/MPL/2.0/">MPL 2.0 正文</a>。修改受 MPL 约束的文件再分发时应按该许可提供对应源码及通知。对 Apache 许可文件的修改须醒目标明。升级任何依赖都应重查分发条件及新增的原生库。</p>
 <p><a href="tools/runtime-win64.json">运行时锁</a>和<a href="companions/desktop/build.py">桌面构建器</a>固定具体文件摘要，不替代来源认证。Node.js、构建工具、可选二维码库、ComfyUI、模型、AstrBot、第三方服务及作品不随包分发，分别适用各自的许可或使用条款。</p>
 <p>源码的 <code>requirements.txt</code> 固定了上表六个 Python 运行依赖的版本。可选二维码组件不在这份锁定清单中；跨平台的二进制文件不保证相同。</p>
-<h3 id="licenses-3">创作中心与出图参数功能设计参考</h3>
+<h3 id="licenses-4">创作中心与出图参数功能设计参考</h3>
 <p>多采样器参数切换与图库双图查看的交互参考了 <a href="https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/presentation/screens/comfyui_workbench">L.Y_Comfyui_Launcher 工作台</a> 的操作方式。</p>
 <p>创作助手的本地图鉴检索、思考强度选择与问答卡参考了 <a href="https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/penna">L.Y_Comfyui_Launcher 中的 Penna</a> 的交互思路。Bridge Studio 独立实现，未复制上游提示词模板或标签数据。</p>
 <p>LoRA 触发词联动、工作流草稿和模型组件选择参考了 <a href="https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/presentation/screens/comfyui_workbench">L.Y_Comfyui_Launcher 的工作台交互</a>，由 Bridge Studio 独立实现。</p>
 <p>区域空间关系与本地打标参考了 luoye240 的 <a href="https://github.com/luoye240/L.Y_Comfyui_Launcher/tree/59df1ae1b09e34c6bc52914088dbd593b17c6bb4/lib/penna/core/harness">L.Y_Comfyui_Launcher</a> 中的 Penna 功能，感谢 <a href="https://github.com/storyAura/Penna">Penna</a> 和 L.Y 项目贡献者。Bridge Studio 使用原生 JavaScript 和 Python 独立实现，未引入上游应用代码、词库、提示词预设或模型权重。</p></section><section id="changes"><a class="back" href="#home">回到首页 ↑</a><h2>版本变更</h2><div class="toc"><a href="#changes-1">未发布（main 后续修补）</a><a href="#changes-2">0.21.8 B+ UI3.3 发布候选版（2026-12-25）</a><a href="#changes-3">0.21.8 B+ 本地开发版</a><a href="#changes-4">0.21.8（实验版）</a><a href="#changes-5">0.21.7（实验版）</a><a href="#changes-6">0.21.6（实验版）</a><a href="#changes-7">0.21.5（实验版）</a><a href="#changes-8">0.21.3</a><a href="#changes-9">0.21.2</a><a href="#changes-10">0.21.1</a><a href="#changes-11">0.21.0</a><a href="#changes-12">0.20.0</a><a href="#changes-13">0.19.0</a><a href="#changes-14">0.18.0</a><a href="#changes-15">0.17.0</a><a href="#changes-16">0.16.1</a><a href="#changes-17">0.16.0</a><a href="#changes-18">0.15.0</a><a href="#changes-19">0.14.0</a></div><h3 id="changes-1">未发布（main 后续修补）</h3>
 <ul>
+<li>创作中心 AI 提示词辅助内置 prompt-craft v11.0（MIT）：随包提供 <code>SKILL.md</code> 与参考卡，AI 对话、改稿、润色、翻译、先提问、反推、区域和分镜默认加载，可按需请求参考卡，支持「提示词技能」开关；AI 排障不加载。3D 视锥经参考卡 <code>bridge-previz.md</code> 联动本框架构图预演（27 投影 ID 一致）；previz 无头导出的布局 JSON 增加 <code>verification</code>（PNG 摘要/骨架摘要/条目签名），字段对齐技能视锥证明。源码白名单与第三方许可同步。</li>
 <li>环境与节点维护：从 API/UI 工作流定位未注册节点，匹配本地来源并在重启后复检；安装后核实实际包版本，配方与快照的依赖按批次同步。节点更新前快照失败时停止更新，拒绝用不完整清单移动节点，恢复结果标明安全快照、缺失项和分项重试入口。</li>
 </ul>
 <ul>

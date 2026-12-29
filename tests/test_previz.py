@@ -626,6 +626,13 @@ class ChecksHeadlessTests(Base):
         data = json.loads((out / "one_layout.json").read_text(encoding="utf-8"))
         self.assertEqual(data["generator"], "bridge-studio-previz/1.0.0")
         self.assertEqual(data["rendered_png_bytes"], len((out / "one.png").read_bytes()))
+        import hashlib
+        png = (out / "one.png").read_bytes()
+        self.assertEqual(data["verification"]["schema_version"], "frustum_v2")
+        self.assertEqual(data["verification"]["png_sha256"], hashlib.sha256(png).hexdigest()[:16])
+        self.assertEqual(data["verification"]["skeleton_hash"],
+                         hashlib.sha256(b'{"w":320,"h":240,"items":[]}').hexdigest()[:16])
+        self.assertEqual(data["verification"]["items_signature"], [])
         self.assertIn("depth", data["rendered_passes"])
         renders = [c for c in session_calls if c[0] == "render"]
         self.assertEqual(renders[0][1]["renderMode"], "depth")

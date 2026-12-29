@@ -14,6 +14,18 @@ test('late attachments are scoped to the originating chat',async()=>{
   const pending=ctx.attachFile({type:'text/plain',name:'sample',text:()=>new Promise(done=>finish=done)});
   chat={};finish('private');await pending;assert.equal(S.attachment,undefined);
 });
+test('prompt-craft reference trace is visible and stays bounded',()=>{
+  const fs=require('node:fs'),vm=require('node:vm');
+  const ctx={};vm.runInNewContext(fs.readFileSync(require.resolve('../plugins/creative_studio/static/assistant.js'),'utf8'),ctx);
+  const summary={},pre={},container={hidden:true,querySelector:s=>s==='summary'?summary:pre};
+  ctx.updateTrace(container,{refs:['director-core.md','moss-layout.md']});
+  assert.equal(container.hidden,false);
+  assert.match(summary.textContent,/参考卡 2 张/);
+  assert.match(pre.textContent,/prompt-craft · moss-layout\.md/);
+  const none={hidden:true,querySelector:s=>s==='summary'?{textContent:''}:{textContent:''}};
+  ctx.updateTrace(none,{refs:[]});
+  assert.equal(none.hidden,true);
+});
 test('grouped navigation keeps plugins independent',()=>{
   const src=['creative_studio','previz','gen','workflow','toolflow','lora','lora_hub','sample_extension'].map(key=>({key,title:key}));
   const result=directory(src);

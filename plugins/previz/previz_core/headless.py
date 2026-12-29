@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
 import secrets
@@ -246,11 +247,35 @@ def save_shot(compiled: dict, images: dict, job: dict) -> dict:
             raise PrevizError("write_failed", f"写入图片失败：{target.name}") from exc
         rendered[m] = str(target.resolve())
     primary_mode = modes[0]
+    primary_bytes = images[primary_mode]
     compiled["generator"] = "bridge-studio-previz/1.0.0"
     compiled["width"] = width
     compiled["height"] = height
     compiled["rendered_png"] = rendered[primary_mode]
-    compiled["rendered_png_bytes"] = len(images[primary_mode])
+    compiled["rendered_png_bytes"] = len(primary_bytes)
+    skel_items = (compiled.get("moss_draft_skeleton") or {}).get("items") or []
+    skel_sig_payload = json.dumps(
+        {"w": width, "h": height, "items": [[it.get("label"), it.get("bbox")] for it in skel_items]},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    # Same integrity fields as prompt-craft's frustum_preview.py, minus its generator signature.
+    compiled["verification"] = {
+        "schema_version": "frustum_v2",
+        "workflow": "standard",
+        "png_sha256": hashlib.sha256(primary_bytes).hexdigest()[:16],
+        "skeleton_hash": hashlib.sha256(skel_sig_payload).hexdigest()[:16],
+        "items_signature": [
+            {
+                "name": it.get("name"),
+                "label": it.get("label"),
+                "bbox_xyxy": it.get("bbox"),
+                "aspect_ratio": round(
+                    (it["bbox"][2] - it["bbox"][0]) / max(1, (it["bbox"][3] - it["bbox"][1])), 3
+                ) if len(it.get("bbox") or []) == 4 else None,
+            }
+            for it in skel_items
+        ],
+    }
     if len(modes) > 1:
         compiled["rendered_passes"] = rendered
     out_json = job.get("out_json")

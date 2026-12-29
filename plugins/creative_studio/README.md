@@ -62,6 +62,13 @@
 3. 在输入框写想法后点「先提问」，可以要求单选、多选、分组问卷或选择文稿段落。模型需按约定格式作答才能显示卡片。选择答案后仍需确认发送。只有当前页最新问题可回答，选段时锁定项不可选。建议会显示原文与修改，点「采纳」才写入。模型返回格式不符时可查看原文并「重试格式化」，重试也需要确认。
 4. 可展开回复下的查询记录和模型返回的思考。它们只在当前页面临时显示，不写入工程、历史消息或后续模型请求。回复正文和提交的选项答案仍随对话保存。
 
+## 内置 prompt-craft 提示词技能
+
+- 随包内置 [prompt-craft](https://github.com/Luxvanyu/prompt-craft) v11.0（MIT）的 `SKILL.md` 与参考卡，位于 `plugins/creative_studio/skills/prompt-craft/`。AI 对话、改稿、润色、翻译、先提问、反推、区域与分镜的模型请求默认附带该技能；「AI 排障」不加载。可在 AI 对话取消勾选「提示词技能」关闭。
+- 默认发送 `SKILL.md` 全文，让模型按技能规则按需读取参考卡：模型整条回复只写一个或多个 `<prompt-craft-ref>文件名</prompt-craft-ref>` 时，后台从 `references/` 白名单读取（单文件上限 128 KiB，每轮最多 2 张，合计仍受 4 轮请求上限约束）；其他回复即使夹带该标签也按普通回复处理。读取记录显示在回复下的查询记录中。
+- 随包未附带技能脚本、网页预览与测试，按技能中的无脚本降级规则执行。参考卡与 `SKILL.md` 随普通请求发给所选模型，不额外联网；来源与许可见根目录 `THIRD_PARTY.md`。
+- 3D 视锥与构图预演联动：内置参考卡 `references/bridge-previz.md` 说明用本框架「构图预演（previz）」承接技能的 Frustum 3D——27 个投影 ID 与 `perspectives-27.md` 一一对应，可在「创作中心 → 构图」或 `/plugin/previz/` 摆机位并导出 `layout.json` 与 `3d.png`（`comfyctl previz render --spec ... --out ... --out-json ...`）。导出的 `moss_draft_skeleton` 可回「区域」导入，布局 JSON 含与技能视锥证明同口径的 `verification` 字段；上游 `scripts/frustum_preview.py` 与 `assets/frustum_3d_moss.html` 不随包分发。
+
 ## 区域与分镜
 
 - 区域模式可添加矩形、椭圆和多边形。拖动选中框或右下角调整范围，面板可设角色、前后顺序、文字、顶点与人偶。除构图直接转入外，也可导入带 moss_draft_skeleton 的 JSON 或布局文件。居中 yxyx 仅转换一次。导出保留外接框和形状描述。
