@@ -278,7 +278,8 @@ def submit(workflow: str, params: dict, *, dry_run: bool = False, validate: bool
             raise CliError("stale_preview", "当前实例已切换，请重新预览。")
         # 暂存、预检和发送固定同一地址，即使配置在最后一次检查后变化也不会改投。
         bound = ComfyClient(base_url=expected_target[1])
-    prepared = prepare_submission(workflow, params, dry_run=dry_run, remote=remote, client=bound)
+    client_args = {'client': bound} if bound is not None else {}
+    prepared = prepare_submission(workflow, params, dry_run=dry_run, remote=remote, **client_args)
     spec = prepared["spec"]
     graph = prepared["graph"]
     user_params = prepared["params"]
@@ -292,7 +293,7 @@ def submit(workflow: str, params: dict, *, dry_run: bool = False, validate: bool
             "status": "dry_run",
         }
     if validate:
-        _preflight(graph, client=bound)
+        _preflight(graph, **client_args)
     if expected_graph_hash is not None:
         graph = _checked_graph_snapshot(graph, expected_graph_hash)
 
