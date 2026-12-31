@@ -899,17 +899,25 @@ class GalleryShelfTests(unittest.TestCase):
         def invoke(action, **data):
             return self.post('semantic', action=action, port=server.server_port, model='mock-clip', **data)
 
-        for i in range(5):
+        for i in range(6):
             Image.new('RGB', (12, 12), 'red').save(self.output / f'{i}.png')
-        one = invoke('index')
-        self.assertEqual((one['more'], one['ready'], one['total']), (True, 4, 6))
+        # Simulate the time limit separately from the four-file batch limit.
+        package = sys.modules[self.routes['POST', 'semantic'].__module__].__package__
+        with patch(package + '.semantic.time') as clock:
+            clock.monotonic.side_effect = [0, 5, 10]
+            one = invoke('index')
+        self.assertEqual((one['more'], one['ready'], one['total']), (True, 2, 7))
         with closing(sqlite3.connect(config.state_dir('gallery') / 'folders.sqlite3')) as db, db:
             db.execute('UPDATE gallery_snapshots SET expires_ns=?', (time.time_ns() + 10_000_000_000,))
-        two = invoke('index', after=one['after'], snapshot=one['snapshot'])
-        self.assertEqual(two['ready'], 6)
+        with patch(package + '.semantic.time') as clock:
+            clock.monotonic.return_value = 0
+            two = invoke('index', after=one['after'], snapshot=one['snapshot'])
         self.assertNotEqual(two['snapshot'], one['snapshot'])
+        self.assertEqual((two['more'], two['added'], two['ready']), (True, 4, 6))
+        last = invoke('index', after=two['after'], snapshot=two['snapshot'])
+        self.assertEqual((last['more'], last['added'], last['ready']), (False, 1, 7))
         self.assertEqual(invoke('index')['more'], False)
-        self.assertEqual(len(requests), 6)
+        self.assertEqual(len(requests), 7)
         self.assertTrue(all(path == '/v1/embeddings' and data['model'] == 'mock-clip' for path, data in requests))
         found = invoke('search', query='海洋')['items'][0]
         self.assertEqual((found['relative'], found['score']), ('night/a.png', 1.0))
@@ -926,9 +934,9 @@ class GalleryShelfTests(unittest.TestCase):
         with self.assertRaises(CliError):
             invoke('search', image='http://example.invalid/')
         picture(self.src, 'updated generation')
-        self.assertEqual(invoke('search', query='海洋')['ready'], 5)
+        self.assertEqual(invoke('search', query='海洋')['ready'], 6)
         calls = len(requests)
-        self.assertEqual(invoke('index')['ready'], 6)
+        self.assertEqual(invoke('index')['ready'], 7)
         self.assertEqual(len(requests), calls + 1)
         with self.assertRaises(CliError):
             invoke('clear')
