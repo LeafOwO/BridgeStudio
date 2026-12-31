@@ -78,7 +78,7 @@
       if (settings.sampler) settings.sampler_name = settings.sampler;
       if (Array.isArray(meta.size) && meta.size[0] && meta.size[1]) [settings.width,settings.height]=meta.size;
       for (const key of ['width','height']) if (meta[key]) settings[key]=meta[key];
-      const auto = {positive:meta.positive || '', negative:meta.negative || '', settings,
+      const auto = {positive:meta.positive || '', negative:meta.negative || '', original:meta.original, settings,
         source:meta.source || meta.format || '', loras:meta.loras || (meta.groups || []).flatMap(group => group.loras || [])};
       ui.close();
       shelf().open({...item, ...auto, auto, manual:{}, source:item.source, missingLoras:meta.missing_loras});

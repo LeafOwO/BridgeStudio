@@ -73,11 +73,13 @@ test('temporary drop scans only and sends bytes for import only after choosing a
   const h=harness();
   h.app.meta.groups = [{loras:[{name:'Ink',weight:0.8}]}, {loras:[{name:'Brush',weight:0.5}]}];
   h.app.meta.missing_loras = ['Ink', 'Brush'];
+  h.app.meta.original = {positive:'prompt <lora:A/Ink:.8>'};
   h.drop([{name:'temp.webp',size:100}]);await tick();
   assert.ok(h.actions.find('本地缺少 LoRA：Ink、Brush'));
   assert.equal(h.opened.length,1);
   const item=h.opened[0];
   assert.equal(item.auto.loras[1].name,'Brush');
+  assert.equal(item.auto.original?.positive,h.app.meta.original.positive);
   assert.equal(item.external,true);assert.equal(item.source,'temporary');
   assert.equal(item.settings.seed,'18446744073709551001');
   assert.equal(item.settings.sampler_name,'euler');assert.equal(item.settings.height,768);
