@@ -725,8 +725,12 @@ class CollectTests(Isolated):
         other = self.seed_image(second, origin='/img/other.png')
         self.http.messages[GROUP].append(message('missed', now - 600_000, [
             pic_element(other, len(second), origin='/img/other.png')]))
-        with patch.object(self.qce, 'download_image', side_effect=TimeoutError()):
-            self.assertEqual(self.run_simple_collect()['failed'], 1)
+        self.http.qce_fail = True
+        self.run_simple_collect()
+        self.http.qce_fail = False
+        with patch.object(self.qce, 'download_image', return_value=data):
+            self.invoke('start', {'mode': 'incremental'})
+            self.assertEqual(self.wait_job()['failed'], 1)
         self.invoke('start', {'mode': 'incremental'})
         self.assertEqual(self.wait_job()['kept'], 1)
         self.assertEqual(self.invoke('status')['counts']['images'], 2)
@@ -769,9 +773,12 @@ class CollectTests(Isolated):
                 if db.execute('SELECT 1 FROM images').fetchone():
                     raise sqlite3.OperationalError('busy')
 
+        # 先恢复到最新游标，再独立测试手动回扫中的提交中断。
+        histories = self.http.messages.pop(GROUP)
+        self.run_simple_collect()
+        self.http.messages[GROUP] = histories
         with patch.object(sqlite_util, 'immediate_tx', interrupt_commit):
-            self.invoke('start', {'mode': 'incremental'})
-            self.assertEqual(self.wait_job()['state'], 'error')
+            self.assertEqual(self.run_simple_collect()['state'], 'error')
         self.assertEqual(self.invoke('items', query={})['total'], 0)
         self.assertEqual((folder / (md5 + ' (2).png')).read_bytes(), data)
         self.invoke('start', {'mode': 'incremental'})

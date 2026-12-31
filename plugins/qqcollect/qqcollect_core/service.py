@@ -20,7 +20,7 @@ from http.client import HTTPException
 from pathlib import Path
 
 from agentbridge import config as host_config
-from agentbridge import media_meta, plugins, registry
+from agentbridge import media_meta, pathsafe, plugins, registry
 from agentbridge.output import CliError
 
 from . import config as cfg_mod
@@ -51,13 +51,6 @@ def _sha256(text: str) -> str:
 
 def _is_md5(value) -> bool:
     return isinstance(value, str) and bool(_MD5.fullmatch(value))
-
-
-def _within(path: Path, base: Path) -> bool:
-    try:
-        return path.resolve().is_relative_to(base.resolve())
-    except (OSError, ValueError):
-        return False
 
 
 def _move_file(src: Path, dst: Path) -> None:
@@ -301,13 +294,9 @@ class CollectorService(FileJobsMixin):
     def retire(self) -> None:
         # 退役回调只置事件：不 join、不读盘、不调用能力。
         self._retired = True
-        if self._cancel is not None:
-            self._cancel.set()
-        if self._file_cancel is not None:
-            self._file_cancel.set()
-        if self._dl_cancel is not None:
-            self._dl_cancel.set()
-        self._scheduler_stop.set()
+        for event in (self._cancel, self._file_cancel, self._dl_cancel, self._scheduler_stop):
+            if event is not None:
+                event.set()
 
     # ---- 任务执行 ----
     def _run_job(self, job: dict, cfg: dict, token: str, only_group: str | None, mode: str, days, cancel) -> None:
@@ -410,13 +399,11 @@ class CollectorService(FileJobsMixin):
             code = group["code"]
             cursor = self.store.cursors().get(code, {})
             last = cursor.get('last_ms')
+            resume = max(0, last - 120_000) if last else month_start_ms()
+            start = resume
             if mode == "days":
-                start = end - int(float(days) * 86400_000)
+                start = end - int(days * 86400_000)
             elif mode == "month":
-                start = month_start_ms()
-            elif last:
-                start = max(0, int(last) - 120_000)
-            else:
                 start = month_start_ms()
             self._update_job(phase=f"拉取消息 · {group['name']}", current_group=code)
             self._log(f"群 {group['name']}：拉取 {qce._fmt_ms(start)} ~ {qce._fmt_ms(end)}")
@@ -426,6 +413,9 @@ class CollectorService(FileJobsMixin):
             self._update_job(messages=int(job.get("messages") or 0) + len(msgs))
             images = qce.extract_images(msgs)
             self._update_job(image_candidates=int(job.get("image_candidates") or 0) + len(images))
+            # 回扫即将发布增量窗口之外的图片。即使随后数据库不可写，也能从这里恢复。
+            if start < resume and any(rec['time'] < resume for rec in images.values()):
+                self.store.set_cursor(code, start, error="上次回扫未完成")
             retry = self._collect_images(job, cfg, group, images, rkey_box, cancel)
             if cancel.is_set():
                 raise qce.Cancelled("已取消")
@@ -438,7 +428,7 @@ class CollectorService(FileJobsMixin):
             if cursor.get('last_error') and last and start > last:
                 checkpoint, error = last, cursor['last_error']
             if failed_windows:
-                checkpoint = min(last or start, start) if retry else last
+                checkpoint = last if last and start == resume else min(last or start, start)
                 error = f'{failed_windows} 个时间窗口拉取失败'
             elif retry:
                 checkpoint = min(checkpoint, max(start, min(retry)))
@@ -489,7 +479,8 @@ class CollectorService(FileJobsMixin):
         def failed(rec, exc):
             if not isinstance(exc, qce.RejectedInput) and not (isinstance(exc, CliError) and exc.code == "bad_param"):
                 retry.append(rec['time'])
-            self._log(f"{job['phase']} 失败：{type(exc).__name__}")
+            reason = exc if isinstance(exc, str) else type(exc).__name__
+            self._log(f"{job['phase']} 失败：{reason}")
             self._bump(job, 'failed')
 
         def prefix_one(item):
@@ -597,10 +588,8 @@ class CollectorService(FileJobsMixin):
         code = group["code"]
         if cancel.is_set():
             return
-        actual_md5 = hashlib.md5(data).hexdigest()
-        if actual_md5 != str(md5).lower():
-            self._bump(job, "failed")
-            self._log(f"下载内容 MD5 与索引不符：{str(md5)[:8]}")
+        if hashlib.md5(data).hexdigest() != md5:
+            failed(rec, f"下载内容 MD5 与索引不符：{md5[:8]}")
             return
         if len(data) > MAX_IMAGES:
             self._bump(job, "too_large")
@@ -741,7 +730,7 @@ class CollectorService(FileJobsMixin):
             raise CliError("bad_param", "图片路径无效。")
         base = self.root / ("trash" if trash else "images")
         path = base / group_code / filename
-        if not _within(path, base):
+        if not pathsafe.is_within(base, path):
             raise CliError("bad_param", "图片路径越界。")
         return path
 
@@ -874,7 +863,7 @@ class CollectorService(FileJobsMixin):
         item = self._stored_image(md5)
         if kind == "thumb":
             path = self.root / "thumbs" / f"{md5}.jpg"
-            if not _within(path, self.root / "thumbs") or not path.is_file():
+            if not pathsafe.is_within(self.root / "thumbs", path) or not path.is_file():
                 raise CliError("not_found", "缩略图尚未生成。")
             mime = "image/jpeg"
         else:

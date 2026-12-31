@@ -579,7 +579,6 @@ class Store:
 
     def set_cursor(self, group_code: str, last_ms: int | None = None, *, error: str | None = None,
                    run_at: int | None = None) -> None:
-        now = int(time.time())
         with self._db(True) as db:
             db.execute("INSERT OR IGNORE INTO group_cursors(group_code,last_ms,last_run_at,last_error) VALUES(?,?,?,?)",
                        (group_code, None, None, ""))
@@ -589,7 +588,6 @@ class Store:
                 db.execute("UPDATE group_cursors SET last_run_at=? WHERE group_code=?", (int(run_at), group_code))
             if error is not None:
                 db.execute("UPDATE group_cursors SET last_error=? WHERE group_code=?", (str(error)[:500], group_code))
-            _ = now
 
     def seen_ids(self, group_code: str) -> set[str]:
         with self._db() as db:
