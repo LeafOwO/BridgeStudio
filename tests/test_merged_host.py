@@ -64,7 +64,9 @@ class MergedHost(unittest.TestCase):
         self.assertEqual(self.unexpected, [])
 
     def request(self, path, body=None, *, cookie=None, origin=None):
-        conn = http.client.HTTPConnection(*self.address, timeout=5)
+        # Allow the creative workspace's six-second SQLite wait plus HTTP handling.
+        timeout = 12 if path == '/api/creative_studio/state' else 5
+        conn = http.client.HTTPConnection(*self.address, timeout=timeout)
         headers = {'Origin': origin or self.origin, 'Content-Type': 'application/json'}
         if path == '/login':
             headers['Content-Type'] = 'application/x-www-form-urlencoded'

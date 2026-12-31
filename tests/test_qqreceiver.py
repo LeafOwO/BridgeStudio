@@ -239,24 +239,42 @@ class ReceiverTests(unittest.TestCase):
         r = self.start()
         packet = self.wire(self.event)
         cut = packet.index(b'\r\n\r\n') + 5
-        with patch.object(receiver, '_READ_SECONDS', 0.45), self.connect() as sock:
-            start = time.monotonic()
-            deadline = start + receiver._READ_SECONDS
+        with patch.object(receiver, '_READ_SECONDS', 0.6), self.connect() as sock:
             sock.sendall(packet[:cut])
-            while True:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                if select.select([sock], [], [], min(0.075, remaining))[0]:
-                    break
-                # Stop trickling before the deadline. A final write at the
-                # same instant as the server closes can reset a Windows socket.
-                if deadline - time.monotonic() <= 0.02:
-                    break
+            # Stop writing halfway through the budget. A per-chunk timeout would
+            # wait a further 600 ms after the final byte.
+            for _ in range(3):
+                self.assertFalse(select.select([sock], [], [], 0.1)[0])
                 sock.sendall(packet[cut:cut + 1])
                 cut += 1
+            self.assertTrue(select.select([sock], [], [], 0.48)[0])
             self.assertEqual(response(sock)[0], 408)
         self.assertEqual(r.stats()['timeouts'], 1)
+        self.assertFalse(self.events)
+
+    def test_late_body_at_timeout_releases_slot(self):
+        slots = threading.BoundedSemaphore(1)
+        r = self.start(slots=slots)
+        packet = self.wire(self.event)
+        sending, finish = threading.Event(), threading.Event()
+        send = receiver._send
+
+        def pause(sock, response):
+            sending.set()
+            finish.wait(2)
+            send(sock, response)
+
+        with patch.object(receiver, '_READ_SECONDS', 0.15), patch.object(receiver, '_send', pause), self.connect() as sock:
+            sock.sendall(packet[:-1])
+            try:
+                self.assertTrue(sending.wait(2))
+                sock.sendall(packet[-1:])
+            finally:
+                finish.set()
+            self.assertTrue(slots.acquire(timeout=2))
+            slots.release()
+        stats = r.stats()
+        self.assertEqual((stats['timeouts'], stats['events'], stats['active']), (1, 0, 0))
         self.assertFalse(self.events)
 
     def test_stop_interrupts_partial_headers_and_body(self):
