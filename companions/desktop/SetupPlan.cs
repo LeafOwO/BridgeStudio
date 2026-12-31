@@ -126,6 +126,24 @@ namespace BridgeRemoval
             }
         }
 
+        static void WritePendingManifest(string root)
+        {
+            string marker = Path.Combine(root, Pending);
+            string temp = marker + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.Copy(Path.Combine(root, Manifest), temp, false);
+                if (File.Exists(marker)) File.Replace(temp, marker, null);
+                else File.Move(temp, marker);
+            }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+
         string InstallExclusive(string directory, Action<string> report)
         {
             string root = Path.GetFullPath(directory).TrimEnd('\\');
@@ -144,7 +162,20 @@ namespace BridgeRemoval
                 try { Directory.Delete(stage, false); }
                 catch (IOException) { warning = "有程序暂存文件保留在 " + stage; }
                 catch (UnauthorizedAccessException) { warning = "有程序暂存文件保留在 " + stage; }
-                Registration.Install(root, Version.ToString(), digest);
+                try
+                {
+                    Registration.Install(root, Version.ToString(), digest);
+                }
+                catch (Exception failure)
+                {
+                    string detail = "";
+                    try { WritePendingManifest(root); }
+                    catch (Exception recovery) { detail = " pending 标记写入失败：" + recovery.GetType().Name; }
+                    throw new InvalidOperationException("程序文件已切换，但 Windows 安装登记未完成。请保留安装目录，修复登记后使用同一安装包重试。" + detail, failure);
+                }
+                try { File.Delete(Path.Combine(root, Pending)); }
+                catch (IOException) { warning = "安装登记已完成，但 pending 标记暂未清理。请使用同一安装包重试清理。"; }
+                catch (UnauthorizedAccessException) { warning = "安装登记已完成，但 pending 标记暂未清理。请使用同一安装包重试清理。"; }
                 try { Registration.CreateShortcut(root); }
                 catch (Exception ex) { warning += "\r\n未创建开始菜单入口，请从安装目录启动。\r\n" + ex.Message; }
                 return 0;

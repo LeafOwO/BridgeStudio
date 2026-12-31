@@ -740,6 +740,30 @@ class CollectTests(Isolated):
         self.invoke('start', {'mode': 'incremental'})
         self.assertEqual(self.wait_job()['failed'], 0)
 
+    def test_incremental_retries_when_local_publication_fails(self):
+        now = int(time.time() * 1000)
+        data = png_bytes(api_graph('local-write'), ui_workflow())
+        md5 = self.seed_image(data, origin='/img/local-write.png')
+        self.http.messages[GROUP] = [message('local-write', now - 600_000,
+                                              [pic_element(md5, len(data), origin='/img/local-write.png')])]
+        real_link, real_replace = os.link, os.replace
+        def fail_image_publication(source, target):
+            if '/images/' in str(target).replace('\\', '/'):
+                raise OSError('disk full')
+            return real_link(source, target)
+        def fail_image_replace(source, target):
+            if '/images/' in str(target).replace('\\', '/'):
+                raise OSError('disk full')
+            return real_replace(source, target)
+        with patch.object(os, 'link', side_effect=fail_image_publication), \
+             patch.object(os, 'replace', side_effect=fail_image_replace):
+            first = self.run_simple_collect()
+        self.assertEqual(first['failed'], 1, first)
+        self.assertIn('1 张图片下载失败', self.invoke('status')['groups'][0]['last_error'])
+        second = self.run_simple_collect()
+        self.assertEqual(second['kept'], 1, second)
+        self.assertEqual(self.invoke('status')['counts']['images'], 1)
+
     def test_keyword_change_rechecks_seen_message_once(self):
         self.http.messages[GROUP] = [message('old', int(time.time()*1000)-600_000, [
             {'elementType': 1, 'textElement': {'content': '画词：paper boat'}}])]

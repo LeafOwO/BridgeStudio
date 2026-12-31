@@ -526,7 +526,7 @@ class CollectorService(FileJobsMixin):
         def download_done(result):
             md5, rec, data = result
             self._bump(job, "downloaded")
-            self._ingest_downloaded(job, code, group, md5, rec, data, cancel)
+            self._ingest_downloaded(job, code, group, md5, rec, data, cancel, retry)
 
         self._bounded_map(passed, download_one, min(8, len(passed)), cancel, download_done, failed)
         return retry
@@ -568,7 +568,7 @@ class CollectorService(FileJobsMixin):
             executor.shutdown(wait=not cancel.is_set(), cancel_futures=True)
 
     def _ingest_downloaded(self, job: dict, code: str, group: dict, md5: str, rec: dict, data: bytes,
-                           cancel: threading.Event) -> None:
+                           cancel: threading.Event, retry: list[int]) -> None:
         if cancel.is_set():
             return
         actual_md5 = hashlib.md5(data).hexdigest()
@@ -637,6 +637,7 @@ class CollectorService(FileJobsMixin):
                 tmp.unlink()
             except OSError:
                 pass
+            retry.append(int(rec.get("time") or 0))
             self._bump(job, "failed")
             return
         filename = target.name
