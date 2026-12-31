@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const {decode,encode,resize} = require('../plugins/toolflow/static/layout.js');
 const {review} = require('../plugins/toolflow/static/creative.js');
 const {assignmentOrder,uploadRows} = require('../plugins/toolflow/static/references.js');
+const scene = require('../plugins/toolflow/static/previz.js');
 
 function receiptFixture() {
   const nodes = {}, sent = [], storage = new Map();
@@ -25,7 +26,7 @@ function receiptFixture() {
   }
   let controls, renders = 0;
   const window = {BridgeSDK:{api, createPoller:() => ({stop:noop})}, BridgeHelp:{field:noop},
-    ToolflowChat:{connect:noop}, ToolflowCreative:{connect:noop, snapshot:noop, loaded:noop},
+    ToolflowChat:{connect:noop}, ToolflowPreviz:{connect:noop}, ToolflowCreative:{connect:noop, snapshot:noop, loaded:noop},
     ToolflowStyles:{connect:() => ({refresh:noop, reset:noop, receive:noop})},
     ToolflowImages:{connect:api => { controls = api; }}, ToolflowReferences:{connect:() => ({update:noop})},
     WorkbenchGrid:{mount:() => { renders++; return {destroy:noop}; }}};
@@ -96,6 +97,64 @@ const moss = {kind:'moss',key:'raw'};
 const kj = {kind:'kj',key:'raw',width:'w',height:'h',prompt:'body'};
 const core = {...kj,kind:'core',characters:'people'};
 const read = (rows,params={}) => key => ({raw:JSON.stringify(rows),w:1000,h:500,...params})[key];
+
+test('preview routes every matching control, respects changed model and excludes masks and inactive inputs', () => {
+  const slot = (key,name,extra) => ({key,label:key,role:'image',controls:[{name,...extra}]});
+  const images = [slot('one','depth'),slot('two','normal',{key:'model'}),slot('line','lineart'),
+    slot('source','depth',{preprocessor:'DepthAnythingPreprocessor'}),slot('hidden','normal'),
+    slot('pose','openpose'),{key:'mask',label:'mask',role:'mask'},slot('normal','normal_map')];
+  const fields = images.filter(s=>s.key!=='hidden').map(s=>({key:s.key,type:'image'}));
+  const out = scene.destinations({},fields,{images},read([],{model:'depth_v3'}),'test');
+  assert.deepEqual(out.depth.map(s=>s.key),['one','two']);
+  assert.deepEqual(out.lineart.map(s=>s.key),['line']);
+  assert.deepEqual(out.normal.map(s=>s.key),['normal']);
+  assert.deepEqual(out.standard.map(s=>s.key),['source']);
+  assert.match(out.standard[0].label,/预处理/);
+});
+
+test('MOSS prompt and native layout use distinct coordinates, and optional size changes are paired', () => {
+  const layout = {width:1024,height:512,summary:{caption:'city'},
+    items:[{label:'text',caption:'title',bbox:[256,64,768,192],text:'DAWN'}]};
+  const value = read({width:512,height:1024,items:[]},{w:512,h:1024});
+  const spec = {kind:'prompt',key:'positive'};
+  const raw = scene.layoutEdits(spec,value,layout,false,{width:'w',height:'h'});
+  const prompt = JSON.parse(raw.positive);
+  assert.equal(prompt.bbox_coord_space,'abs_centralized');
+  assert.deepEqual(prompt.items[0].bbox,[-384,-128,-128,128]);
+  assert.equal(prompt.items[0].text,'DAWN');
+  const resized = scene.layoutEdits(moss,value,layout,false,null,true);
+  assert.equal(resized.use_layout,true);
+  assert.deepEqual(JSON.parse(resized.raw).items[0].bbox,[128,128,384,384]);
+  const direct = scene.layoutEdits(moss,value,layout,true);
+  assert.deepEqual(JSON.parse(direct.raw).items[0].bbox,[256,64,768,192]);
+  assert.throws(()=>scene.layoutEdits(spec,read([],{quality_prefix:'prefix'}),layout,true),/质量前缀/);
+  const fields = new Map([['w',{type:'int',max:1536}],['h',{type:'int',max:1024}]]);
+  const size = {width:'w',height:'h'};
+  assert.deepEqual(scene.sizeEdits(size,fields,1024,512),{w:1024,h:512});
+  assert.throws(()=>scene.sizeEdits(size,fields,1024,2048),/画幅/);
+  const selector = {ratio:'ratio',megapixels:'mp'};
+  const choices = new Map([['ratio',{input:'aspect_ratio',options:['21:9 (Ultrawide)','2:3 (Portrait Photo)']}],
+    ['mp',{type:'float',min:0.1,max:16}]]);
+  assert.deepEqual(scene.sizeEdits(selector,choices,1024,1536),{ratio:'2:3 (Portrait Photo)',mp:1.5});
+  assert.equal(scene.sizeEdits(selector,choices,1344,576).ratio,'21:9 (Ultrawide)');
+  assert.throws(()=>scene.sizeEdits(selector,choices,1024,1024),/画幅/);
+  const portrait = read({width:512,height:512,items:[]},{ratio:'2:3 (Portrait Photo)',mp:1.5});
+  const unchanged = JSON.parse(scene.layoutEdits(spec,portrait,layout,false,selector).positive);
+  assert.deepEqual([unchanged.width,unchanged.height],[1024,1536]);
+  const enabled = JSON.parse(scene.layoutEdits(moss,portrait,layout,false,selector,true).raw);
+  assert.deepEqual([enabled.width,enabled.height],[1024,1536]);
+});
+
+test('K2 does not receive MOSS JSON, and changing the camera replaces the previous camera line', () => {
+  const fields = [{key:'positive',type:'textarea'},{key:'use_layout',type:'bool'}];
+  const target = {variant:'mode',prompt_slot:'positive'};
+  for (const variant of ['dual','k2','moss']) {
+    const out=scene.destinations(target,fields,{},read([],{mode:variant}),'mimi_moss_k2_native');
+    assert.equal(out.layout.length, variant==='moss'?1:0);
+  }
+  const first = scene.withCamera('base','[Camera & Perspective Reference] Projection: first');
+  assert.equal(scene.withCamera(first,'second'),'base\nsecond');
+});
 
 test('absolute editor scales non-square canvases and keeps caption, dialogue and extensions', () => {
   const state = {width:1024,height:512,summary:{caption:'scene',canvas:'single'},extra:9,

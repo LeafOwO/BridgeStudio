@@ -119,7 +119,7 @@
     }
     return edits;
   }
-  function fromCreative(spec, value, layout) {
+  function fromCreative(spec, value, layout, {syncSize = spec.kind === 'moss', targetSize} = {}) {
     const model = decode(spec,value);
     const count = model.boxes.length;
     model.boxes = layout.items.map(({bbox,label,caption,text}) => {
@@ -129,16 +129,12 @@
     if (spec.kind === 'core' && !spec.characters && model.boxes.some(b => b.label === 'character')) {
       throw Error('人物编号无法写入，请先核对 character_boxes');
     }
-    if (spec.kind === 'moss') {
-      model.width = layout.width;
-      model.height = layout.height;
-      if (layout.summary?.caption) model.prompt = layout.summary.caption;
-    } else {
-      const {width,height} = model;
-      model.width = layout.width;
-      model.height = layout.height;
-      resize(model,width,height);
-    }
+    if (spec.kind === 'moss' && layout.summary?.caption) model.prompt = layout.summary.caption;
+    const {width,height} = targetSize || model;
+    model.width = layout.width;
+    model.height = layout.height;
+    if (!syncSize) resize(model,width,height);
+    else if (spec.kind !== 'moss' && !spec.edit_size) throw Error('布局画布由上游控制，请关闭同步分辨率');
     return {edits:encode(spec,model), count};
   }
   if (typeof module !== 'undefined' && module.exports) {

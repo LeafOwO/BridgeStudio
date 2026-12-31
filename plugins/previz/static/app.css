@@ -43,6 +43,9 @@ code { color: #c4b5fd; }
 .mod-tab.active { color: #e0f2fe; border-color: var(--accent); background: rgba(56, 189, 248, .15); }
 .ro-badge { background: rgba(251, 191, 36, .18); color: var(--amber); border: 1px solid rgba(251, 191, 36, .5); padding: 2px 6px; border-radius: 6px; font-size: 11px; white-space: nowrap; }
 .top-actions { display: flex; align-items: center; gap: 5px; margin-left: auto; flex-wrap: nowrap; }
+#sendWorkflowBtn { background:#087b66; border-color:#128c76; }
+.topbar:has(#sendWorkflowBtn:not([hidden])) { height:auto; min-height:46px; padding-block:6px; flex-wrap:wrap; }
+.top-actions:has(#sendWorkflowBtn:not([hidden])) { flex-wrap:wrap; justify-content:flex-end; }
 .quick-btn { background: #172238; border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; font-size: 11px; cursor: pointer; white-space: nowrap; color: #cbd5e1; }
 .quick-btn:hover { border-color: var(--accent); }
 

@@ -1248,10 +1248,14 @@
     const names = { standard: '标准透视图', depth: 'AI 深度图 (Depth)', lineart: 'AI 线稿图 (Lineart)', normal: 'AI 法线图 (Normal)' };
     $('exportMetaInfo').textContent = `${opts.width} × ${opts.height} · ${names[opts.renderMode] || 'PNG'}${opts.transparent ? '（透明）' : ''}`;
   }
+  function exportCanvas(renderer, opts) {
+    const off = document.createElement('canvas'); off.width = opts.width; off.height = opts.height;
+    renderer.render(off.getContext('2d'), opts.width, opts.height, opts);
+    return off;
+  }
   function downloadHighResPng() {
     const opts = getExportOptions();
-    const off = document.createElement('canvas'); off.width = opts.width; off.height = opts.height;
-    engine.render(off.getContext('2d'), opts.width, opts.height, opts);
+    const off = exportCanvas(engine, opts);
     const a = document.createElement('a'); a.download = `perspective_${opts.renderMode}_${engine.state.projA}_fov${engine.state.fov}_${opts.width}x${opts.height}.png`;
     a.href = off.toDataURL('image/png'); a.click();
     toast(`已导出 ${opts.width}×${opts.height} ${opts.renderMode.toUpperCase()} 高清图`);
@@ -1754,9 +1758,80 @@
     startRenderLoop();
     renderSceneObjectUIOnly();
     installCreativeBridge();
+    installWorkflowSend();
     if (pendingMaterial) {
       window.receivePanelData(pendingMaterial);
       pendingMaterial = null;
+    }
+  }
+
+  function workflowScene(output) {
+    const options = getExportOptions();
+    const scene = window.PrevizEngine.create(catalog);
+    scene.loadProject(structuredClone(engine.serializeProject('构图')));
+    const state = engine.state;
+    let [width,height] = state.mossRes.split('x').map(Number);
+    if ((output && output !== 'layout') || (!output && state.cropRatio === 'none')) {
+      ({width,height} = options);
+    } else if (!output && state.cropRatio !== 'moss') {
+      const [w,h] = state.cropRatio.split(':').map(Number);
+      // Keep integer aspect presets exact on the 16 px grid used by MOSS.
+      const ideal = Math.sqrt(width * height / (w * h));
+      const scale = Number.isInteger(w) ? Math.round(ideal / 16) * 16 : ideal;
+      width = Math.round(w * scale / 16) * 16;
+      height = Math.round(h * scale / 16) * 16;
+    }
+    const layout = scene.compile(width,height,{includeSources:true}).moss_draft_skeleton;
+    function channel(mode, scale = 1) {
+      return exportCanvas(scene, {...options, renderMode:mode === 'bbox' ? 'standard' : mode,
+        width:Math.round(width*scale), height:Math.round(height*scale), bboxOverlay:mode === 'bbox' || options.bboxOverlay});
+    }
+    return {
+      output, layout, camera:scene.buildAiCameraPrompt(),
+      preview(mode) {
+        const scale = Math.min(1, 360 / Math.max(width,height));
+        return channel(mode,scale).toDataURL();
+      },
+      async file(mode) {
+        const canvas = channel(mode);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (!blob) throw Error('无法渲染构图，请降低分辨率重试');
+        return new File([blob], 'previz_' + mode + '_' + crypto.randomUUID() + '.png', {type:blob.type});
+      }
+    };
+  }
+
+  function installWorkflowSend() {
+    if (!role.localAdmin || window.parent === window) return;
+    const inline = window.parent.ToolflowAdapter;
+    const host = window.parent.agentBridgePanels || window.parent.parent.agentBridgePanels;
+    if (!inline && !host?.list().some(panel => panel.id === 'toolflow')) return;
+    function connect(id, output) {
+      const button = $(id);
+      button.hidden = id === 'repeatWorkflowBtn';
+      button.onclick = async () => {
+        button.disabled = true;
+        try {
+          const scene = workflowScene(output());
+          if (inline) {
+            await inline.openScene(document, scene, id === 'repeatWorkflowBtn');
+          } else if (!host.openScene(document, scene)) throw Error('请先启用工作流工具台');
+          $('exportModal').hidden = true;
+        } catch (error) { toast(error.message); }
+        finally { button.disabled = false; }
+      };
+    }
+    connect('sendWorkflowBtn', () => '');
+    connect('sendImageBtn', () => $('exportModeSelect').value);
+    connect('sendLayoutBtn', () => 'layout');
+    if (inline) {
+      let lastOutput = '';
+      connect('repeatWorkflowBtn', () => lastOutput);
+      window.workflowSent = (message, output) => {
+        lastOutput = output;
+        $('repeatWorkflowBtn').hidden = false;
+        toast(message);
+      };
     }
   }
 

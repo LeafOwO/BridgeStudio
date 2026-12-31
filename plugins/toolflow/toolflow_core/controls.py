@@ -6,7 +6,7 @@ from agentbridge import registry
 from agentbridge.output import CliError
 from agentbridge.services import lora
 from agentbridge.services.workflow import _input_spec
-from agentbridge.services.workflow_fields import SAMPLERS, workflow_inputs
+from agentbridge.services.workflow_fields import SAMPLERS, _ordered_nodes, prompt_sources, workflow_inputs
 
 MANAGER = 'Lora Loader (LoraManager)'
 
@@ -117,13 +117,52 @@ def _image_style_fields(graph, variant, variant_key, fields, occupied):
         fields.append(slot)
 
 
+def _control_sources(graph, images, key_for):
+    """Follow the image and ControlNet ports independently. Never infer roles from loader order."""
+    slots = {item['node']: item for item in images}
+    if not slots:
+        return
+
+    def upstream(ref):
+        if isinstance(ref, list) and len(ref) == 2 and ref[1] == 0:
+            return str(ref[0])
+        return None
+
+    for node in graph.values():
+        if node['class_type'] not in ('ControlNetApply', 'ControlNetApplyAdvanced'):
+            continue
+        ins = node['inputs']
+        model = upstream(ins.get('control_net'))
+        loader = graph.get(model, {}).get('inputs', {})
+        hint = dict(key=key_for(model, 'control_net_name'))
+        if isinstance(loader.get('control_net_name'), str):
+            hint['name'] = loader['control_net_name'].replace(chr(92), '/').split('/')[-1]
+        source = upstream(ins.get('image'))
+        seen = set()
+        while source in graph and source not in seen:
+            if source in slots:
+                slots[source].setdefault('controls', []).append(hint)
+                break
+            seen.add(source)
+            step = graph[source]
+            cls = step['class_type']
+            if 'preprocessor' in cls.lower() or cls in ('Canny', 'DepthAnythingV2'):
+                hint['preprocessor'] = cls
+            elif cls not in ('ImageScale', 'ImageScaleBy', 'ImageScaleToTotalPixels', 'ImageCrop',
+                              'ImagePadForOutpaint', 'ImageFlip', 'ImageRotate', 'Reroute'):
+                break
+            source = upstream(step['inputs'].get('image'))
+
+
 def _input_tools(graph, vid, fields, extras, keys, variant_key):
     """Resolve editor controls by actual target, including old graphs with no registered fields."""
     targets = {registry.field_target(f, vid): f for f in fields if registry.field_active(f, vid)}
     images = []
     layouts = []
     extra_keys = {field['key'] for field in extras}
-    for slot in workflow_inputs(graph, []):
+    ordered = _ordered_nodes(graph)
+    active = dict(ordered)
+    for slot in workflow_inputs(graph, [], ordered=ordered):
         if slot['type'] != 'image':
             continue
         nid = slot['node']
@@ -136,7 +175,7 @@ def _input_tools(graph, vid, fields, extras, keys, variant_key):
             f.update(type='image', image_role=slot['image_role'], dynamic_image=True,
                      section='图片输入', label=slot['label'], hint=slot['hint'], advanced=False)
         if f.get('dynamic_image'):
-            images.append(dict(key=f['key'], label=slot['label'], role=slot['image_role'], node=nid))
+            images.append(dict(key=f['key'], label=slot['label'], role=slot['image_role'], node=nid, hint=slot['hint']))
 
     def key_for(nid, name):
         field = targets.get((nid, name))
@@ -160,10 +199,26 @@ def _input_tools(graph, vid, fields, extras, keys, variant_key):
                                        for name in ('width', 'height'))
         layouts.append(dict(kind=kind, key=field['key'], node=nid, **options))
 
+    _control_sources(active, images, key_for)
+    sources = prompt_sources(active, [])
+    prompts = []
+    for port, title in sources['positive'].items():
+        key = key_for(*port)
+        if key and key != 'quality_prefix' and port not in sources['negative']:
+            prompts.append(dict(key=key, node=port[0], title=title or port[1]))
+    sizes = []
     box_editors = {}
     for nid, node in graph.items():
         cls = node['class_type']
         ins = node['inputs']
+        if nid in active and 'width' in ins and 'height' in ins:
+            width, height = dimension(nid, 'width'), dimension(nid, 'height')
+            if width and height and width != height and ('Latent' in cls or (width, height) == ('width', 'height')):
+                sizes.append(dict(node=nid, width=width, height=height))
+        if nid in active and cls == 'ResolutionSelector':
+            ratio, mp = key_for(nid, 'aspect_ratio'), key_for(nid, 'megapixels')
+            if ratio and mp:
+                sizes.append(dict(node=nid, ratio=ratio, megapixels=mp, multiple=key_for(nid, 'multiple')))
         if images and cls in (*SAMPLERS, 'BasicScheduler'):
             for name, label in [('denoise', '去噪强度'), ('start_at_step', '起始步'), ('end_at_step', '结束步')]:
                 f = targets.get((nid, name))
@@ -171,6 +226,8 @@ def _input_tools(graph, vid, fields, extras, keys, variant_key):
                     f.update(advanced=False, section='重绘与采样', label=f'{label} · #{nid}')
                     if name == 'denoise' and f['key'] in extra_keys:
                         f.update(type='float', min=0, max=1, step=0.01)
+        if nid not in active:
+            continue
         if cls == 'MOSS_Layout_Editor':
             add_layout(nid, 'layout_state', 'moss')
         elif cls == 'MossImagePromptBuilderKJ':
@@ -210,7 +267,7 @@ def _input_tools(graph, vid, fields, extras, keys, variant_key):
                        prompt=key_for(nid, 'prompt'), characters=key_for(nid, 'character_boxes'),
                        linked_characters=isinstance(ins.get('character_boxes'), list), upstream=bool(source.get('bboxes')))
             box_editors[parent] = layouts[-1]
-    return dict(variant=vid, images=images, layouts=layouts)
+    return dict(variant=vid, images=images, layouts=layouts, prompts=prompts, sizes=sizes)
 
 
 def generic(spec, client):
@@ -302,9 +359,7 @@ def generic(spec, client):
     if not any(k.startswith(lora.STUDIO_PREFIX) for k in keys):
         for vid, graph in graphs.items():
             _image_style_fields(graph, vid, variant_key, fields, occupied)
-    tools = [_input_tools(graph, vid, fields, extras, keys, variant_key) for vid, graph in graphs.items()
-             if any(node['class_type'] in ('LoadImage', 'LoadImageMask', 'MOSS_Layout_Editor',
-                                           'MossImagePromptBuilderKJ', 'MOSSImageLayoutPrompt') for node in graph.values())]
+    tools = [_input_tools(graph, vid, fields, extras, keys, variant_key) for vid, graph in graphs.items()]
     # The console uploads first. Legacy image fields must treat its result as an input reference too.
     registered = registry.field_map(spec)
     for f in fields:

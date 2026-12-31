@@ -104,6 +104,7 @@
   function reset() {
     state.draft = Object.create(null);
     state.current.imageUndo = null;
+    state.current.sceneUndo = null;
     styles.reset();
     state.preview = null;
     state.variants = Object.fromEntries(state.current.fields.map(f => [f.key, f.variant_defaults]));
@@ -125,6 +126,7 @@
     styles.refresh();
     state.poller?.stop();
     state.loading = true;
+    $('scene-job').hidden = true;
     state.current = null;
     updateBusy();
     workbench?.destroy();
@@ -158,6 +160,20 @@
     }
   }
   window.ToolflowAdapter = {
+    async openScene(doc, scene, quick) {
+      const tab = document.getElementById('tab-previz');
+      if (!tab.classList.contains('active') || doc !== tab.querySelector('iframe').contentDocument ||
+          doc.location.pathname !== '/plugin/previz/') throw Error('请从当前构图预演发送');
+      await state.pending;
+      if (!tab.classList.contains('active') || doc !== tab.querySelector('iframe').contentDocument) return;
+      return openScene(scene, doc.defaultView.workflowSent, quick);
+    },
+    async receiveScene(scene) {
+      document.getElementById('adapt-tab').click();
+      await state.pending;
+      try { await openScene(scene); }
+      catch (err) { notify(err.message,true); }
+    },
     open(id, refresh = false) {
       state.requested = id;
       state.refresh = refresh;
@@ -230,7 +246,9 @@
   }
   const editors = {state, value, edit, render, el, line, button, input, select, dialog, modal, notify, guard};
   const references = window.ToolflowReferences.connect({...editors, post, tools});
+  const openScene = window.ToolflowPreviz.connect({...editors, $, tools, activeFields, references, run, draftStamp});
   function render() {
+    $('undo-scene').hidden = !state.current.sceneUndo;
     const groups = new Map();
     const visibleFields = activeFields();
     references.update(visibleFields);
@@ -579,8 +597,12 @@
     controls.append(button('查看大图', () => dialog('生成结果', photo(pictures[b.value]))));
     controls.append(button('发到创作中心', () => window.ToolflowCreative.output(pictures[b.value])));
   }
-  function watch(id) {
+  function watch(id, fromScene) {
     const current = state.current;
+    const job = $('scene-job');
+    job.hidden = !fromScene;
+    job.textContent = '已提交 · ' + id.slice(0,8);
+    job.onclick = () => document.getElementById('adapt-tab').click();
     let misses = 0;
     state.poller = sdk.createPoller(async ({stop}) => {
       if (current !== state.current) return stop();
@@ -591,24 +613,31 @@
           stop();
           $('run').textContent = '生成完成';
           showOutputs(data.outputs?.length ? data.outputs : data.images || []);
-          $('run').append(button('查看结果', () => {
+          const reveal = () => {
             workbench.reveal('results');
             results.parentElement.open = true;
             results.scrollIntoView({block:'nearest'});
-          }));
+          };
+          $('run').append(button('查看结果', reveal));
+          job.textContent = '生成完成 · 查看结果';
+          job.onclick = () => { document.getElementById('adapt-tab').click(); reveal(); };
         } else if (['cancelled','error'].includes(data.status)) {
           stop();
+          job.textContent = data.status === 'cancelled' ? '已取消' : '生成失败 · 查看详情';
           $('run').replaceChildren();
           notify(data.failure?.message || data.detail || '任务已结束 · ' + data.status, true);
         } else {
           if (data.status === 'unknown' && ++misses > 12) {
+            job.textContent = '请在任务中心查看进度';
             stop(); $('run').textContent = '请在任务中心检查进度 · ' + id; return;
           }
           $('run').textContent = (data.status === 'running' ? '生成中' : '排队中') + ' · ' + id.slice(0,8);
+          job.textContent = $('run').textContent;
         }
       } catch (err) {
         stop();
         if (current !== state.current || state.poller.stop !== stop) return;
+        job.textContent = '查询失败 · 查看详情';
         $('run').replaceChildren();
         notify(err.message + ' · 请到任务中心查看', true);
       }
@@ -626,7 +655,7 @@
     if (request) sessionStorage.setItem(key, JSON.stringify(request));
     else sessionStorage.removeItem(key);
   }
-  async function run(submit, single = false) {
+  async function run(submit, single = false, fromScene = false) {
     if (state.busy || state.loading || !state.current) return;
     state.busy = true;
     updateBusy();
@@ -653,7 +682,7 @@
           render();
         }
         $('run').textContent = (checking ? '上次任务已入队 · ' : '已提交 · ') + result.prompt_id;
-        watch(result.prompt_id);
+        watch(result.prompt_id, fromScene);
       } else {
         $('run').replaceChildren(el('strong','ok','预检通过 · ' + result.nodes + ' 个节点'),
           button('复制工作流 JSON', async () => {
@@ -678,7 +707,7 @@
         err = Error('提交结果待核对，请先查回执或到任务中心查看。');
       }
       notify(err.message, true);
-      if (single) throw err;
+      if (single || fromScene) throw err;
     } finally { state.busy = false; updateBusy(); }
   }
   $('preview').onclick = () => run(false);

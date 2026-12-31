@@ -27,6 +27,17 @@
 
   function connect({state, value, edit, render, el, line, button, select, dialog, modal, notify, post, guard, tools}) {
     const images = window.ToolflowImages;
+    async function upload(rows, live) {
+      await uploadRows(rows,live,images.read,post,notify);
+      if (!live()) throw Error('已切换工作流，图片未填入');
+    }
+    function remember(rows) {
+      const current = state.current;
+      current.uploads = [...new Set([...rows.map(r => r.ref),...(current.uploads || [])])];
+      current.thumbnails ??= new Map();
+      for (const row of rows) current.thumbnails.set(row.ref,row.img.src);
+      while (current.thumbnails.size > Math.max(32,targets.length)) current.thumbnails.delete(current.thumbnails.keys().next().value);
+    }
     let targets = [];
     function update(visible) {
       const fields = new Map(visible.filter(f => f.type === 'image').map(f => [f.key,f]));
@@ -160,15 +171,11 @@
         const assigned = rows.map(r => r.dest.value);
         try {
           if (new Set(assigned).size !== rows.length) throw Error('请为每张图片指定不同输入');
-          await uploadRows(rows,live,images.read,post,notify);
-          if (!live()) return;
+          await upload(rows,live);
           if (assigned.some(key => old.get(key) !== value(key) || !targets.some(slot => slot.key === key))) {
             throw Error('目标已变化，请重新选择图片');
           }
-          current.uploads = [...new Set([...rows.map(r => r.ref),...(current.uploads || [])])];
-          current.thumbnails ??= new Map();
-          for (const row of rows) current.thumbnails.set(row.ref,row.img.src);
-          while (current.thumbnails.size > Math.max(32,targets.length)) current.thumbnails.delete(current.thumbnails.keys().next().value);
+          remember(rows);
           commit(rows.map((row,i) => [assigned[i],row.ref]));
           modal.close();
           notify('已填入 ' + rows.length + ' 张图片，可撤回');
@@ -213,7 +220,7 @@
       item.append(actions);
       drop(item,files => review(files,slot.key));
     }
-    return {decorate,review,update};
+    return {decorate,review,update,upload,remember,thumbnail};
   }
   window.ToolflowReferences = {connect};
 })();
