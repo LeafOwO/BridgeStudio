@@ -20,7 +20,7 @@ import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import __version__, config, permissions, plugin_settings, plugins
+from . import __version__, config, pathsafe, permissions, plugin_settings, plugins
 from .filelock import FileLock, atomic_write_json
 from .output import CliError
 
@@ -149,20 +149,16 @@ def _extract_zip(data: bytes, staging: Path) -> int:
             if not rel:
                 continue
             dest = Path(staging_real, rel)
-            if not _within(staging_real, dest) or dest.is_symlink():
+            if not pathsafe.is_within(staging_real, dest) or dest.is_symlink():
                 raise _bad("压缩包条目越界")
             if info.is_dir():
                 dest.mkdir(parents=True, exist_ok=True)
                 continue
             dest.parent.mkdir(parents=True, exist_ok=True)
-            parent_real = os.path.realpath(str(dest.parent))
-            if not _within(staging_real, parent_real):
+            if not pathsafe.is_within(staging_real, dest.parent):
                 raise _bad("压缩包条目父目录越界")
             with zf.open(info) as src, open(dest, "wb") as dst:
-                while True:
-                    chunk = src.read(64 * 1024)
-                    if not chunk:
-                        break
+                while chunk := src.read(64 * 1024):
                     actual_total += len(chunk)
                     if actual_total > MAX_TOTAL_BYTES:
                         raise _bad("压缩包实际解压大小超限")
@@ -177,14 +173,6 @@ def _extract_zip(data: bytes, staging: Path) -> int:
         if not (staging_real and (Path(staging_real) / "manifest.json").is_file()):
             raise _bad("压缩包缺少 manifest.json")
     return len(infos)
-
-
-def _within(root: str, target: Path) -> bool:
-    try:
-        real = os.path.realpath(str(target))
-        return real == root or real.startswith(root + os.sep)
-    except (OSError, ValueError):
-        return False
 
 
 def _validate_package_manifest(staging: Path) -> dict:
@@ -214,7 +202,7 @@ def _validate_package_manifest(staging: Path) -> dict:
     if not isinstance(entry, str) or not entry or entry.startswith(("/", "\\")) or ".." in entry:
         raise _bad("manifest.entry 不合法")
     entry_path = staging / entry
-    if entry_path.is_symlink() or not entry_path.is_file() or not _within(os.path.realpath(str(staging)), entry_path):
+    if entry_path.is_symlink() or not entry_path.is_file() or not pathsafe.is_within(staging, entry_path):
         raise _bad(f"入口文件不存在：{entry}")
     # 清单扩展字段按宿主规则校验（失败即拒绝安装）
     try:
@@ -343,6 +331,7 @@ def _switch(registry, incoming, manifest, result, upgrade, activate):
                     raise CliError("plugin_error", "跨卷备份校验失败")
             os.replace(target, swap)
             moved_old = True
+            plugins._relocate_package(old, swap)
         os.replace(incoming, target)
         moved_new = True
         if enabled:
@@ -366,6 +355,7 @@ def _switch(registry, incoming, manifest, result, upgrade, activate):
                 os.replace(target, incoming)
             if moved_old:
                 os.replace(swap, target)
+                plugins._relocate_package(old, target)
             if saved:
                 _registry_save(registry)
         except OSError as recovery:

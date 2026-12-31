@@ -521,6 +521,40 @@ class PluginPlatformTests(unittest.TestCase):
         self.assertFalse(ok.get("fallback", False))
         self.assertFalse(any(e.get("dir") == "alpha" for e in plugins.errors()))
 
+    def test_upgrade_keeps_lazy_imports_with_their_version(self):
+        code = '''
+from . import sub
+def setup(ctx):
+    def read():
+        from .sub.late import value
+        return value
+    ctx.register_route('GET', '/api/lazy/read', read)
+'''
+        def install(version, source):
+            manifest = dict(id='lazy', api=2, version=f'{version}.0.0')
+            data = _zip_bytes([('manifest.json', json.dumps(manifest)), ('plugin.py', source),
+                               ('sub/__init__.py', ''), ('sub/late.py', f'value = {version}')])
+            plugin_packages.install_local(data, confirm=True, upgrade=True, activate=True)
+
+        def read():
+            handler = next(h for _, path, h in plugins.all_routes() if path == '/api/lazy/read')
+            return plugins.call_route(handler, {})
+
+        install(1, code)
+        seen = []
+
+        def reject(data):
+            seen.append(read())
+            raise OSError('full')
+
+        with patch.object(plugin_packages, '_registry_save', reject):
+            with self.assertRaises(CliError):
+                install(2, code)
+        self.assertEqual(seen, [1])
+        self.assertEqual(read(), 1)
+        install(3, code)
+        self.assertEqual(read(), 3)
+
     def test_upgrade_failure_rollback_keeps_earlier_history(self):
         manifest = {"id": "multi", "name": "Multi", "version": "1.0.0", "api": 2,
                     "min_framework_version": "0.21.8", "entry": "plugin.py",

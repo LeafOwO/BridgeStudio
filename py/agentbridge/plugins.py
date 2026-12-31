@@ -560,8 +560,6 @@ def _set_close_failed(plugin_id, trace, old_entry=None):
     old_s = _scrub_paths(old_trace if isinstance(old_trace, str) else "")[-295:]
     new_s = _scrub_paths(trace if isinstance(trace, str) else "")[-500:]
     combined = (old_s + "\n---\n" + new_s) if old_s else new_s
-    if len(combined) > 800:
-        combined = combined[-800:]
     return {"dir": plugin_id, "error": "停止插件失败，请重试关闭或重启服务", "trace": combined, "kind": "close_failed"}
 
 
@@ -1093,6 +1091,28 @@ def _setup_local(ctx: PluginContext, entry: Path) -> None:
         raise
 
 
+def _relocate_package(ctx, root):
+    """目录切换时，旧路由的延迟导入仍须跟随原文件，包括已加载的子包。"""
+    if ctx is None or ctx._worker is not None:
+        return
+    previous, ctx.root = ctx.root, root
+    for key in _package_keys(f"agentbridge_plugin_{ctx.plugin_id}"):
+        module = sys.modules.get(key)
+        if module is None:
+            continue
+        spec = vars(module).get("__spec__")
+        if not isinstance(spec, importlib.machinery.ModuleSpec):
+            continue
+        if spec.submodule_search_locations is not None:
+            paths = [str(root / Path(p).relative_to(previous)) if Path(p).is_relative_to(previous) else p
+                     for p in module.__path__]
+            module.__path__ = spec.submodule_search_locations = paths
+        if isinstance(spec.loader, importlib.machinery.SourceFileLoader):
+            path = Path(spec.loader.path)
+            if path.is_relative_to(previous):
+                module.__file__ = spec.origin = spec.loader.path = str(root / path.relative_to(previous))
+
+
 def _publish_package(ctx: PluginContext) -> None:
     public = f"agentbridge_plugin_{ctx.plugin_id}"
     name = ctx._package
@@ -1316,18 +1336,15 @@ def _retire_context(ctx, *, replaced: bool = False) -> str:
 
 
 def _retry_retiring_failed():
-    try:
-        from . import worker as _worker
-        _worker.retry_pending()
-    except Exception as exc:
-        print(f"[plugins] 重试关闭进程插件失败：{type(exc).__name__}", file=sys.stderr)
+    worker = sys.modules.get(f"{__package__}.worker")
+    if worker is not None:
+        try:
+            worker.retry_pending()
+        except Exception as exc:
+            print(f"[plugins] 重试关闭进程插件失败：{type(exc).__name__}", file=sys.stderr)
     with _discover_lock:
-        loaded = list(_loaded or [])
-        candidates = list(_retiring_failed)
-        for ctx in candidates:
-            if any(item is ctx for item in loaded):
-                continue
-            _retire_context(ctx, replaced=False)
+        for ctx in _retiring_failed.difference(_loaded or ()):
+            _retire_context(ctx)
 
 
 def _publish_change(plugin_id, candidate=None):
