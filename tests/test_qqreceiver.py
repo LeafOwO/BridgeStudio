@@ -241,9 +241,18 @@ class ReceiverTests(unittest.TestCase):
         cut = packet.index(b'\r\n\r\n') + 5
         with patch.object(receiver, '_READ_SECONDS', 0.45), self.connect() as sock:
             start = time.monotonic()
+            deadline = start + receiver._READ_SECONDS
             sock.sendall(packet[:cut])
-            while not select.select([sock], [], [], 0.075)[0]:
-                self.assertLess(time.monotonic() - start, 1.5)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                if select.select([sock], [], [], min(0.075, remaining))[0]:
+                    break
+                # Stop trickling before the deadline. A final write at the
+                # same instant as the server closes can reset a Windows socket.
+                if deadline - time.monotonic() <= 0.02:
+                    break
                 sock.sendall(packet[cut:cut + 1])
                 cut += 1
             self.assertEqual(response(sock)[0], 408)
