@@ -9,6 +9,9 @@ import os
 import re
 import secrets
 import shutil
+import sqlite3
+import stat
+import tempfile
 import threading
 import time
 from collections import deque
@@ -65,6 +68,19 @@ def _move_file(src: Path, dst: Path) -> None:
         if exc.errno != errno.EXDEV:
             raise
         shutil.move(src, dst)
+
+
+def _publish_image(tmp: Path, target: Path, data: bytes) -> None:
+    # 在写事务内发布。若上次提交中断，仅复用逐字节相同的普通文件。
+    try:
+        if os.name == "nt":
+            tmp.rename(target)
+        else:
+            os.link(tmp, target)
+    except FileExistsError:
+        info = target.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size != len(data) or _read_bounded(target) != data:
+            raise
 
 
 def _has_metadata(result: dict, cancel: threading.Event) -> bool:
@@ -211,7 +227,7 @@ class CollectorService(FileJobsMixin):
                 return
             try:
                 with self._lock:
-                    self._start_job_locked({"mode": "incremental"}, from_scheduler=True)
+                    self._start_job_locked({"mode": "incremental"})
             except CliError as exc:
                 self._log("自动增量未启动：" + exc.message)
             except Exception as exc:  # noqa: BLE001
@@ -223,7 +239,7 @@ class CollectorService(FileJobsMixin):
         with self._lock:
             return self._start_job_locked(body)
 
-    def _start_job_locked(self, body: dict, *, from_scheduler: bool = False) -> dict:
+    def _start_job_locked(self, body: dict) -> dict:
         if self._retired:
             raise CliError("unavailable", "插件已重新加载。")
         if self._job and self._job.get("state") in ("running", "cancelling"):
@@ -267,7 +283,7 @@ class CollectorService(FileJobsMixin):
             "error": "", "cancelled": False,
         }
         thread = threading.Thread(target=self._run_job, args=(self._job, self.config, token, group or None, mode,
-                                                              days, self._cancel, from_scheduler),
+                                                              days, self._cancel),
                                   daemon=True, name="qqcollect-job")
         self._log("开始采集：" + ("全量重查" if mode == "recheck" else mode))
         thread.start()
@@ -294,54 +310,35 @@ class CollectorService(FileJobsMixin):
         self._scheduler_stop.set()
 
     # ---- 任务执行 ----
-    def _run_job(self, job: dict, cfg: dict, token: str, only_group: str | None, mode: str, days, cancel, _sched) -> None:
+    def _run_job(self, job: dict, cfg: dict, token: str, only_group: str | None, mode: str, days, cancel) -> None:
+        error = None
         try:
             if mode == "recheck":
                 self._run_recheck(job, cfg, only_group, cancel)
             else:
                 self._run_collect(job, cfg, token, only_group, mode, days, cancel)
-            with self._lock:
-                if cancel.is_set():
-                    job["state"] = "cancelled"
-                    job["cancelled"] = True
-                else:
-                    job["state"] = "done"
-                job["phase"] = "完成" if not cancel.is_set() else "已取消"
-                job["ended_at"] = int(time.time())
-            self._log("采集结束：" + job["state"])
+        except qce.Cancelled:
+            cancel.set()
+        except CliError as exc:
+            error = exc.message
+        except qce.CollectError as exc:
+            error = str(exc.args[0]) if exc.args else "取数失败"
+        except Exception as exc:  # 后台线程在此报告终态，日志不含原始消息。
+            error = "内部错误：" + type(exc).__name__
+        with self._lock:
+            if error is not None:
+                job.update(state="error", phase="失败", error=error)
+            elif cancel.is_set():
+                job.update(state="cancelled", phase="已取消", cancelled=True)
+            else:
+                job.update(state="done", phase="完成")
+            job["ended_at"] = int(time.time())
+            self._log("采集失败：" + error if error is not None else "采集结束：" + job["state"])
+        if job["state"] == "done":
             try:
                 self.store.prune_seen()
-            except Exception:  # noqa: BLE001
-                pass
-        except qce.Cancelled:
-            with self._lock:
-                job["state"] = "cancelled"
-                job["cancelled"] = True
-                job["phase"] = "已取消"
-                job["ended_at"] = int(time.time())
-            self._log("采集已取消")
-        except CliError as exc:
-            with self._lock:
-                job["state"] = "error"
-                job["error"] = exc.message
-                job["phase"] = "失败"
-                job["ended_at"] = int(time.time())
-            self._log("采集失败：" + exc.message)
-        except qce.CollectError as exc:
-            message = exc.args[0] if exc.args else "取数失败"
-            with self._lock:
-                job["state"] = "error"
-                job["error"] = str(message)
-                job["phase"] = "失败"
-                job["ended_at"] = int(time.time())
-            self._log("采集失败：" + str(message))
-        except Exception as exc:  # noqa: BLE001
-            with self._lock:
-                job["state"] = "error"
-                job["error"] = "内部错误：" + type(exc).__name__
-                job["phase"] = "失败"
-                job["ended_at"] = int(time.time())
-            self._log("采集内部错误：" + type(exc).__name__)
+            except (sqlite3.Error, OSError) as exc:
+                self._log(f"清理采集记录失败：{type(exc).__name__}")
 
     def _run_recheck(self, job: dict, cfg: dict, only_group: str | None, cancel) -> None:
         self._update_job(phase="重查元数据")
@@ -445,7 +442,7 @@ class CollectorService(FileJobsMixin):
                 error = f'{failed_windows} 个时间窗口拉取失败'
             elif retry:
                 checkpoint = min(checkpoint, max(start, min(retry)))
-                error = f'{len(retry)} 张图片下载失败'
+                error = f'{len(retry)} 张图片采集失败'
             if error:
                 self._log(f"群 {group['name']}：{error}，下轮增量重拉")
             self.store.set_cursor(code, checkpoint, error=error, run_at=int(time.time()))
@@ -465,7 +462,6 @@ class CollectorService(FileJobsMixin):
 
     def _collect_images(self, job: dict, cfg: dict, group: dict, records: dict, rkey_box: dict,
                         cancel: threading.Event) -> list[int]:
-        code = group["code"]
         retry = []
         todo = []
         for md5, rec in records.items():
@@ -491,7 +487,7 @@ class CollectorService(FileJobsMixin):
         passed = []
 
         def failed(rec, exc):
-            if not isinstance(exc, qce.RejectedInput):
+            if not isinstance(exc, qce.RejectedInput) and not (isinstance(exc, CliError) and exc.code == "bad_param"):
                 retry.append(rec['time'])
             self._log(f"{job['phase']} 失败：{type(exc).__name__}")
             self._bump(job, 'failed')
@@ -526,7 +522,7 @@ class CollectorService(FileJobsMixin):
         def download_done(result):
             md5, rec, data = result
             self._bump(job, "downloaded")
-            self._ingest_downloaded(job, code, group, md5, rec, data, cancel, retry)
+            self._ingest_downloaded(job, group, md5, rec, data, cancel, failed)
 
         self._bounded_map(passed, download_one, min(8, len(passed)), cancel, download_done, failed)
         return retry
@@ -567,8 +563,38 @@ class CollectorService(FileJobsMixin):
         finally:
             executor.shutdown(wait=not cancel.is_set(), cancel_futures=True)
 
-    def _ingest_downloaded(self, job: dict, code: str, group: dict, md5: str, rec: dict, data: bytes,
-                           cancel: threading.Event, retry: list[int]) -> None:
+    def _save_image(self, md5, record, meta, data, cancel) -> Path | None:
+        folder = self.root / "images" / record["group_code"]
+        folder.mkdir(parents=True, exist_ok=True)
+        stream = tempfile.NamedTemporaryFile(dir=folder, suffix=".tmp", delete=False)
+        tmp = Path(stream.name)
+        try:
+            with stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            for index in range(1, 501):
+                if cancel.is_set():
+                    raise qce.Cancelled("已取消")
+                stem = md5 if index == 1 else f"{md5} ({index})"
+                target = folder / f"{stem}.{record['ext']}"
+                record["file"] = target.name
+                try:
+                    inserted = self.store.insert_image(md5, record, meta,
+                                                       publish=lambda: _publish_image(tmp, target, data))
+                    return target if inserted else None
+                except FileExistsError:
+                    continue
+            raise OSError("同名副本过多")
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError as exc:
+                self._log(f"图片暂存清理失败：{md5[:8]} · {type(exc).__name__}")
+
+    def _ingest_downloaded(self, job: dict, group: dict, md5: str, rec: dict, data: bytes,
+                           cancel: threading.Event, failed) -> None:
+        code = group["code"]
         if cancel.is_set():
             return
         actual_md5 = hashlib.md5(data).hexdigest()
@@ -591,7 +617,7 @@ class CollectorService(FileJobsMixin):
         except CliError as exc:
             if exc.code in ("unavailable", "capability_not_found"):
                 raise
-            self._bump(job, "failed")
+            failed(rec, exc)
             return
         if not _has_metadata(result, cancel) or not result.get("matched"):
             self._bump(job, "no_metadata")
@@ -600,55 +626,15 @@ class CollectorService(FileJobsMixin):
         size = meta.get("size") or [0, 0]
         width = int(rec.get("w") or (size[0] if len(size) > 0 else 0) or 0)
         height = int(rec.get("h") or (size[1] if len(size) > 1 else 0) or 0)
-        ext = "jpg" if kind == "jpg" else kind
-        group_dir = self.root / "images" / code
-        group_dir.mkdir(parents=True, exist_ok=True)
-        tmp = group_dir / f".{md5}.{secrets.token_hex(6)}.tmp"
-        try:
-            fd = os.open(str(tmp), os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600)
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(data)
-                fh.flush()
-                os.fsync(fh.fileno())
-            target = None
-            for index in range(1, 501):
-                name = f"{md5}.{ext}" if index == 1 else f"{md5} ({index}).{ext}"
-                cand = group_dir / name
-                if os.path.lexists(cand):
-                    continue
-                try:
-                    os.link(tmp, cand)
-                except FileExistsError:
-                    continue
-                except OSError:
-                    if os.path.lexists(cand):
-                        continue
-                    os.replace(tmp, cand)
-                target = cand
-                break
-            if target is None:
-                raise OSError("同名副本过多")
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
-        except OSError:
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
-            retry.append(int(rec.get("time") or 0))
-            self._bump(job, "failed")
-            return
-        filename = target.name
-        record = {
-            "group_code": code, "file": filename, "ext": ext, "size": len(data),
-            "w": width, "h": height, "time": int(rec.get("time") or 0), "sender": str(rec.get("sender") or ""),
-            "sender_qq": str(rec.get("sender_qq") or ""),
-        }
         meta["pixel_key"] = thumbs.pixel_key(data)
-        inserted = self.store.insert_image(md5, record, meta)
-        if not inserted:
+        record = dict(group_code=code, ext=kind, size=len(data), w=width, h=height,
+                      time=rec.get("time"), sender=rec.get("sender"), sender_qq=rec.get("sender_qq"))
+        try:
+            target = self._save_image(md5, record, meta, data, cancel)
+        except OSError as exc:
+            failed(rec, exc)
+            return
+        if target is None:
             self._bump(job, "duplicates")
             return
         if not thumbs.make_thumb(target, self.root / "thumbs" / f"{md5}.jpg"):
@@ -795,7 +781,7 @@ class CollectorService(FileJobsMixin):
                     raise FileNotFoundError()
                 _move_file(dst, src)
             except OSError as rollback:
-                raise CliError("plugin_error", f"{stage}补偿失败：{type(rollback).__name__}，"
+                raise CliError("plugin_error", f"提交失败：{type(primary).__name__}，{stage}补偿失败：{type(rollback).__name__}，"
                                f"请核对图库和待删箱中的图片 {md5}。") from primary
             raise
 

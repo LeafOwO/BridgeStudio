@@ -221,7 +221,7 @@ class Store:
             sql = "SELECT 1 FROM images WHERE md5=?" + ("" if include_deleted else " AND deleted_at IS NULL")
             return db.execute(sql, (md5,)).fetchone() is not None
 
-    def insert_image(self, md5: str, record: dict, meta: dict) -> bool:
+    def insert_image(self, md5: str, record: dict, meta: dict, *, publish=None) -> bool:
         now = int(time.time())
         model = str(meta.get("model") or "")
         positive = str(meta.get("positive") or "")
@@ -240,6 +240,8 @@ class Store:
                  model, positive, negative, lora_text,
                  json.dumps(meta, ensure_ascii=False), now, *_recipe_keys(meta, md5), meta.get("pixel_key")),
             )
+            if cur.rowcount == 1 and publish is not None:
+                publish()
             return cur.rowcount == 1
 
     def set_image_ingested(self, md5: str, asset_id: int) -> None:
