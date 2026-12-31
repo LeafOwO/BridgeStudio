@@ -445,17 +445,19 @@ class Store:
         return {"favorite": bool(row["favorite"]), "bookmarked": bool(row["bookmarked"])}
 
     # ---- 软删 / 待删 ----
-    def mark_deleted(self, md5: str, trash_name: str, now: int) -> bool:
+    @contextmanager
+    def change_trash(self, md5: str, name: str, *, restore: bool):
+        """先取得写锁并核对记录，文件移动成功后才提交。"""
         with self._db(True) as db:
-            cur = db.execute("UPDATE images SET deleted_at=?, trash_name=? WHERE md5=? AND deleted_at IS NULL",
-                             (int(now), trash_name, md5))
-            return cur.rowcount == 1
-
-    def mark_restored(self, md5: str) -> bool:
-        with self._db(True) as db:
-            cur = db.execute("UPDATE images SET deleted_at=NULL, trash_name=NULL WHERE md5=? AND deleted_at IS NOT NULL",
-                             (md5,))
-            return cur.rowcount == 1
+            if restore:
+                cur = db.execute("UPDATE images SET deleted_at=NULL, trash_name=NULL "
+                                 "WHERE md5=? AND deleted_at IS NOT NULL AND trash_name=?", (md5, name))
+            else:
+                cur = db.execute("UPDATE images SET deleted_at=?, trash_name=? WHERE md5=? AND deleted_at IS NULL",
+                                 (int(time.time()), name, md5))
+            if cur.rowcount != 1:
+                raise CliError("not_found", "图片记录不存在或已移走。")
+            yield
 
     def update_image_meta(self, md5: str, meta: dict) -> None:
         positive = str(meta.get("positive") or "")

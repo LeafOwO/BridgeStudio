@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import json
 import os
@@ -54,6 +55,25 @@ def _within(path: Path, base: Path) -> bool:
         return path.resolve().is_relative_to(base.resolve())
     except (OSError, ValueError):
         return False
+
+
+def _move_file(src: Path, dst: Path) -> None:
+    # 同卷改名遇到占用时保留原件，避免复制成功却无法删除源文件。
+    try:
+        src.rename(dst)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        shutil.move(src, dst)
+
+
+def _has_metadata(result: dict, cancel: threading.Event) -> bool:
+    if cancel.is_set():
+        raise qce.Cancelled("已取消")
+    flag = result.get("has_metadata")
+    if not isinstance(flag, bool):
+        raise CliError("plugin_error", "图片识别结果缺少有效的元数据标记，已停止。")
+    return flag
 
 
 def _read_bounded(path: Path, limit: int = MAX_IMAGES) -> bytes:
@@ -328,8 +348,6 @@ class CollectorService(FileJobsMixin):
         if not integration._has("asset.inspect", integration.INTAKE):
             raise CliError("unavailable", "请先启用画风档案库插件（intake）。")
         groups = [g["code"] for g in cfg["groups"] if not only_group or g["code"] == only_group]
-        names = {g["code"]: g["name"] for g in cfg["groups"]}
-        keep = drop = failed = 0
         for code in groups:
             if cancel.is_set():
                 raise qce.Cancelled("已取消")
@@ -346,31 +364,28 @@ class CollectorService(FileJobsMixin):
                     raise qce.Cancelled("已取消")
                 md5 = item["md5"]
                 path = self._image_path(code, item["file"])
-                if not path.is_file():
-                    failed += 1
-                    continue
                 try:
                     raw = _read_bounded(path)
                     result = integration.inspect_image(raw)
                 except CliError as exc:
                     if exc.code in ("unavailable", "capability_not_found"):
                         raise
-                    failed += 1
+                    self._bump(job, "failed")
                     continue
-                if result.get("has_metadata") is True:
+                if _has_metadata(result, cancel):
                     meta = self._meta_from_inspect(result)
                     meta["pixel_key"] = thumbs.pixel_key(raw)
                     self.store.update_image_meta(md5, meta)
-                    keep += 1
+                    self._bump(job, "kept")
                 else:
                     try:
                         self._move_to_trash(code, item["file"], md5)
-                    except CliError:
-                        failed += 1
-                        continue
-                    drop += 1
-            _ = names.get(code, code)
-        self._update_job(kept=keep, recheck_dropped=drop, failed=failed)
+                    except CliError as exc:
+                        self._bump(job, "failed")
+                        if exc.code != "not_found":
+                            raise
+                    else:
+                        self._bump(job, "recheck_dropped")
 
     def _run_collect(self, job: dict, cfg: dict, token: str, only_group: str | None, mode: str, days,
                      cancel: threading.Event) -> None:
@@ -525,7 +540,7 @@ class CollectorService(FileJobsMixin):
         executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="qqcollect-pool")
 
         def fill():
-            while len(pending) < max_workers * 2 and not cancel.is_set():
+            while len(pending) < max_workers and not cancel.is_set():
                 try:
                     item = next(iterator)
                 except StopIteration:
@@ -535,7 +550,7 @@ class CollectorService(FileJobsMixin):
         try:
             fill()
             while pending and not cancel.is_set():
-                done, _ = wait(list(pending), return_when=FIRST_COMPLETED)
+                done, _ = wait(pending, timeout=0.1, return_when=FIRST_COMPLETED)
                 for fut in done:
                     _, rec = pending.pop(fut)
                     if cancel.is_set():
@@ -548,17 +563,9 @@ class CollectorService(FileJobsMixin):
                         failed(rec, exc)
                     else:
                         handle(result)
-                if not cancel.is_set():
-                    fill()
-            # 取消时不再调用 handle，也不阻塞等待在途网络任务。
+                fill()
         finally:
-            cancelled = cancel.is_set()
-            if cancelled:
-                for fut in list(pending):
-                    fut.cancel()
-                executor.shutdown(wait=False, cancel_futures=True)
-            else:
-                executor.shutdown(wait=True)
+            executor.shutdown(wait=not cancel.is_set(), cancel_futures=True)
 
     def _ingest_downloaded(self, job: dict, code: str, group: dict, md5: str, rec: dict, data: bytes,
                            cancel: threading.Event) -> None:
@@ -586,7 +593,7 @@ class CollectorService(FileJobsMixin):
                 raise
             self._bump(job, "failed")
             return
-        if result.get("has_metadata") is not True or not result.get("matched"):
+        if not _has_metadata(result, cancel) or not result.get("matched"):
             self._bump(job, "no_metadata")
             return
         meta = self._meta_from_inspect(result)
@@ -742,49 +749,54 @@ class CollectorService(FileJobsMixin):
             job[key] = int(job.get(key) or 0) + 1
 
     # ---- 路径 ----
-    def _image_path(self, group_code: str, filename: str) -> Path:
+    def _image_path(self, group_code: str, filename: str, *, trash=False) -> Path:
         if not _GROUP.fullmatch(str(group_code)) or not filename or Path(filename).name != filename:
-            raise CliError("bad_param", "文件路径无效。")
-        path = self.root / "images" / group_code / filename
-        if not _within(path, self.root / "images"):
-            raise CliError("bad_param", "文件路径越界。")
-        return path
-
-    def _trash_path(self, group_code: str, filename: str) -> Path:
-        if not _GROUP.fullmatch(str(group_code)) or not filename or Path(filename).name != filename:
-            raise CliError("bad_param", "待删文件路径无效。")
-        path = self.root / "trash" / group_code / filename
-        if not _within(path, self.root / "trash"):
-            raise CliError("bad_param", "待删文件路径越界。")
+            raise CliError("bad_param", "图片路径无效。")
+        base = self.root / ("trash" if trash else "images")
+        path = base / group_code / filename
+        if not _within(path, base):
+            raise CliError("bad_param", "图片路径越界。")
         return path
 
     def _move_to_trash(self, group_code: str, file_name: str, md5: str) -> str:
         src = self._image_path(group_code, file_name)
-        if not src.is_file():
-            raise CliError("not_found", "原图文件不存在，无法移入待删箱。")
-        trash_dir = self.root / "trash" / group_code
-        trash_dir.mkdir(parents=True, exist_ok=True)
-        base, ext = os.path.splitext(file_name)
-        name = file_name
+        dst = self._image_path(group_code, file_name, trash=True)
         counter = 2
-        while (trash_dir / name).exists():
-            name = f"{base}_{counter}{ext}"
+        while os.path.lexists(dst):
+            dst = dst.with_name(f"{src.stem}_{counter}{src.suffix}")
             counter += 1
-        dst = trash_dir / name
+        self._move_image(md5, src, dst, restore=False)
+        return dst.name
+
+    def _move_image(self, md5: str, src: Path, dst: Path, *, restore: bool) -> None:
+        stage = "恢复" if restore else "删除"
+        moved = False
         try:
-            shutil.move(str(src), str(dst))
-        except OSError:
-            raise CliError("bad_param", "移动图片到待删箱失败。") from None
-        try:
-            if not self.store.mark_deleted(md5, name, int(time.time())):
-                raise CliError("not_found", "图片记录不存在或已移走。")
-        except Exception:
+            with self.store.change_trash(md5, src.name if restore else dst.name, restore=restore):
+                if not src.is_file():
+                    raise CliError("not_found", f"{stage}失败，源文件不存在。")
+                if os.path.lexists(dst):
+                    raise CliError("stale_media", f"目标文件已存在，无法{stage}。")
+                try:
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    _move_file(src, dst)
+                except OSError as exc:
+                    raise CliError("bad_param", f"{stage}时移动图片失败。") from exc
+                moved = True
+        except BaseException as primary:
+            if not moved:
+                raise
+            # 仅提交失败需要回移，保留冲突时的两份文件。
             try:
-                shutil.move(str(dst), str(src))
-            except OSError:
-                pass
+                if os.path.lexists(src):
+                    raise FileExistsError()
+                if not dst.is_file():
+                    raise FileNotFoundError()
+                _move_file(dst, src)
+            except OSError as rollback:
+                raise CliError("plugin_error", f"{stage}补偿失败：{type(rollback).__name__}，"
+                               f"请核对图库和待删箱中的图片 {md5}。") from primary
             raise
-        return name
 
     # ---- 图库查询 ----
     def _format_item(self, item: dict, names: dict[str, str]) -> dict:
@@ -927,33 +939,11 @@ class CollectorService(FileJobsMixin):
         if not _is_md5(md5):
             raise CliError("bad_param", "图片标识无效。")
         item = self.store.image(md5, include_deleted=True)
-        if not item or item.get("deleted_at") is None or not item.get("trash_name"):
+        if not self._visible_item(item) or item.get("deleted_at") is None or not item.get("trash_name"):
             raise CliError("not_found", "待删记录不存在。")
-        if not self._visible_item(item):
-            raise CliError("not_found", "待删记录不存在。")
-        trash_name = item["trash_name"]
-        if Path(trash_name).name != trash_name:
-            raise CliError("bad_param", "待删文件名无效。")
-        src = self._trash_path(item["group_code"], trash_name)
+        src = self._image_path(item["group_code"], item["trash_name"], trash=True)
         dst = self._image_path(item["group_code"], item["file"])
-        if not src.is_file():
-            raise CliError("not_found", "待删文件不存在。")
-        if dst.exists():
-            raise CliError("stale_media", "目标图片已存在，无法恢复。")
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            shutil.move(str(src), str(dst))
-        except OSError:
-            raise CliError("bad_param", "恢复文件失败。") from None
-        try:
-            if not self.store.mark_restored(md5):
-                raise CliError("not_found", "待删记录不存在。")
-        except Exception:
-            try:
-                shutil.move(str(dst), str(src))
-            except OSError:
-                pass
-            raise
+        self._move_image(md5, src, dst, restore=True)
         return {"md5": md5, "restored": True}
 
     # ---- 外部只读代理 ----

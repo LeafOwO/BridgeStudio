@@ -229,7 +229,6 @@ class MockHttp:
         self.cap_rule = None
         self.delay = 0.0
         self.image_delay = 0.0
-        self.prefix_delay = 0.0
         self.auth_fail = False
         self.incomplete = False
         self.qce_calls = []
@@ -340,10 +339,7 @@ class MockHttp:
                     return
                 rng = self.headers.get("Range")
                 state.image_requests.append({"path": path, "range": rng})
-                if rng and rng.startswith("bytes="):
-                    if state.prefix_delay:
-                        time.sleep(state.prefix_delay)
-                elif state.image_delay:
+                if not rng and state.image_delay:
                     time.sleep(state.image_delay)
                 if rng and rng.startswith("bytes="):
                     spec = rng[6:]
@@ -832,7 +828,8 @@ class ActionTests(Isolated):
                                                  time=i, sender_qq=sender), meta)
         add(1); add(2); add(3, weight=.4, key=two); add(4, 'BA'); add(5, 'ABA')
         add(6, sender='99999'); add(7, group='11111'); add(8); add(9, ''); add(10, '')
-        store.mark_deleted('%032x' % 8, 'trash', 1)
+        with store.change_trash('%032x' % 8, 'trash', restore=False):
+            pass
         rows = self.invoke('recipes', query={'group': GROUP})
         self.assertEqual(len(rows), 5)
         r = rows[0]
@@ -899,12 +896,16 @@ class ActionTests(Isolated):
         self.assertEqual(caught.exception.code, "not_found")
 
     def test_delete_trash_restore_and_recheck(self):
-        md5, _ = self.seed_collected()
+        md5, png = self.seed_collected()
+        image = self.root / "images" / GROUP / (md5 + ".png")
         self.invoke("delete", {"md5": md5})
         self.assertEqual(self.invoke("items", query={})["total"], 0)
-        self.assertFalse((self.root / "images" / GROUP / (md5 + ".png")).exists())
-        trash_file = self.root / "trash" / GROUP / (md5 + ".png")
-        self.assertTrue(trash_file.is_file())
+        trash_file = self.root / "trash" / GROUP / image.name
+        with patch.object(os, "rename", side_effect=PermissionError("busy")):
+            with self.assertRaises(CliError):
+                self.invoke("restore", {"md5": md5})
+        self.assertFalse(image.exists())
+        self.assertEqual(trash_file.read_bytes(), png)
         trash = self.invoke("trash", query={})["items"]
         self.assertEqual(len(trash), 1)
         self.assertEqual(trash[0]["md5"], md5)
@@ -913,17 +914,18 @@ class ActionTests(Isolated):
         self.assertEqual(caught.exception.code, "not_found")
         self.invoke("restore", {"md5": md5})
         self.assertEqual(self.invoke("items", query={})["total"], 1)
-        self.assertTrue((self.root / "images" / GROUP / (md5 + ".png")).is_file())
+        self.assertEqual(image.read_bytes(), png)
+        self.assertFalse(trash_file.exists())
         with self.assertRaises(CliError) as caught:
             self.invoke("restore", {"md5": md5})
         self.assertEqual(caught.exception.code, "not_found")
         # 删除失败回滚：文件缺失不写库
-        (self.root / "images" / GROUP / (md5 + ".png")).unlink()
+        image.unlink()
         with self.assertRaises(CliError):
             self.invoke("delete", {"md5": md5})
         self.assertEqual(self.invoke("items", query={})["total"], 1)
         # 恢复文件后重查：mock 判定无元数据 -> 移入待删
-        (self.root / "images" / GROUP / (md5 + ".png")).write_bytes(self.http.images["/img/cat.png"])
+        image.write_bytes(png)
         self.caps.image_results[md5] = NO_META
         self.invoke("start", {"mode": "recheck"})
         job = self.wait_job()
@@ -1525,36 +1527,42 @@ class RegressionTests(Isolated):
             data = base + bytes([i])
             md5 = hashlib.md5(data).hexdigest()
             origin = "/img/q%d.png" % i
-            self.http.images[origin] = data
             msgs.append(message("q%d" % i, now - 2000 + i, [pic_element(md5, len(data), origin=origin)]))
         self.http.messages[GROUP] = msgs
-        self.http.prefix_delay = 0.4
         self.config()
-        self.invoke("start", {"mode": "days", "days": 0.1})
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
-            job = self.invoke("status")["job"]
-            if job.get("phase", "").startswith("前缀筛查") and self.http.image_requests:
-                break
-            time.sleep(0.02)
-        self.assertTrue(self.http.image_requests, "prefix phase did not start")
-        self.invoke("cancel")
-        started = time.monotonic()
-        job = self.wait_job()
-        elapsed = time.monotonic() - started
-        self.assertEqual(job["state"], "cancelled", job)
-        self.assertLess(elapsed, 1.0, "cancel waited for queued work")
-        time.sleep(0.7)
-        self.assertLessEqual(len(self.http.image_requests), 14)
+        blocked, release = threading.Event(), threading.Event()
+        service = sys.modules["agentbridge_plugin_qqcollect.qqcollect_core.service"]
+        wait = service.wait
+        requests = []
+
+        def waiting(*args, **kwargs):
+            blocked.set()
+            return wait(*args, **kwargs)
+
+        def slow_prefix(*args, **kwargs):
+            requests.append(True)
+            release.wait(4)
+            return b""
+
+        with patch.object(self.qce, "fetch_prefix", slow_prefix), patch.object(service, "wait", waiting):
+            try:
+                self.invoke("start", {"mode": "days", "days": 0.1})
+                self.assertTrue(blocked.wait(3))
+                self.invoke("cancel")
+                self.assertEqual(self.wait_job(timeout=1)["state"], "cancelled")
+            finally:
+                release.set()
+        self.assertLessEqual(len(requests), 12)
 
     def test_delete_db_failure_rollback_and_recollect_skips_trash(self):
         md5, png = self.seed_collected()
         store_mod = sys.modules["agentbridge_plugin_qqcollect.qqcollect_core.store"]
         path = self.root / "images" / GROUP / (md5 + ".png")
-        with patch.object(store_mod.Store, "mark_deleted", side_effect=CliError("bad_param", "db fail")):
+        with patch.object(store_mod.Store, "change_trash", side_effect=CliError("bad_param", "db fail")), \
+                patch.object(os, "rename", side_effect=AssertionError("登记失败前不应移动文件")):
             with self.assertRaises(CliError):
                 self.invoke("delete", {"md5": md5})
-        self.assertTrue(path.is_file())
+        self.assertEqual(path.read_bytes(), png)
         self.assertEqual(self.invoke("items", query={})["total"], 1)
         self.invoke("delete", {"md5": md5})
         self.assertEqual(self.invoke("status")["counts"]["images"], 0)
@@ -1564,6 +1572,76 @@ class RegressionTests(Isolated):
         self.assertGreaterEqual(job["duplicates"], 1)
         self.assertEqual(self.invoke("status")["counts"]["images"], 0)
         self.assertFalse(path.exists())
+
+    def test_collect_does_not_commit_incomplete_or_cancelled_inspection(self):
+        png = png_bytes(api_graph(), ui_workflow())
+        md5 = self.seed_image(png)
+        now = int(time.time() * 1000)
+        self.http.messages[GROUP] = [message("a", now - 1000, [pic_element(md5, len(png), origin="/img/cat.png")])]
+        self.caps.image_results[md5] = {}
+        self.assertEqual(self.run_simple_collect()["state"], "error")
+        self.assertFalse(self.invoke("status")["groups"][0]["last_ms"])
+
+        def cancel_inspection(raw):
+            self.invoke("cancel")
+            return IMAGE_META
+
+        integration = sys.modules["agentbridge_plugin_qqcollect.qqcollect_core.integration"]
+        with patch.object(integration, "inspect_image", cancel_inspection):
+            self.assertEqual(self.run_simple_collect()["state"], "cancelled")
+        self.assertEqual(self.invoke("status")["counts"]["images"], 0)
+        self.assertFalse((self.root / "images" / GROUP / (md5 + ".png")).exists())
+        self.caps.image_results.clear()
+        self.assertEqual(self.run_simple_collect()["kept"], 1)
+
+    def test_recheck_requires_explicit_result_and_stops_after_cancel(self):
+        md5, png = self.seed_collected()
+        image = self.root / "images" / GROUP / (md5 + ".png")
+        self.caps.image_results[md5] = {}
+        self.invoke("start", {"mode": "recheck"})
+        self.assertEqual(self.wait_job()["state"], "error")
+        self.assertEqual(image.read_bytes(), png)
+
+        def cancel_inspection(raw):
+            self.invoke("cancel")
+            return NO_META
+
+        integration = sys.modules["agentbridge_plugin_qqcollect.qqcollect_core.integration"]
+        with patch.object(integration, "inspect_image", cancel_inspection):
+            self.invoke("start", {"mode": "recheck"})
+            self.assertEqual(self.wait_job()["state"], "cancelled")
+        self.assertEqual(image.read_bytes(), png)
+        self.assertEqual(self.invoke("status")["counts"]["trash"], 0)
+
+    def test_trash_commit_failure_and_conflicting_recovery(self):
+        import sqlite3
+        from agentbridge import sqlite_util
+
+        md5, png = self.seed_collected()
+        image = self.root / "images" / GROUP / (md5 + ".png")
+        trash = self.root / "trash" / GROUP / image.name
+        transaction = sqlite_util.immediate_tx
+
+        @contextmanager
+        def fail_commit(db):
+            with transaction(db):
+                yield db
+                if image.exists():
+                    trash.write_bytes(b"other")
+                raise sqlite3.OperationalError("commit")
+
+        with patch.object(sqlite_util, "immediate_tx", fail_commit):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.invoke("delete", {"md5": md5})
+        self.assertEqual(image.read_bytes(), png)
+        self.invoke("delete", {"md5": md5})
+        with patch.object(sqlite_util, "immediate_tx", fail_commit):
+            with self.assertRaises(CliError) as caught:
+                self.invoke("restore", {"md5": md5})
+        self.assertIn("恢复补偿失败", caught.exception.message)
+        self.assertIsInstance(caught.exception.__cause__, sqlite3.OperationalError)
+        self.assertEqual((image.read_bytes(), trash.read_bytes()), (png, b"other"))
+        self.assertEqual(self.invoke("status")["counts"]["trash"], 1)
 
     def test_seen_prune_and_qce_limits(self):
         store_mod = sys.modules["agentbridge_plugin_qqcollect.qqcollect_core.store"]
