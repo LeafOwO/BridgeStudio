@@ -455,7 +455,15 @@ def _with_lora_status(result, references) -> dict:
 
 def _api_scan(query, body) -> dict:
     meta = api.scan(body, token=_q(query, "t"))
-    references = availability.active_lora_names(meta) if meta.get("ok") else {}
+    if not meta.get("ok"):
+        return meta
+    if isinstance(body, dict) and body.get("gallery") is True:
+        from agentbridge.media_meta import split_gallery_loras
+        meta["loras"] = availability._active_loras(meta)
+        split_gallery_loras(meta)
+        references = availability.active_lora_names({"all_loras": meta["loras"]})
+    else:
+        references = availability.active_lora_names(meta)
     return _with_lora_status(meta, references)
 
 

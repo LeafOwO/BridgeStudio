@@ -28,6 +28,7 @@ async function workflowDestination(data){
       await flush();
       if(!modal.open||!target.isConnected||page!==S.p||mode!==S.mode||S.task)throw Error('页面已切换，请重新发送');
       workflowLink.send(document,open?{workflow,open:true}:{...data,workflow}, {page:S.p.id,mode:S.mode});
+      modal.close();
     }finally{button.disabled=target.disabled=false;}
   };
   const next=btn(data.file?(data.reference?'选择参考图输入':'打开工作流反查'):data.items||data.archive?'选择画风管理器':'预览回填',()=>send(next),'primary');
@@ -117,7 +118,7 @@ async function receiveWorkflow(){
   if(!workflowEnabled())return;
   const cursor=workflowLink.cursor(document);
   if(cursor?.workflow)S.consoleTarget=cursor.workflow;
-  if(cursor?.page){
+  if(cursor?.page&&(cursor.page!==S.p.id||cursor.mode!==S.mode)){
     const series=S.doc.series.find(s=>s.pages.some(p=>p.id===cursor.page));
     if(series){
       S.mode=cursor.mode==='构图'&&!S.pre.available?'写词':cursor.mode;

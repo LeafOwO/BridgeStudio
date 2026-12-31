@@ -432,8 +432,9 @@ class GalleryMetadataTests(unittest.TestCase):
                          (jpeg(exif(b'UNICODE\0' + PARAMS.encode('utf-16-be'))), '.jpeg')):
             result = self.inspect(raw, ext)
             self.assertEqual((result['source'], result['positive'], result['negative'], result['model']),
-                             ('a1111', '云海 <lora:ink:0.7>\n远山', 'fog\nblur', 'paper'))
-            self.assertEqual(intake_parse(raw)['positive'], result['positive'])
+                             ('a1111', '云海\n远山', 'fog\nblur', 'paper'))
+            self.assertEqual(result['loras'], [dict(name='ink', model_weight=.7, clip_weight=.7, origin='tag')])
+            self.assertEqual(intake_parse(raw)['positive'], '云海 <lora:ink:0.7>\n远山')
             self.assertEqual(result['settings'], dict(seed=str(SEED), steps=24, cfg=5.5, sampler_name='Euler a',
                                                       scheduler='normal', denoise=.75, width=640, height=384))
         for value in ('Daily walk\nSteps: 8000', 'Daily walk\nSteps: 8, Model: watch, Size: 30x20',
@@ -455,10 +456,32 @@ class GalleryMetadataTests(unittest.TestCase):
         self.assertEqual(parsed['settings']['hires_steps'], 12)
         self.assertEqual(parsed['settings']['batch_size'], 4)
         self.assertEqual(parsed['loras'], [{'name': 'ink', 'model_weight': 0.7, 'clip_weight': 0.35}])
-        # 常规图库投影保持旧字段集合，不把详情塞进缓存
         public = media.inspect_media(path)
         self.assertNotIn('vae', public)
-        self.assertNotIn('loras', public)
+        self.assertEqual(public['loras'][0]['clip_weight'], .35)
+        self.assertEqual(public['positive'], '云海\n远山')
+        self.assertIn('<lora:ink:0.7:0.35>', parsed['positive'])
+
+    def test_stack_and_inline_tags_leave_literal_layout_intact(self):
+        source = graph()
+        layout = '{"summary": {"caption":"a  b <lora:literal:1>"}}'
+        source['3']['inputs']['text'] = '<LoRA:ink.safetensors:.7>\n<lora:pen:-.7:0>\n' + layout
+        source['4']['inputs']['text'] = 'dust, <lyco:test:0.4>, noise'
+        parsed = self.inspect(png(tag('prompt', source)))
+        self.assertEqual((parsed['positive'], parsed['negative']), (layout, 'dust, noise'))
+        self.assertEqual([(x['name'], x['model_weight'], x['clip_weight']) for x in parsed['loras']],
+                         [('ink', .8, 0), ('pen', -.7, 0), ('test', .4, .4)])
+
+    def test_linked_and_indexed_lora_nodes_follow_selected_model(self):
+        source = graph()
+        source['2'] = node('Apply LoRA Stack', model=['1', 0], lora_stack=['8', 0])
+        source['8'] = node('easy loraStack', lora_1_name='first', lora_1_strength=.8, mode='simple',
+                           optional_lora_stack=['9', 0])
+        source['9'] = node('LoadLoraModel', **{'loras.0.lora_name':'sub/flat', 'loras.0.strength':-.5,
+                                               'loras.1.lora_name':'off', 'loras.1.enabled':False})
+        source['10'] = node('LoraLoader', lora_name='unused')
+        parsed = self.inspect(png(tag('prompt', source)))
+        self.assertEqual([(x['name'], x['model_weight']) for x in parsed['loras']], [('flat', -.5), ('first', .8)])
 
     def test_jpeg_and_webp_header_size_only_for_identified_media(self):
         text = b'ASCII\0\0\0lake\nSteps: 21, Seed: 0'

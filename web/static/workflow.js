@@ -689,11 +689,16 @@ function refreshLoraForVariant(d){
 }
 
 const loraInfo = new Map();
-function loraCover(it) {
+function loraPreviewUrl(it) {
   let path = String(it?.preview || '');
   if (path.includes('?')) path = new URLSearchParams(path.split('?')[1]).get('path') || '';
-  if (!path || /^(?:[a-z]+:|[\\/])/i.test(path)) return '<span class="lm-cover"><svg class="ico" aria-hidden="true"><use href="#bi-lora"/></svg></span>';
-  return '<img loading="lazy" class="lm-cover" alt="LoRA" src="/api/lora-preview?path='+encodeURIComponent(path)+'">';
+  if (!path || /^(?:[a-z]+:|[\\/])/i.test(path)) return '';
+  return '/api/lora-preview?path=' + encodeURIComponent(path);
+}
+function loraCover(it) {
+  const url = loraPreviewUrl(it);
+  if (!url) return '<span class="lm-cover"><svg class="ico" aria-hidden="true"><use href="#bi-lora"/></svg></span>';
+  return '<img loading="lazy" class="lm-cover" alt="LoRA" src="'+url+'">';
 }
 function renderLoraEditor(){
   const st = state.loraStack || [];

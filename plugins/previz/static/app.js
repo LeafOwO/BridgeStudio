@@ -1742,6 +1742,7 @@
       });
     }
     populateStaticSelects();
+    if (window.parent !== window) document.body.classList.add('embedded');
     renderModules();
     renderPosePreviewViews();
     engine.loadScenePreset('human_scale');

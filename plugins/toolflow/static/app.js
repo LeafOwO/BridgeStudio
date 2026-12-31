@@ -330,14 +330,16 @@
         document.querySelectorAll(".tabs button").forEach((x) => x.classList.remove("active"));
         document.querySelectorAll(".tab").forEach((x) => x.classList.remove("active"));
         b.classList.add("active");
-        const adapt = b.dataset.tab === 'adapt';
-        $('refresh').hidden = adapt;
-        $('status').hidden = adapt;
-        if (adapt) {
+        const tab = b.dataset.tab;
+        $('refresh').hidden = $('status').hidden = tab !== 'maint';
+        $('tab-' + tab).classList.add('active');
+        if (tab === 'previz') {
+          const frame = $('tab-previz').querySelector('iframe');
+          if (!frame.hasAttribute('src')) frame.src = '/plugin/previz/';
+        } else if (tab === 'adapt') {
           window.ToolflowAdapter.activate(state.refreshAdapter);
           state.refreshAdapter = false;
         } else if (!state.detail) maintain(() => catalog($('ac-select').value));
-        $("tab-" + b.dataset.tab).classList.add("active");
       };
     });
   }
@@ -401,6 +403,10 @@
       badge.hidden = false;
     }
     if (state.localAdmin) {
+      window.resumeWorkflow = () => {
+        const workflow = window.ToolflowCreative.requested();
+        if (workflow) window.ToolflowAdapter.open(workflow);
+      };
       const target = pendingRequest?.workflow || window.ToolflowCreative.requested();
       if (target) window.ToolflowAdapter.open(target);
       else $('adapt-tab').click();

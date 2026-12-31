@@ -71,7 +71,7 @@
             fresh.mtime!==item.mtime || fresh.size!==item.size) throw new Error('来源或图片已变化，请刷新。');
       }
       const body = local(item) ? {temporary:true, name:item.name, data_b64:await file64(item.file)} : {path:item.relative};
-      const meta = await post('/api/intake/scan', body);
+      const meta = await post('/api/intake/scan', {...body, gallery:true});
       if (request !== generation || !visible()) return;
       const settings = {...meta.sampler};
       if (settings.seed_text!=null) settings.seed = settings.seed_text;

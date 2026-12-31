@@ -2,13 +2,13 @@
 (function(){
   'use strict';
   let ticket='', snapshot='', generation=-1;
-  const frame=document.getElementById('panelFrame');
-  // Both plugins share one frame. Keep the return draft in this tab, outside its documents.
+  const activeFrame=()=>document.getElementById('panelFrame');
+  // A replaced workflow document needs a snapshot. A parked one still owns its live draft.
   const drafts=new Map();
   let transfer=null, cursor=null;
   function active(doc){
     const bus=window.agentBridgePanels;
-    if(!doc||!bus?.localAdmin?.()||doc!==frame?.contentDocument)return '';
+    if(!doc||!bus?.localAdmin?.()||doc!==activeFrame()?.contentDocument)return '';
     const id=bus.current();
     if(!['toolflow','creative_studio'].includes(id)||doc.location.pathname!=='/plugin/'+id+'/')return '';
     return id;
@@ -20,12 +20,13 @@
       const other=source==='toolflow'?'creative_studio':'toolflow';
       return window.agentBridgePanels.list().some(panel=>panel.id===other);
     },
-    beforeOpen(dest){
+    beforeOpen(dest,retained){
       transfer=null;
+      const frame=activeFrame();
       if(dest!=='creative_studio'||active(frame?.contentDocument)!=='toolflow')return;
       const saved=frame.contentWindow.ToolflowCreative?.snapshot?.();
       if(!saved)return;
-      drafts.set(saved.workflow,structuredClone(saved.draft));
+      if(!retained)drafts.set(saved.workflow,structuredClone(saved.draft));
       cursor={...cursor,workflow:saved.workflow};
     },
     send(doc,data,draft){
@@ -60,20 +61,20 @@
   let pending='';
   function deliver(){
     if(!pending||window.agentBridgePanels?.current()!=='creative_studio')return;
-    frame.contentWindow.postMessage({type:'creative.mode',mode:pending},location.origin);pending='';
+    activeFrame().contentWindow.postMessage({type:'creative.mode',mode:pending},location.origin);pending='';
   }
   window.BridgeWorkshop={workflow,open(mode){
-    const ready=frame?.dataset.panelUrl==='/plugin/creative_studio/';
     pending=mode;
     if(!window.agentBridgePanels?.open('creative_studio')){pending='';return false;}
-    if(ready)deliver();
+    if(activeFrame()?.contentWindow.resumeWorkflow)deliver();
     return true;
   }};
   window.addEventListener('message',e=>{
-    if(e.origin===location.origin&&e.source===frame?.contentWindow&&e.data?.type==='creative.ready')deliver();
+    if(e.origin===location.origin&&e.source===activeFrame()?.contentWindow&&e.data?.type==='creative.ready')deliver();
   });
   window.addEventListener('message',async event=>{
     const bus=window.agentBridgePanels, m=event.data;
+    const frame=activeFrame();
     if(!frame || !bus || bus.current()!=='creative_studio' || event.origin!==location.origin ||
        event.source!==frame.contentWindow || frame.contentWindow.location.pathname!=='/plugin/creative_studio/' ||
        m?.type!=='bridge.request' || !['creative.inspect','creative.fill','creative.choose','creative.lora','creative.current','creative.jobs'].includes(m.action)) return;

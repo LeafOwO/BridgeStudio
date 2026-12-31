@@ -8,9 +8,11 @@ import os
 import sqlite3
 import threading
 import time
+from collections import Counter
 from contextlib import closing, contextmanager
 from datetime import date
 from functools import lru_cache
+from pathlib import Path
 from urllib.parse import urlencode
 
 from agentbridge import MAX_PROMPT_CHARS, config, pathsafe, plugins, sqlite_util
@@ -19,7 +21,7 @@ from agentbridge.services import gallery
 from . import folders, metadata
 from .web_api import output_scope
 
-PARSER_VERSION = 10
+PARSER_VERSION = 11
 
 def _json_object(raw, fallback):
     if not raw:
@@ -110,6 +112,9 @@ def annotations(query=None):
 
 
 _SHELF_SCHEMA = (
+    '''CREATE TABLE IF NOT EXISTS tones (
+        scope TEXT, relative TEXT, version TEXT, tone TEXT NOT NULL,
+        PRIMARY KEY(scope, relative))''',
     '''CREATE TABLE IF NOT EXISTS media (
         scope TEXT, relative TEXT, version TEXT, parser INTEGER, auto TEXT,
         manual TEXT, PRIMARY KEY(scope, relative, version))''',
@@ -133,7 +138,7 @@ def database(home=None):
     path = folders._database_path(home or folders._home(), 'shelf.sqlite3')
     with closing(sqlite_util.connect(path, timeout=10.0, create_parent=False)) as db:
         db.row_factory = sqlite3.Row
-        _ensure_schema(db, path, 'gallery.shelf.v1', _SHELF_SCHEMA)
+        _ensure_schema(db, path, 'gallery.shelf.v2', _SHELF_SCHEMA)
         yield db
 
 
@@ -192,7 +197,7 @@ def _parse(path, version, previous):
             raise CliError('version_conflict', '读取期间文件已被替换，请刷新。')
 
     try:
-        auto = (_json_metadata(path, check_handle) if path.suffix.lower() == '.json'
+        auto = (metadata.split_gallery_loras(_json_metadata(path, check_handle)) if path.suffix.lower() == '.json'
                 else metadata.inspect_media(path, verify=check_handle))
     except metadata.PromptTooLong as exc:
         auto = dict(metadata._result(), warning=str(exc))
@@ -205,7 +210,7 @@ def _parse(path, version, previous):
         auto = {'positive': '', 'negative': '', 'settings': {}, 'source': ''}
     folders._file(path, version)
     if not auto.get('source') and not auto.get('warning') and previous:
-        return _json_object(previous, {})
+        return metadata.split_gallery_loras(_json_object(previous, {}))
     return auto
 
 
@@ -218,8 +223,8 @@ def _check_index(db, snapshot):
         raise CliError('stale', '图库已变化，请重新加载')
 
 
-def _cache_metadata(db, parsed, *, snapshot=None):
-    if not parsed:
+def _cache_metadata(db, parsed, *, snapshot=None, tones=()):
+    if not parsed and not tones:
         return
     records = ((*key, PARSER_VERSION, json.dumps(auto, ensure_ascii=False)) for key, auto in parsed)
     with sqlite_util.immediate_tx(db):
@@ -228,6 +233,8 @@ def _cache_metadata(db, parsed, *, snapshot=None):
         db.executemany('''INSERT INTO media(scope,relative,version,parser,auto) VALUES (?,?,?,?,?)
             ON CONFLICT(scope,relative,version) DO UPDATE SET parser=excluded.parser,auto=excluded.auto''',
             records)
+        if tones:
+            db.executemany('INSERT OR REPLACE INTO tones(scope,relative,version,tone) VALUES (?,?,?,?)', tones)
 
 
 @lru_cache(maxsize=512)
@@ -348,6 +355,7 @@ def _decorate(row, default, favorite, marks, auto, manual, *, full=False):
 
 # Cache identity includes the file generation. A manual-only row is not parsed.
 _PENDING = "(m.parser IS NOT :parser OR m.auto IS NULL OR m.auto = '')"
+_TONE_PENDING = f'({_PENDING} OR t.tone IS NULL)'
 _ORDER = ' ORDER BY i.mtime DESC, i.scope, i.relative'
 _SORTS = {
     'recent': _ORDER,
@@ -367,38 +375,44 @@ def _enrich(db, candidates, args, sources):
     try:
         # Prioritize a requested later page, then spend the remaining budget
         # outside the viewport. Never retain a catalog cursor across filesystem IO.
-        keys = 'SELECT i.scope, i.relative, i.version, m.auto '
+        pending = _TONE_PENDING if args['tone'] else _PENDING
+        keys = f'SELECT i.scope, i.relative, i.version, m.auto, {_PENDING} AS parse '
+        if args['tone']:
+            keys += ', t.tone '
         wanted = {}
         if args['offset'] and not args['term']:
-            visible = keys + ', ' + _PENDING + ' AS pending ' + candidates + _SORTS[args['sort']] + _PAGE
+            visible = keys + ', ' + pending + ' AS pending ' + candidates + _SORTS[args['sort']] + _PAGE
             for row in db.execute(visible, args):
                 if row['pending']:
-                    wanted[row[:3]] = row['auto']
+                    wanted[row[:3]] = row
                     if len(wanted) == 64:
                         break
         if len(wanted) < 64:
-            sql = keys + candidates + ' AND ' + _PENDING + _ORDER + ' LIMIT 64'
+            sql = keys + candidates + ' AND ' + pending + _ORDER + ' LIMIT 64'
             for row in db.execute(sql, args):
-                wanted[row[:3]] = row['auto']
+                wanted[row[:3]] = row
                 if len(wanted) == 64:
                     break
         deadline = time.monotonic() + 0.65
-        parsed = []
-        for key, previous in wanted.items():
+        parsed, tones = [], []
+        for key, row in wanted.items():
             if time.monotonic() >= deadline:
                 break
             _check_index(db, args['snapshot'])
             try:
                 scope, relative, version = key
                 _, path, _ = folders._source_file(sources[scope], relative, version, metadata=True)
-                auto = _parse(path, version, previous)
-                if auto is not None:
-                    parsed.append((key, auto))
+                if row['parse']:
+                    auto = _parse(path, version, row['auto'])
+                    if auto is not None:
+                        parsed.append((key, auto))
+                if args['tone'] and row['tone'] is None:
+                    tones.append((*key, _image_tone(path, version)))
             except (CliError, OSError, ValueError, UnicodeError):
                 # The join still counts this generation as pending. Never substitute
                 # a different generation or discard an unrelated page on IO failure.
                 continue
-        _cache_metadata(db, parsed, snapshot=args['snapshot'])
+        _cache_metadata(db, parsed, snapshot=args['snapshot'], tones=tones)
     finally:
         _INDEX.release()
 
@@ -407,6 +421,8 @@ def _read_page(db, candidates, args, star, marks, family, meta_only):
     # The total includes only visible rows. Pending includes candidates whose
     # metadata (and thus search match) isn't yet known, even outside the page.
     visible = []
+    if args['tone']:
+        visible.append('t.tone=:tone')
     if args.get('lora') or args.get('members'):
         def has_lora(raw):
             names = [str(item.get('name', '')).casefold() for item in _json_object(raw, {}).get('loras', [])
@@ -426,7 +442,8 @@ def _read_page(db, candidates, args, star, marks, family, meta_only):
     term = args['term']
     condition = ' AND '.join(visible)
     total = 'COUNT(*)' if term or not condition else f'COUNT(CASE WHEN {condition} THEN 1 END)'
-    count, pending = db.execute(f'SELECT {total}, COUNT(CASE WHEN {_PENDING} THEN 1 END) ' +
+    missing = _TONE_PENDING if args['tone'] else _PENDING
+    count, pending = db.execute(f'SELECT {total}, COUNT(CASE WHEN {missing} THEN 1 END) ' +
                                 candidates, args).fetchone()
     if condition:
         candidates += ' AND ' + condition
@@ -444,6 +461,7 @@ def _read_page(db, candidates, args, star, marks, family, meta_only):
             if not any(term in value.casefold() for value in (
                     row['relative'], note.get('note', ''), *note.get('tags', ()),
                     auto.get('positive', ''), auto.get('negative', ''),
+                    *(item['name'] for item in auto.get('loras', [])),
                     manual.get('positive', ''), manual.get('negative', ''))):
                 continue
             count += 1
@@ -498,6 +516,8 @@ def listing(q):
     folder = text(q.get('folder', ''), 2048)
     dates = _date_filter(q)
     family = q.get('family', '')
+    tone = q.get('tone', '')
+    require(tone in ('', 'gray', 'black', 'white', *_HUES))
     require(family in ('', 'NAI', 'NAI 4.5', 'NAI 5', 'Anima', 'MOSS', 'K2'))
     meta_only = q.get('meta') == '1'
     limit = number(q.get('limit', '48'), 1, 200)
@@ -523,15 +543,19 @@ def listing(q):
         marks, enabled = annotations() if term or tag else ({}, False)
         default = next(src for src in sources.values() if src.default)
         favorites = gallery.load_fav() if not scope or scope == default.scope else set()
-        args = dict(snapshot=snapshot_id, scope=scope, kind=kind, file=exact, parser=PARSER_VERSION,
+        args = dict(snapshot=snapshot_id, scope=scope, kind=kind, tone=tone, file=exact, parser=PARSER_VERSION,
                     offset=offset, limit=limit, term=term, default_scope=default.scope,
                     lora=text(q.get('lora', ''), 512).casefold(), members=members)
         db.execute('ATTACH DATABASE ? AS catalog', (str(index),))
         db.create_function('output_star', 1, lambda rel: bool(favorites) and str(default.root / rel) in favorites)
         star = '''CASE WHEN i.scope=:default_scope THEN output_star(i.relative)
                   ELSE EXISTS(SELECT 1 FROM stars s WHERE s.scope=i.scope AND s.relative=i.relative) END'''
-        candidates = '''FROM catalog.media_index i LEFT JOIN media m USING(scope,relative,version)
-                        WHERE i.snapshot_id=:snapshot'''
+        candidates = 'FROM catalog.media_index i LEFT JOIN media m USING(scope,relative,version)'
+        if tone:
+            candidates += ' LEFT JOIN tones t USING(scope,relative,version)'
+        candidates += ' WHERE i.snapshot_id=:snapshot'
+        if tone:
+            candidates += " AND i.kind='image'"
         if dates:
             args['date_from'], args['date_to'] = dates
             # Match the calendar's local civil days, including daylight saving changes.
@@ -553,7 +577,7 @@ def listing(q):
                 folder_media_count += media_count
                 if child:
                     children.append(dict(name=child, count=count))
-            if not (dates or term or tag or favorite_only or family or meta_only or kind):
+            if not (dates or term or tag or favorite_only or family or meta_only or kind or tone):
                 candidates += f" AND instr({tail},'/')=0"
         if kind:
             candidates += ' AND i.kind=:kind'
@@ -711,21 +735,58 @@ def batch(body):
     return dict(results=results, success=count, failed=len(results) - count)
 
 
-def _make_webp(path, version):
+def _small_image(path, version, edge):
     from PIL import Image, ImageOps
-    # Register the encoder without importing every other Pillow format on first use.
-    from PIL import WebPImagePlugin  # noqa: F401
     try:
         with path.open('rb') as fh:
             require(folders.version_for(os.fstat(fh.fileno())) == version, '文件已更新，请刷新。')
             with Image.open(fh) as im:
                 require(im.width * im.height <= 48000000, '图片过大，请查看原图。')
-                im.thumbnail((420, 420))
-                out = io.BytesIO()
-                ImageOps.exif_transpose(im).convert('RGBA').save(out, format='WEBP', quality=82)
-                return out.getvalue()
+                im.thumbnail((edge, edge))
+                return ImageOps.exif_transpose(im).convert('RGBA')
     except (OSError, Image.DecompressionBombError, ValueError):
         raise CliError('image_missing', '无法解码这张图片。') from None
+
+
+_HUES = {'red': 15, 'orange': 45, 'yellow': 70, 'green': 165, 'cyan': 195,
+         'blue': 255, 'purple': 295, 'pink': 345}
+
+
+def _image_tone(path, version):
+    # Only a tone query decodes pixels. Bucket by coverage so complementary colors don't average to gray.
+    import colorsys
+    try:
+        with _THUMBS:
+            sample = _small_image(path, version, 32)
+    except CliError as exc:
+        if exc.code not in ('image_missing', 'bad_param'):
+            raise
+        folders._file(path, version)
+        return ''  # Unsupported or oversized image, not an outstanding indexing job.
+    folders._file(path, version)
+    counts = Counter()
+    for count, (red, green, blue, alpha) in sample.getcolors(1024):
+        if not alpha:
+            continue
+        hue, saturation, brightness = colorsys.rgb_to_hsv(red, green, blue)
+        if brightness < 40:
+            tone = 'black'
+        elif saturation < .15:
+            tone = 'white' if brightness >= 222 else 'gray'
+        else:
+            tone = next((name for name, end in _HUES.items() if hue * 360 < end), 'red')
+        counts[tone] += count * alpha
+    return counts.most_common(1)[0][0] if counts else ''
+
+
+def _make_webp(path, version):
+    from PIL import WebPImagePlugin  # noqa: F401
+    out = io.BytesIO()
+    try:
+        _small_image(path, version, 420).save(out, format='WEBP', quality=82)
+    except (OSError, ValueError):
+        raise CliError('image_missing', '无法生成这张图片的缩略图。') from None
+    return out.getvalue()
 
 
 @contextmanager
@@ -734,6 +795,31 @@ def _previews(home):
     with closing(sqlite_util.connect(path, timeout=5.0, create_parent=False)) as db:
         _ensure_schema(db, path, 'gallery.previews.v1', (_PREVIEWS_SCHEMA,))
         yield db
+
+
+def lora_info(body):
+    """Resolve one lightbox stack in one scan. Never guess between same-name files."""
+    from agentbridge.services import lora
+
+    names = body.get('names')
+    require(isinstance(names, list) and 1 <= len(names) <= 256)
+    require(all(isinstance(name, str) and 0 < len(name) <= 512 for name in names))
+    items = {entry['rel'].replace('\\', '/'): entry for entry in lora.scan_loras()
+             if lora.relative_lora(entry.get('rel'))}
+    index = lora.LoraIndex(items)
+    result = []
+    for name in names:
+        matches = index.matches(name)
+        if len(matches) != 1:
+            result.append({'warning': '存在同名模型' if matches else '本机未找到'})
+            continue
+        rel = matches[0]
+        entry = items[rel]
+        if not entry.get('model_name') and entry.get('path'):
+            entry['model_name'] = lora._read_meta(Path(entry['path']), suffixes=('.metadata.json',))['model_name']
+        result.append(dict(rel=rel, name=entry['name'], preview=entry.get('preview'),
+                           model_name=entry.get('model_name')))
+    return {'items': result}
 
 
 def thumbnail(q):
@@ -801,6 +887,7 @@ def register(ctx):
     mount('GET', 'list', listing)
     mount('GET', 'calendar', calendar)
     mount('GET', 'detail', detail)
+    mount('POST', 'lora-info', lora_info)
     mount('GET', 'thumb', thumbnail)
     mount('GET', 'trash', trash)
     mount('POST', 'source', change_source)

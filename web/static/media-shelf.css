@@ -232,6 +232,16 @@
 #shelfDetailPath, #shelfDetailScroll p { color:var(--dim); font-size:13px; margin:0 0 10px; }
 #shelfDetailStatus:not(:empty) { padding:7px 9px; margin-bottom:10px; border-radius:var(--r-sm); background:var(--field); }
 #shelfDetailPanel { display:grid; gap:10px; grid-template-columns:minmax(0,1fr); }
+#shelfLoras .ms-stack { display:grid; gap:4px; margin-top:6px; max-height:clamp(152px,26dvh,300px); overflow:auto; }
+#shelfLoras .ms-lora {
+  display:grid; grid-template-columns:38px minmax(0,1fr) auto; gap:10px; align-items:center;
+  padding:5px 9px 5px 5px; background:var(--field); border-radius:var(--r-sm); font-size:13px;
+}
+#shelfLoras .ms-cover, #shelfLoras img { width:38px; height:38px; border-radius:6px; object-fit:cover; }
+#shelfLoras .ms-cover { display:grid; place-items:center; background:var(--panel2); color:var(--dim); font-size:11px; }
+#shelfLoras .ms-name { overflow-wrap:anywhere; line-height:1.35; user-select:text; }
+#shelfLoras small { display:block; color:var(--dim); font-size:11px; }
+#shelfLoras .ms-weight { color:var(--accent); font-variant-numeric:tabular-nums; text-align:right; }
 #shelfDetailPanel .ms-label { font-size:14px; justify-content:space-between; }
 #shelfDetailPanel .ms-label button { background:transparent; color:var(--accent); min-height:28px; padding:3px 8px; }
 #shelfDetailPanel pre {

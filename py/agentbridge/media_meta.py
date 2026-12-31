@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import struct
 import zlib
 from pathlib import Path
@@ -20,6 +21,67 @@ _IMAGES = {'.png', '.jpg', '.jpeg', '.webp'}
 _VIDEO = {'.mp4', '.mov', '.webm', '.mkv'}
 _FIELDS = {'prompt', 'workflow', 'parameters', 'comment', 'description', 'source', 'software', 'bridge_style'}
 _ATOMS = {b'\xa9cmt': 'comment', b'\xa9des': 'description', b'desc': 'description', b'ldes': 'description'}
+
+
+_WEIGHT = r'[+-]?(?:[0-9]{1,16}(?:[.][0-9]{0,16})?|[.][0-9]{1,16})'
+_LORA = re.compile(rf'<(?:lora|lyco|lora-script):([^:<>\r\n]{{1,256}})'
+                   rf'(?::[ \t]*({_WEIGHT})[ \t]*(?::[ \t]*({_WEIGHT})[ \t]*)?)?>', re.I)
+_LAYOUT = re.compile(r'[ \t\r\n,;]*(?:\[\s*)?\{\s*"')
+
+
+def split_gallery_loras(data):
+    """Keep structured loader weights when the prompt also lists the same models."""
+    from .services.lora import lora_stem
+
+    rows = list(data.get('loras') or [])
+    loaded = {lora_stem(row['name']).casefold() for row in rows}
+    for field in ('positive', 'negative'):
+        text = data.get(field) or ''
+        if '<' not in text:
+            continue
+        parts = []
+        start = 0
+        for match in _LORA.finditer(text):
+            # A MOSS layout can follow a tag block. Its captions and whitespace are literal.
+            name = match[1].strip().replace('\\', '/').rsplit('/', 1)[-1]
+            if not name or not name.isprintable():
+                continue
+            if _LAYOUT.match(text, start):
+                break
+            if lora_stem(name).casefold() not in loaded:
+                if len(rows) >= 128:
+                    break
+                weight = float(match[2] or 1)
+                rows.append(dict(name=name, model_weight=weight, clip_weight=float(match[3] or weight), origin='tag'))
+            parts.append(text[start:match.start()])
+            start = match.end()
+        if start:
+            parts.append(text[start:])
+            data[field] = _join_prompt_parts(parts)
+    if rows:
+        data['loras'] = rows
+    return data
+
+
+def _join_prompt_parts(parts):
+    # Only trim separators next to removed tags, preserving the rest of the prompt verbatim.
+    result = []
+    for i, part in enumerate(parts):
+        if not part.strip(' \t\r\n,;'):
+            continue
+        if not result:
+            result.append(part.lstrip(' \t\r\n,;') if i else part)
+            continue
+        left = result[-1].rstrip(' \t')
+        part = part.lstrip(' \t,;' if left.endswith((',', ';')) else ' \t')
+        if left.endswith(('\n', '\r')):
+            part = part.lstrip('\r\n')
+        elif not part.startswith((',', ';', '\n', '\r')):
+            left += ' '
+        result[-1] = left
+        result.append(part)
+    prompt = ''.join(result)
+    return prompt if parts[-1].strip(' \t\r\n,;') else prompt.rstrip(' \t\r\n,;')
 
 
 def _check(condition):

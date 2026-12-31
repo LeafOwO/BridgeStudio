@@ -356,6 +356,35 @@ test('hover, drag selection, full resolution, zoom, navigation and lifecycle dis
   assert.ok(log.released.includes(image)); assert.equal($('shelfLightbox').open,false);
 });
 
+test('gallery keeps unsaved overrides per file version and clears stale LoRA cards', async () => {
+  const loras = [{name:'ink',model_weight:-.6,clip_weight:0}];
+  const h = harness({items:[row('one.png',{auto:{loras,positive:'sky'}}),row('two.png')]});
+  const {$} = h, lookup = deferred();
+  h.post = name => { assert.equal(name,'lora-info'); return lookup.promise; };
+  await h.load(true);
+  await h.frame(0).click();
+  const stack = $('shelfLoras');
+  assert.equal(stack.hidden,false);
+  assert.equal(stack.querySelectorAll('small')[0].textContent,'CLIP 0');
+  const enabled = $('shelf-override-positive'), field = $('shelf-manual-positive');
+  enabled.checked = true;
+  enabled.onchange({target:enabled});
+  field.value = 'unsaved'; field.oninput();
+  await $('shelfNext').click();
+  lookup.resolve({items:[{name:'late'}]});
+  await turn();
+  assert.equal(stack.hidden,true);
+  assert.equal(field.value,'');
+  await $('shelfPrev').click();
+  assert.equal(field.value,'unsaved');
+  assert.equal(enabled.checked,true);
+  $('shelfClose').click();
+  h.items[0].version = 'v-2';
+  await h.load(true);
+  await h.frame(0).click();
+  assert.equal(field.value,'');
+});
+
 test('recorder buttons follow the current image and preserve tag order', async () => {
   const moss = '<lora:ink:-0.75:0> <lora:ink:0.333:0.3335>', k2 = '<lora:k:1>';
   const moss_all = '<lora:boost:1> ' + moss;

@@ -27,6 +27,7 @@
 </header>
 <nav class="tabs">
   <button data-tab="adapt" id="adapt-tab" hidden>专属控制台</button>
+  <button data-tab="previz" id="previz-tab" aria-controls="tab-previz" hidden>构图预演</button>
   <button id="maintenance" data-tab="maint" hidden>高级维护</button>
 </nav>
 <main>
@@ -67,6 +68,9 @@
     <dialog id="ac-modal"><div class="ac-head"><h2 id="ac-title"></h2><button id="ac-close" aria-label="关闭">×</button></div>
       <div id="ac-message" role="status"></div><div id="ac-body"></div>
     </dialog>
+  </section>
+  <section id="tab-previz" class="tab">
+    <iframe title="构图预演" referrerpolicy="no-referrer"></iframe>
   </section>
   <section id="tab-maint" class="tab">
     <div class="row">

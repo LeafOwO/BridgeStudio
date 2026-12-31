@@ -141,6 +141,7 @@
       if (state.busy || state.loading) throw Error('工作流正忙，请稍后再试');
       const current = state.current;
       link.send(document, {workflow:current && state.id, title:current && workflowName(), ...data});
+      if (modal.open) modal.close();
     }
 
     function exportDraft() {

@@ -117,7 +117,7 @@
   async function load(wanted, refresh = false) {
     if (state.busy) return;
     const saved = window.ToolflowCreative.snapshot();
-    if (saved && (Object.keys(saved.draft.edits).length || saved.draft.preview || saved.draft.uploads?.length)) {
+    if (saved) {
       drafts.set(saved.workflow,saved.draft);
     }
     if (modal.open) modal.close();
@@ -170,9 +170,12 @@
       if (gen === state.generation && !modal.open) references.review(files);
     },
     activate(refresh = false) {
-      const id = state.requested || sessionStorage.getItem('toolflow.adapter');
+      if (state.loading && !state.requested && !refresh && !state.refresh) return;
+      const requested = state.requested;
+      const id = requested || sessionStorage.getItem('toolflow.adapter');
       state.requested = '';
       if (!state.current || state.id !== id || state.refresh || refresh) state.pending = load(id, state.refresh || refresh);
+      else if (requested) window.ToolflowCreative.loaded();
       state.refresh = false;
     }
   };
@@ -681,7 +684,12 @@
   $('preview').onclick = () => run(false);
   $('submit').onclick = () => run(true);
   $('layout').onclick = guard(() => {
-    sdk.safeOpen('/#panel=previz');
+    const panels = window.parent.agentBridgePanels;
+    if (panels && !panels.list().some(panel => panel.id === 'previz')) throw Error('请先启用构图预演插件');
+    const tab = document.getElementById('previz-tab');
+    tab.hidden = false;
+    tab.click();
+    tab.focus();
   });
   window.ToolflowImages.connect({state, styles, edit, render, value, visible, run, post, el, select, dialog, modal, button});
   window.ToolflowCreative.connect({state, styles, $, edit, render, value, activeFields,

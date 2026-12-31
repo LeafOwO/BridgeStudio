@@ -3,16 +3,14 @@ import hashlib
 import io
 import os
 import re
-import runpy
 import tempfile
 import threading
-from functools import cache
 from pathlib import Path
 from urllib.parse import urlencode
 
 from agentbridge import config
 from agentbridge.output import CliError
-from . import folders
+from . import folders, metadata
 
 _BUCKETS = {'share': 'Share', 'encrypted': 'BridgeShare'}
 _TYPES = {'PNG': '.png', 'JPEG': '.jpg', 'WEBP': '.webp', 'BMP': '.bmp', 'GIF': '.gif'}
@@ -102,13 +100,6 @@ def clean(raw):
     return data
 
 
-@cache
-def _inspector():
-    # The bundled parser is standalone. Importing the node package would require ComfyUI.
-    path = config.ROOT / 'companions' / 'ComfyUI-Image-Meta-Inspector' / 'parsers.py'
-    return runpy.run_path(str(path))
-
-
 def encrypted(raw):
     from agentbridge import bridge_share
     check(raw.startswith(bridge_share.PNG), '加密分享需要带 ComfyUI 配方的 PNG')
@@ -117,7 +108,7 @@ def encrypted(raw):
         if version:
             check(version in ('BS03', 'BS04'), '旧版分享图需从普通源文件重新导出')
             return raw
-        inspector = _inspector()
+        inspector = metadata.inspector()
         prompt = inspector['read_png_text'](raw).get('prompt')
         check(prompt, '图片缺少 ComfyUI API 配方，无法加密分享')
         positive, reason = inspector['share_positive'](prompt, require_output=True)

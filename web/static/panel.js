@@ -17,7 +17,10 @@
   var panelsSeq = 0;
   let transfer, centerDraft;
 
-  // 插件共用一个 iframe。只把本次导航的数据交给实际加载的目标文档。
+  // Only the active document owns #panelFrame and receives navigation payloads.
+  const parked = new Map();
+  const edited = new WeakSet();
+  const workbenches = new Set(['toolflow', 'creative_studio', 'previz', 'extractor']);
   function deliver() {
     const frame = state.frame;
     if (!transfer || !state.localAdmin || transfer.id !== state.id ||
@@ -161,6 +164,13 @@
 
   // Only the document for the most recent navigation can reveal the frame.
   var opening = null;
+  function clearOpening() {
+    if (opening) clearTimeout(opening.timeout);
+    opening = null;
+    state.host.classList.remove('panel-failed');
+    state.host.setAttribute('aria-busy', 'false');
+  }
+
   function preparePanel(src) {
     if (opening) clearTimeout(opening.timeout);
     var pending = opening = {src:src};
@@ -202,13 +212,59 @@
         doc.documentElement.removeAttribute('data-panel-preparing');
         requestAnimationFrame(function () {
           if (!current()) return;
-          clearTimeout(pending.timeout);
-          opening = null;
-          state.host.classList.remove('panel-failed');
-          state.host.setAttribute('aria-busy', 'false');
+          clearOpening();
         });
       });
     }, function () { if (current()) failPanel(pending); });
+  }
+
+  function watchFrame(frame) {
+    frame.addEventListener('load', function () {
+      if (frame !== state.frame || frame.contentDocument?.URL === 'about:blank') return;
+      generation++;
+      window.BridgeTheme?.applyFrame(frame);
+      window.StudioImageDrop?.installPanel(frame);
+      const doc = frame.contentDocument;
+      const remember = () => edited.add(doc);
+      doc?.addEventListener?.('input', remember, {capture:true, once:true});
+      doc?.addEventListener?.('change', remember, {capture:true, once:true});
+      revealPanel();
+      deliver();
+    });
+  }
+
+  function keepFrame() {
+    const frame = state.frame, url = frame.dataset.panelUrl;
+    if (!state.localAdmin || opening || !url || frame.contentDocument?.URL !== location.origin + url) return false;
+    return workbenches.has(url.split('/')[2]) || edited.has(frame.contentDocument);
+  }
+
+  function switchFrame(src, keep) {
+    const old = state.frame, next = parked.get(src);
+    if (!keep && !next) return;
+    // Moving an iframe in the DOM destroys its document, including canvas, undo and file inputs.
+    if (keep) {
+      old.removeAttribute('id');
+      old.hidden = true;
+      parked.set(old.dataset.panelUrl, old);
+    } else {
+      old.remove();
+    }
+    if (next) {
+      parked.delete(src);
+      clearOpening();
+      state.frame = next;
+      next.id = 'panelFrame';
+      next.hidden = false;
+    } else {
+      const frame = old.cloneNode(false);
+      frame.id = 'panelFrame';
+      frame.hidden = false;
+      delete frame.dataset.panelUrl;
+      state.frame = frame;
+      watchFrame(frame);
+      state.host.appendChild(frame);
+    }
   }
 
   function ensureHost() {
@@ -217,13 +273,7 @@
     if (!host) return null;
     state.host = host;
     state.frame = byId('panelFrame');
-    if (state.frame) state.frame.addEventListener('load', function () {
-      generation++;
-      window.BridgeTheme?.applyFrame(state.frame);
-      window.StudioImageDrop?.installPanel(state.frame);
-      revealPanel();
-      deliver();
-    });
+    if (state.frame) watchFrame(state.frame);
     var retry = byId('panelRetry');
     if (retry) retry.onclick = function () {
       if (!state.id || !opening) return;
@@ -246,14 +296,19 @@
     }
     var host = ensureHost();
     if (!panel || !host || !state.frame) return false;
-    if (state.id !== panel.id) window.BridgeWorkshop?.workflow?.beforeOpen(panel.id);
+    const src = panel.url;
+    const switching = state.frame.dataset.panelUrl !== src;
+    const keep = switching && keepFrame();
+    if (state.id !== panel.id) window.BridgeWorkshop?.workflow?.beforeOpen(panel.id, keep);
     generation++;
     if (!state.id) state.lastTab = currentTab();
 
     if (state.id !== panel.id) watchQueue(false);
     state.id = panel.id;
-    var base = PANEL_PREFIX + panel.id + '/';
-    var src = panel.url || base;
+    if (switching) {
+      transfer = null;
+      switchFrame(src, keep);
+    }
     const replace = state.frame.dataset.panelUrl !== src;
     if (replace && state.localAdmin && state.frame.contentDocument?.URL === location.origin + '/plugin/extractor/') {
       const draft = state.frame.contentWindow.testCenterDraft?.();
@@ -284,6 +339,13 @@
     markPanelButton(panel.id);
     window.BridgeDirectory?.(state.panels, view, state.localAdmin);
     if (!replace) deliver();
+    if (!replace && switching) {
+      const frame = state.frame;
+      // A workflow transfer is queued by the caller immediately after open() returns.
+      queueMicrotask(() => {
+        if (frame === state.frame && state.id === id) frame.contentWindow.resumeWorkflow?.();
+      });
+    }
 
     var hash = '#panel=' + encodeURIComponent(view);
     if (opts.history === 'push') {
@@ -435,9 +497,25 @@
     if (seq !== panelsSeq || !result || !result.ok) return false;
     var wasReady = state.ready;
     var prevId = state.id;
+    const lostAdmin = state.localAdmin && result.localAdmin !== true;
     state.panels = result.panels || [];
     state.localAdmin = result.localAdmin === true;
-    if (!state.localAdmin) transfer = centerDraft = null;
+    const enabled = new Set(state.panels.map(panel => panel.url));
+    for (const [url, frame] of parked) {
+      if (!state.localAdmin || !enabled.has(url)) {
+        frame.remove();
+        parked.delete(url);
+      }
+    }
+    if (!state.localAdmin || !enabled.has('/plugin/extractor/')) centerDraft = null;
+    const current = state.frame?.dataset.panelUrl;
+    const expired = current && (lostAdmin || !enabled.has(current));
+    if (expired) {
+      clearOpening();
+      transfer = null;
+      delete state.frame.dataset.panelUrl;
+      state.frame.contentWindow.location.replace('about:blank');
+    }
     const adapt = byId('flowAdapt');
     if (adapt) adapt.hidden = !state.localAdmin || !state.panels.some(panel => panel.id === 'toolflow');
     state.ready = true;
@@ -446,7 +524,7 @@
     if (typeof renderPanelSettings === 'function') {
       renderPanelSettings(state.panels, state.localAdmin === true);
     }
-    if (prevId && !state.panels.some(function (p) { return p.id === prevId; })) {
+    if (prevId && (expired || !state.panels.some(function (p) { return p.id === prevId; }))) {
       if (!openTab(state.lastTab, { history: 'replace' })) {
         if (!openTab('gen', { history: 'replace' })) {
           var host = ensureHost();

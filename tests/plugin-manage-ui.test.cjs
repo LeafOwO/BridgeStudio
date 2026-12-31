@@ -534,6 +534,49 @@ test('panel.js rejects bad payloads, parents plugins fallback, prefers empty pan
   assert.equal(legacy.removed, true);
 });
 
+test('navigation keeps edited local panels mounted and evicts removed plugins', async () => {
+  const panels = ['one','two'].map(id => ({id, title:id, url:'/plugin/' + id + '/'}));
+  const h = panelHarness([{ok:true, json:async () => ({panels, local_admin:true})}]);
+  await new Promise(setImmediate);
+  const api = h.context.agentBridgePanels, first = h.panelFrame;
+  h.context.requestAnimationFrame = fn => fn();
+  h.context.queueMicrotask = queueMicrotask;
+  first.cloneNode = () => {
+    const frame = new El('', 'iframe');
+    frame.contentWindow = {location:{replace(){}}};
+    return frame;
+  };
+  function loaded(frame, id) {
+    const doc = new El();
+    doc.URL = h.context.location.origin + '/plugin/' + id + '/';
+    doc.documentElement = {getBoundingClientRect(){}, removeAttribute(){}};
+    doc.querySelectorAll = () => [{sheet:{}}, {sheet:{}}];
+    frame.contentDocument = doc;
+    frame.dispatchEvent('load');
+    return new Promise(setImmediate);
+  }
+  api.open('one');
+  await loaded(first, 'one');
+  first.contentDocument.dispatchEvent('input');
+  const draft = first.contentDocument;
+  api.openTab('gen');
+  api.open('two');
+  assert.equal(first.hidden, true);
+  const second = h.panelHost.children.at(-1);
+  await loaded(second, 'two');
+  api.open('one');
+  assert.equal(first.hidden, false);
+  assert.equal(first.contentDocument, draft);
+  assert.equal(second.removed, true);
+  api.open('two');
+  await api.refresh({panels:panels.slice(1), local_admin:true});
+  assert.equal(first.removed, true);
+  const active = h.panelHost.children.at(-1);
+  await api.refresh({panels, local_admin:false});
+  assert.equal(active.dataset.panelUrl, undefined);
+  assert.equal(api.current(), '');
+});
+
 test('panel only reveals a current, styled document and recovers after stylesheet failure', async () => {
   const panels=['one','two'].map(id=>({id,title:id,url:'/plugin/'+id+'/'}));
   const h=panelHarness([{ok:true,json:async()=>({panels})}]);

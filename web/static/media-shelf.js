@@ -606,7 +606,7 @@
     catch(e) { status(message(e),true); }
   };
   const markSwitches = {marked:'shelfMarked', tagged:'shelfTagged', noted:'shelfNoted'};
-  const choices = {color:'shelfColor', match:'shelfMatch', sort:'shelfSort'};
+  const choices = {color:'shelfColor', tone:'shelfTone', match:'shelfMatch', sort:'shelfSort'};
   const pressed = id => el(id).getAttribute('aria-pressed') === 'true';
   for (const id of ['shelfMeta', ...Object.values(markSwitches)]) {
     el(id).onclick = () => {
@@ -634,6 +634,8 @@
   };
   function classification() {
     const active = {};
+    el('shelfTone').disabled = ['video','json'].includes(el('galKind').value);
+    if (el('shelfTone').disabled) el('shelfTone').value = '';
     for (const [name,id] of Object.entries(markSwitches)) if (pressed(id)) active[name] = '1';
     for (const [name,id] of Object.entries(choices)) {
       const value = el(id).value;
@@ -721,7 +723,17 @@
       }
       const args = trash ? filter : target ? {scope:target[0], file:target[1], offset:0, limit:2} :
         {...filter, offset:reset ? 0 : offset, limit, ...(!reset && snapshot ? {snapshot} : {})};
-      const data = await read(trash ? 'trash' : 'list', args, signal);
+      let data = await read(trash ? 'trash' : 'list', args, signal);
+      // Bound the wait even when a rare color is missing from a large catalog.
+      let previous = Infinity;
+      let batches = 1;
+      while (!trash && args.tone && reset && batches < 4 && data.snapshot && data.count < limit && data.pending > 0 &&
+             data.pending < previous && !signal.aborted && active()) {
+        batches++;
+        previous = data.pending;
+        status('正在分析画面主色 · 剩余 ' + previous + ' 张');
+        data = await read('list', {...args, snapshot:data.snapshot}, signal);
+      }
       if (signal.aborted) return true;
       if (signature !== JSON.stringify([trash,filters()])) { endPage(); return true; }
       if (args.snapshot && data?.snapshot !== args.snapshot) throw Error('图库快照已变化');
@@ -741,7 +753,7 @@
         snapshot = !trash && !target && typeof data.snapshot === 'string' ? data.snapshot : '';
       }
       annotations = !trash && data.annotations !== false;
-      const criteria = ['tag','meta','noted','color','sort','family'].filter(key => filter[key]);
+      const criteria = ['tag','meta','noted','color','tone','sort','family'].filter(key => filter[key]);
       el('shelfClassify').textContent = '分类与筛选' + (criteria.length ? ' · ' + criteria.length : '') + ' ▾';
       el('shelfNotes').hidden = !annotations;
       for (const id of ['shelfMarked','shelfTagged','shelfNoted','shelfColor','shelfTag','shelfMatch']) {
@@ -752,7 +764,8 @@
       offset = Number(data.offset ?? args.offset ?? 0) + incoming.length;
       more = !target && !trash && !!data.more && incoming.length > 0;
       el('shelfPendingBuild').hidden = trash || !!target || !(data.pending > 0);
-      el('shelfPendingBuild').textContent = `继续构建索引 · ${data.pending || 0} 项待提取`;
+      const indexing = args.tone ? '继续分析主色' : '继续构建索引';
+      el('shelfPendingBuild').textContent = `${indexing} · ${data.pending || 0} 项待提取`;
       summary();
       if (target && session === oldFocus && !doc.hidden && active()) {
         status('已定位 ' + target[1] + ' · 刷新图库返回列表');
@@ -851,6 +864,16 @@
 
   // Keep the original extraction independent of overrides. Empty is a real override; null inherits.
   const effective = (item, name) => item.manual?.[name] ?? item[name] ?? item.auto?.[name] ?? '';
+  const manualDrafts = new Map();
+  const manualKey = item => JSON.stringify([item.scope, item.relative, item.version]);
+  function rememberManual() {
+    if (!current || !versioned(current)) return;
+    const values = {};
+    for (const name of ['positive', 'negative']) {
+      values[name] = {enabled:el('shelf-override-' + name).checked, text:el('shelf-manual-' + name).value};
+    }
+    manualDrafts.set(manualKey(current), values);
+  }
   const settings = item => item.settings ?? item.auto?.settings ?? {};
   function draft(item) {
     const raw = settings(item), fields = typeof raw === 'object' ? {...raw} : {};
@@ -858,6 +881,79 @@
     if (typeof fields.seed === 'number' && !Number.isSafeInteger(fields.seed)) delete fields.seed;
     if (!fields.sampler_name && typeof fields.sampler === 'string') fields.sampler_name = fields.sampler;
     return {positive:effective(item, 'positive'), negative:effective(item, 'negative'), settings:fields};
+  }
+  async function loadCover(host, info) {
+    if (!host.isConnected) return;
+    const img = node('img');
+    img.alt = '';
+    const adjacent = async () => {
+      if (!host.isConnected) return;
+      host.replaceChildren();
+      host.textContent = '无图';
+      try {
+        const {image} = await post('/api/lora_hub/model-preview', {rel:info.rel});
+        if (!host.isConnected || !/^data:image\/(webp|png|jpeg);base64,/i.test(image)) return;
+        img.onerror = () => { host.textContent = '无图'; };
+        img.src = image;
+        host.replaceChildren(img);
+      } catch (err) { host.title = message(err); }
+    };
+    const url = win.loraPreviewUrl?.(info);
+    if (!url) return adjacent();
+    img.onerror = adjacent;
+    img.src = url;
+    host.replaceChildren(img);
+  }
+  async function renderLoras(rows = []) {
+    const host = el('shelfLoras');
+    host.replaceChildren();
+    host.hidden = !rows.length;
+    if (host.hidden) return;
+    const title = node('strong', 'ms-label', 'LoRA · ' + rows.length);
+    const list = node('div', 'ms-stack');
+    host.append(title, list);
+    const cards = rows.map(row => {
+      const card = node('div', 'ms-lora');
+      const cover = node('span', 'ms-cover', '无图');
+      const name = node('div', 'ms-name', row.name);
+      const model = row.model_weight ?? row.strength ?? row.weight;
+      const clip = row.clip_weight ?? row.clipStrength;
+      const weight = node('span', 'ms-weight', model ?? '—');
+      weight.title = '模型权重';
+      if (row.stage) weight.append(node('small', '', String(row.stage).toUpperCase()));
+      if (clip != null && clip !== model) weight.append(node('small', '', 'CLIP ' + clip));
+      card.append(cover, name, weight);
+      list.append(card);
+      return {cover, name};
+    });
+    const names = rows.map(row => row.name);
+    const key = JSON.stringify(names);
+    const view = session;
+    try {
+      if (view.stack?.key !== key) view.stack = {key, request:post(base + 'lora-info', {names})};
+      const {items} = await view.stack.request;
+      if (!list.isConnected) return;
+      const pending = [];
+      items.forEach((info, i) => {
+        const {name, cover} = cards[i];
+        if (info.warning) return name.append(node('small', '', info.warning));
+        name.textContent = info.model_name || info.name;
+        name.title = info.rel;
+        if (info.model_name && info.model_name !== info.name) name.append(node('small', '', info.name));
+        pending.push({cover,info});
+      });
+      async function next() {
+        while (list.isConnected && pending.length) {
+          const {cover, info} = pending.shift();
+          await loadCover(cover, info);
+        }
+      }
+      await Promise.all([next(), next(), next()]);
+    } catch (err) {
+      if (view.stack?.key === key) view.stack = null;
+      title.append(node('small', '', '预览不可用'));
+      title.title = message(err);
+    }
   }
   function renderFields(item) {
     const editing = versioned(item) && !item.external;
@@ -893,6 +989,9 @@
     }
     if (workflow) modelInfo.append(node('span','',(item.workflow_name ? '工作流 · ' : '匹配 · ') + workflow));
     modelInfo.hidden = false;
+    void renderLoras(item.auto?.loras);
+    const unsaved = editing && manualDrafts.get(manualKey(item));
+    if (unsaved) detailStatus('已恢复未保存的补录');
     el('shelfDetailSource').textContent = item.auto?.warning || item.auto?.source || item.source || '未识别来源';
     for (const name of ['positive','negative']) {
       const text = effective(item, name), automatic = item.auto ? item.auto[name] : item[name];
@@ -900,8 +999,8 @@
       el('shelf-copy-' + name).disabled = !text;
       highlight(el('shelf-auto-' + name), automatic || '（未提取）');
       const field = el('shelf-manual-' + name), enabled = el('shelf-override-' + name);
-      enabled.checked = editing && item.manual?.[name] != null;
-      field.value = enabled.checked ? item.manual[name] : '';
+      enabled.checked = unsaved ? unsaved[name].enabled : editing && item.manual?.[name] != null;
+      field.value = unsaved ? unsaved[name].text : enabled.checked ? item.manual[name] : '';
       field.disabled = !enabled.checked; field.placeholder = enabled.checked ? '留空保存为空文本' : '未勾选时沿用自动值';
     }
     const data = settings(item);
@@ -934,6 +1033,7 @@
     try {
       const data = await post(base + 'edit', body);
       if (!versioned(data) || key(data) !== key(item)) throw Error('返回的作品不匹配，请刷新后核对。');
+      manualDrafts.delete(manualKey(item));
       Object.assign(item, data);
       if (session === turn && current === item) {
         renderFields(item); detailStatus(clear ? '已恢复自动值' : '补录已保存');
@@ -974,6 +1074,7 @@
     const stage = el('shelfLightboxStage');
     release(stage.firstElementChild); stage.replaceChildren(); delete stage.dataset.unavailable;
     el('shelfExtraActions').replaceChildren(); el('shelfDetailNotes').replaceChildren();
+    el('shelfLoras').replaceChildren();
     el('shelfDetailPanel').hidden = true; current = null;
   }
   const stageView = el('shelfLightboxStage');
@@ -1548,7 +1649,9 @@
   el('shelfDetailSave').onclick = () => saveEdit(false);
   el('shelfDetailClear').onclick = () => saveEdit(true);
   for (const name of ['positive','negative']) {
+    el('shelf-manual-' + name).oninput = rememberManual;
     el('shelf-override-' + name).onchange = e => {
+      rememberManual();
       const field = el('shelf-manual-' + name);
       field.disabled = !e.target.checked;
       field.placeholder = field.disabled ? '未勾选时沿用自动值' : '留空保存为空文本';

@@ -348,7 +348,13 @@ try{
           <div id="shelfCriteria" class="ms-only" hidden>
             <div class="ms-line">
               <label>排序<select id="shelfSort"><option value="recent">最新优先</option><option value="oldest">最早优先</option><option value="name">文件名 A → Z</option><option value="reverse">文件名 Z → A</option><option value="large">大文件优先</option><option value="small">小文件优先</option><option value="folder">按来源和路径</option></select></label>
-              <label>颜色<select id="shelfColor"><option value="">全部颜色</option><option value="red">红色</option><option value="orange">橙色</option><option value="green">绿色</option><option value="blue">蓝色</option><option value="purple">紫色</option></select></label>
+              <label>画面主色<select id="shelfTone">
+                <option value="">全部色系</option><option value="red">红色</option><option value="orange">橙色</option>
+                <option value="yellow">黄色</option><option value="green">绿色</option><option value="cyan">青色</option>
+                <option value="blue">蓝色</option><option value="purple">紫色</option><option value="pink">粉色</option>
+                <option value="black">黑色</option><option value="gray">灰色</option><option value="white">白色</option>
+              </select></label>
+              <label>标记颜色<select id="shelfColor"><option value="">全部标记色</option><option value="red">红色</option><option value="orange">橙色</option><option value="green">绿色</option><option value="blue">蓝色</option><option value="purple">紫色</option></select></label>
               <select id="shelfFamily" class="ms-only" aria-label="模型家族"><option value="">全部模型</option><option>MOSS</option><option>K2</option><option>Anima</option><option>NAI</option><option>NAI 4.5</option><option>NAI 5</option></select>
               <button id="shelfMeta" class="ms-only" aria-pressed="false">带元数据</button>
               <button id="shelfNoted" aria-pressed="false">有备注</button>
@@ -890,6 +896,7 @@ try{
         <button id="stickerOpen" type="button" aria-haspopup="dialog" hidden>贴图</button>
         <button id="semanticSimilar" type="button" aria-haspopup="dialog" hidden>找相似</button>
         <div id="shelfDetailNotes" class="ms-line"></div>
+        <section id="shelfLoras" aria-label="LoRA 组" hidden></section>
         <div class="ms-line ms-label"><strong>正向提示词</strong><button id="shelf-copy-positive" aria-label="复制正向提示词">复制</button></div>
         <pre id="shelf-positive" tabindex="0"></pre>
         <div class="ms-line ms-label"><strong>反向提示词</strong><button id="shelf-copy-negative" aria-label="复制反向提示词">复制</button></div>

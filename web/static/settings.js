@@ -246,6 +246,8 @@ async function loadLm(status){
       : '没检测到 LoraManager（装好节点后重开本页会自动识别）';
   }catch(e){ $('#lmStats').textContent = 'LoRA 状态读取失败，请重试'; }
 }
+let defaultWorkflowDraft;
+$('#defWfSel').onchange = event => { defaultWorkflowDraft = event.target.value; };
 async function loadConfig(){
   try{
     const s = await api('/api/setup/status');
@@ -267,6 +269,9 @@ async function loadConfig(){
         + `</option>`).join('') +
       (cur && !(r.workflows || []).some(w => w.id === cur)
         ? `<option value="${esc(cur)}" selected>${esc(cur)} · 当前配置（未列出）</option>` : '');
+    if (defaultWorkflowDraft === '' || r.workflows?.some(w => w.id === defaultWorkflowDraft)) {
+      sel.value = defaultWorkflowDraft;
+    }
     $('#defWfHint').textContent = cur ? '当前默认 · ' + cur : '未设置默认工作流';
   }catch(e){}
 }
@@ -275,10 +280,10 @@ async function saveDefaultWf(){
   const v = $('#defWfSel').value;
   try{
     await api('/api/config', {method:'POST', body: JSON.stringify({default_workflow: v})});
-    state.wf = v || state.wf;
+    if (defaultWorkflowDraft === v) defaultWorkflowDraft = undefined;
     toast(v ? `默认工作流已设为 ${v}` : '已取消默认工作流');
     await loadConfig();
-    await loadWorkflows();
+    await loadWorkflows(v);
   }catch(e){ toast(e.message); }
 }
 
@@ -342,6 +347,7 @@ let feFields = [];
 let feSlot = null;
 let feLoadedWf = null;
 let feLoadSeq = 0;
+const fieldDrafts = new Map();
 
 function feResetState(message){
   feFields = [];
@@ -355,6 +361,16 @@ function feResetState(message){
 function feWfChanged(){
   const wf = $('#feWf').value;
   feLoadSeq += 1;
+  const draft = fieldDrafts.get(wf);
+  if (draft) {
+    feLoadedWf = wf;
+    feFields = draft.fields;
+    feSlot = draft.slot;
+    feRender();
+    $('#feSave').disabled = false;
+    $('#feMsg').textContent = '已恢复本次编辑的字段';
+    return;
+  }
   feResetState(wf ? '工作流已切换，尚未载入：请点“载入”后再编辑/保存。' : '先选工作流并点“载入”。');
 }
 
@@ -386,6 +402,7 @@ async function feLoad(){
     const d = await api('/api/workflow/fields?id='+encodeURIComponent(wf));
     if(seq !== feLoadSeq || $('#feWf').value !== wf) return;
     feFields = (d.fields||[]).map(f=>({...f}));
+    fieldDrafts.delete(wf);
     feSlot = d.prompt_slot || null;
     feLoadedWf = wf;
     feRender();
@@ -395,6 +412,10 @@ async function feLoad(){
     if(seq !== feLoadSeq) return;
     feResetState('载入失败：'+e.message);
   }
+}
+
+function rememberFields(){
+  if (feLoadedWf) fieldDrafts.set(feLoadedWf, {fields:feFields, slot:feSlot});
 }
 
 function feRender(){
@@ -418,12 +439,13 @@ function feRender(){
     const i = +el.dataset.i;
     el.querySelectorAll('[data-f]').forEach(inp=>{
       inp.oninput = () => {
+        rememberFields();
         const k = inp.dataset.f;
         if(inp.value === '') delete feFields[i][k];
         else feFields[i][k] = (inp.type==='number') ? Number(inp.value) : inp.value;
       };
     });
-    el.querySelector('[data-role=del]').onclick = () => { feFields.splice(i,1); feRender(); };
+    el.querySelector('[data-role=del]').onclick = () => { rememberFields(); feFields.splice(i,1); feRender(); };
   });
 }
 
@@ -437,11 +459,13 @@ async function feSave(){
     return;
   }
   const fields = feFields.filter(f => (f.key||'').trim());
+  const draft = fieldDrafts.get(wf);
   try{
     await api('/api/workflow/fields', {method:'POST', body: JSON.stringify({
       workflow: wf, fields, prompt_slot: feSlot
     })});
     toast('字段已保存');
+    if (fieldDrafts.get(wf) === draft) fieldDrafts.delete(wf);
     $('#feMsg').textContent = `已保存 ${fields.length} 个字段`;
     await loadWorkflows();
   }catch(e){ $('#feMsg').textContent = '保存失败：'+e.message; toast(e.message); }
@@ -450,6 +474,7 @@ async function feSave(){
 $('#feLoad').onclick = feLoad;
 $('#feAdd').onclick = () => {
   if(!feLoadedWf || $('#feWf').value !== feLoadedWf){ toast('先载入当前工作流的字段'); return; }
+  rememberFields();
   feFields.push({key:'', type:'text', node:'', input:''}); feRender();
 };
 $('#feSave').onclick = feSave;

@@ -5,12 +5,21 @@ import hashlib
 import json
 import math
 import re
+import runpy
 from collections import deque
 from functools import lru_cache
+from itertools import islice
 from pathlib import Path
 
-from agentbridge import MAX_PROMPT_CHARS, style_record
-from agentbridge.media_meta import _MAX_LINKS, _MAX_NODES, _MAX_TAG, _check, read_container_tags
+from agentbridge import MAX_PROMPT_CHARS, config, style_record
+from agentbridge.media_meta import _MAX_LINKS, _MAX_NODES, _MAX_TAG, _check, read_container_tags, split_gallery_loras
+
+
+@lru_cache(maxsize=1)
+def inspector():
+    # Load the bundled parser alone, without importing ComfyUI.
+    path = config.ROOT / 'companions' / 'ComfyUI-Image-Meta-Inspector' / 'parsers.py'
+    return runpy.run_path(str(path))
 
 
 class PromptTooLong(ValueError):
@@ -460,7 +469,30 @@ def _stack(inputs, name_of=_basename):
             yield dict(name=name, model_weight=weight, clip_weight=clip, origin=origin)
 
 
-def _model(nodes, ref, name_of=_basename):
+def _loader_slots(kind, inputs):
+    # Keep the strict enabled checks for structured Manager, rgthree and ZML slots.
+    if any(key in inputs for key in ('lora_loader_data', 'loras', 'lora_data', 'lora_list')) or any(
+            isinstance(v, dict) and re.fullmatch(r'lora_?\d+', k, re.I) for k, v in inputs.items()):
+        yield from _stack(inputs)
+        return
+    if 'lora_stack' in inputs and not _link(inputs['lora_stack']):
+        yield from _stack(inputs)
+        return
+    # Reuse the inspector's flat/indexed slots, Easy-Use switches, WeiLin and CR stacks.
+    if any(re.match(r'loras\.|lora_(?:str|name_?\d|\d)', key) for key in inputs):
+        slots = {k: v for k, v in inputs.items() if k not in ('text', 'lora_syntax', 'lora_name', 'lora_名称')}
+        for row in inspector()['_loras_of_node']({'inputs': slots}):
+            name = _basename(row['name'])
+            if name:
+                yield dict(name=name, model_weight=_number(row['model_weight']),
+                           clip_weight=_number(row['clip_weight']), origin=row['origin'])
+    elif 'lora' in kind:
+        text = inputs.get('lora_syntax') or inputs.get('text')
+        if isinstance(text, str):
+            yield from split_gallery_loras({'positive': text}).get('loras', [])
+
+
+def _model(nodes, ref, name_of=_basename, *, gallery=False):
     model, loras, seen = '', [], set()
     nid = _link(_selected(nodes, ref))
     while nid in nodes and nid not in seen and len(seen) < 64:
@@ -470,7 +502,7 @@ def _model(nodes, ref, name_of=_basename):
             model = name_of(_selected(nodes, inputs.get('ckpt_name') or inputs.get('unet_name')
                                         or inputs.get('model_name') or inputs.get('diffusion_model'))) or model
             name = name_of(inputs.get('lora_name') or inputs.get('lora_名称'))
-            if name and 'lora' in kind and len(loras) < 32:
+            if name and 'lora' in kind and len(loras) < 32 and (not gallery or inputs.get('enabled') is not False):
                 item = {'name': name}
                 for key, src in (('model_weight', 'strength_model'), ('clip_weight', 'strength_clip')):
                     raw_w = inputs.get(src)
@@ -480,8 +512,18 @@ def _model(nodes, ref, name_of=_basename):
                     if weight is not None:
                         item[key] = weight
                 loras.append(item)
-        loras.extend(reversed(list(_stack(inputs, name_of))[:max(0, 32 - len(loras))]))
         nid = _link(_selected(nodes, inputs.get('model') or inputs.get('模型')))
+        if not gallery:
+            # Only original structured evidence is eligible for exact rerolls.
+            loras.extend(reversed(list(islice(_stack(inputs, name_of), 32 - len(loras)))))
+            continue
+        loras.extend(reversed(list(islice(_loader_slots(kind, inputs), 32 - len(loras)))))
+        stack = _link(_selected(nodes, inputs.get('lora_stack') or inputs.get('optional_lora_stack')))
+        while stack in nodes and stack not in seen and len(seen) < 64 and len(loras) < 32:
+            seen.add(stack)
+            source, ports = nodes[stack]
+            loras.extend(reversed(list(islice(_loader_slots(source, ports), 32 - len(loras)))))
+            stack = _link(_selected(nodes, ports.get('lora_stack') or ports.get('optional_lora_stack')))
     return model, loras[::-1]
 
 
@@ -582,7 +624,8 @@ def _comfy(obj, *, details=False):
     settings = _settings({k: resolve(v, k) for k, v in raw.items()})
     pos = _conditioning(nodes, positive, 'positive')
     neg = _conditioning(nodes, negative, 'negative')
-    model, loras = _model(nodes, sampler.get('model', guider.get('model')), _resource_key if details else _basename)
+    model, loras = _model(nodes, sampler.get('model', guider.get('model')),
+                          _resource_key if details else _basename, gallery=not details)
     if pos or neg or settings or loras:
         result = _result('comfyui', pos, neg, settings, model, loras)
         if not details:
@@ -708,11 +751,14 @@ def inspect_media(path: Path, *, verify=None) -> dict:
                 return _result()
             result = _result('comfyui')
             result['bridge_style'] = recipe
+            stacks = {side: recipe.get(side + '_all', recipe[side]) for side in ('moss', 'k2')}
+            result['loras'] = [dict(row, stage=group['stage']) for group in style_record.groups(stacks)
+                               for row in group['loras']]
         else:
             result = _parse(fields, png)
         if result and size and not {'width', 'height'} & result['settings'].keys():
             result['settings'].update(zip(('width', 'height'), size))
-        return result or _result()
+        return split_gallery_loras(result) if result else _result()
     except PromptTooLong as exc:
         return dict(_result(), warning=str(exc))
     except (ValueError, TypeError, OverflowError, RecursionError):

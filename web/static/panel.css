@@ -1,7 +1,8 @@
 /* Host only. UI within a panel is themed by theme-panel.css instead. */
 .panel-host { grid-area:workspace; position:relative; display:flex; padding:var(--gap) var(--edge); overflow:hidden; }
 .panel-frame { width:100%; height:100%; min-width:0; min-height:0; display:block; border:1px solid var(--line); border-radius:var(--r); background:var(--panel); }
-.panel-host:has(iframe:is([data-panel-url="/plugin/creative_studio/"],[data-panel-url="/plugin/toolflow/"])) { padding:0; }
+.panel-frame[hidden] { display:none; }
+.panel-host:has(#panelFrame:is([data-panel-url="/plugin/creative_studio/"],[data-panel-url="/plugin/toolflow/"])) { padding:0; }
 .panel-frame:is([data-panel-url="/plugin/creative_studio/"],[data-panel-url="/plugin/toolflow/"]) { border-radius:0; border:0; }
 #panelEntryBox .hbtn { min-width:48px; min-height:44px; }
 #mobilePanels { display:none; }

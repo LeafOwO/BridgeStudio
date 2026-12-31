@@ -86,6 +86,28 @@ class GalleryShelfTests(unittest.TestCase):
     def first(self):
         return self.get('list', kind='image')['items'][0]
 
+    def test_inline_tags_reindex_without_losing_overrides_or_name_search(self):
+        picture(self.src, '<lora:brush:-0.55:0>\nleaf')
+        item = self.first()
+        self.post('edit', **ref(item), negative='override')
+        shelf = sys.modules[self.routes['GET', 'list'].__module__]
+        with shelf.database() as db, sqlite_util.immediate_tx(db):
+            db.execute('UPDATE media SET parser=10,auto=?', (json.dumps({'positive':'old'}),))
+        row = self.get('list', q='brush')['items'][0]
+        self.assertEqual((row['positive'], row['negative']), ('leaf', 'override'))
+        self.assertEqual(self.get('detail', **ref(row))['auto']['loras'][0]['clip_weight'], 0)
+
+    def test_cover_match_uses_exact_relative_name_and_rejects_ambiguity(self):
+        from agentbridge.services import lora
+        rows = [dict(name='Ink', rel='A/Ink.safetensors', preview='a.png'),
+                dict(name='Ink', rel='B/Ink.safetensors', preview='b.png')]
+        with patch.object(lora, 'scan_loras', return_value=rows) as scan:
+            data = self.post('lora-info', names=['Ink', 'B/INK', 'missing'])['items']
+        scan.assert_called_once()
+        self.assertIn('warning', data[0])
+        self.assertEqual(data[1]['preview'], 'b.png')
+        self.assertIn('warning', data[2])
+
     def test_lora_baseline_filter(self):
         meta = PngImagePlugin.PngInfo()
         graph = {'1': dict(class_type='LoraLoader', inputs=dict(lora_name='sub/Ink.safetensors',
@@ -124,6 +146,7 @@ class GalleryShelfTests(unittest.TestCase):
             for _ in range(2):
                 auto = self.get('detail', **ref(item))['auto']
                 recipe = auto['bridge_style']
+                self.assertEqual([r['name'] for r in auto['loras']], ['ink', 'boost', 'ink'] if moss else ['ink'])
                 self.assertEqual(recipe['moss'], ' '.join([row['tag']] * 2) if moss else '')
                 self.assertEqual(recipe['k2'], row['tag'] if k2 else '')
                 if moss:
@@ -132,7 +155,7 @@ class GalleryShelfTests(unittest.TestCase):
     def test_local_browser_guards(self):
         self.assertGreaterEqual(len(self.routes), 8)
         for method, name in self.routes:
-            if name not in {'list', 'detail', 'sources', 'thumb', 'source', 'edit', 'batch', 'trash', 'copies', 'semantic'}:
+            if name not in {'list', 'detail', 'sources', 'thumb', 'source', 'edit', 'batch', 'trash', 'copies', 'semantic', 'lora-info'}:
                 continue
             self.assertTrue(self.routes[method, name].local_browser_only)
             for role, ip in [('viewer', '127.0.0.1'), ('admin', '192.0.2.5'), (None, None)]:
@@ -187,6 +210,26 @@ class GalleryShelfTests(unittest.TestCase):
             graph['nodes'][0]['type'] = 'PreviewImage'
             path.write_text(json.dumps(graph))
             self.assertFalse(self.first()['workflow_match'])
+
+    def test_tone_is_lazy_versioned_and_combines_with_manual_color(self):
+        shelf = sys.modules[self.routes['GET', 'list'].__module__]
+        photo = Image.new('RGBA', (32, 32), (0, 0, 255, 0))
+        photo.paste('red', (0, 0, 8, 32))
+        photo.save(self.src)
+        with patch.object(shelf, '_image_tone', wraps=shelf._image_tone) as decode:
+            first = self.first()
+            decode.assert_not_called()
+            key = shelf.note_key(first['scope'], first['relative'])
+            plugins.call_capability('annotations.update', dict(type='gallery', id=key, color='blue'), plugin='annotations')
+            self.assertEqual(self.get('list', tone='red', color='blue')['count'], 1)
+            self.assertEqual(self.get('list', tone='blue')['count'], 0)
+            self.assertEqual(self.get('list', tone='red', color='red')['count'], 0)
+            self.assertEqual(decode.call_count, 1)
+            Image.new('RGB', (48, 32), 'blue').save(self.src)
+            self.assertEqual(self.get('list', tone='blue')['count'], 1)
+            self.assertEqual(decode.call_count, 2)
+        with self.assertRaises(CliError):
+            self.get('list', tone='unknown')
 
     def test_mark_filter_intersection_and_sorted_pages(self):
         first = self.first()

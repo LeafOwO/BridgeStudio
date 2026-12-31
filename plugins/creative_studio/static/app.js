@@ -341,11 +341,12 @@ function install(r){
 async function boot(){
   const [config,data]=await Promise.all([api('settings'),api('state')]);
   S.config=config;await discoverCreativeTools(data);install(data);
+  window.resumeWorkflow=run(receiveWorkflow);
   bridge.post('creative.ready',{});
   $('commands').replaceChildren(btn('资料',()=>document.body.classList.toggle('toggleLeft')),
     btn('历史',revisions),btn('出图记录',()=>jobsView()),btn('AI',()=>document.body.classList.toggle('toggleRight')),
     btn('设置',settingsView));
-  await run(receiveWorkflow)();
+  await window.resumeWorkflow();
 }
 window.addEventListener('keydown',e=>{
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();run(flush)();}
