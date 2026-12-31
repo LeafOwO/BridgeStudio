@@ -9,7 +9,7 @@
     page: 'library', mode: 'auto', offset: 0, rows: [], selected: new Map(), stack: [],
     target: null, status: null, synced: '', stale: false, managing: false,
     revision: null, query: null,
-    styleOffset: 0, styles: [], file: null, session: null, sending: null
+    styleOffset: 0, styles: [], session: null, sending: null
   };
   const versions = new Map();
   function next(key) {
@@ -125,7 +125,7 @@
   }
   document.querySelectorAll('[data-page]').forEach(b => on(b, 'click', () => page(b.dataset.page)));
   document.querySelectorAll('[data-close]').forEach(b => on(b, 'click', () => b.closest('dialog').close()));
-  click('openInstall', () => page('install'));
+  click('openInstall', () => $('file').click());
   click('jumpStack', () => $('stack').scrollIntoView({block: 'start'}));
 
   // Local index. Search replies and tagged previews may arrive after a new selection.
@@ -180,7 +180,7 @@
   }
   async function loadPreview(box) {
     try {
-      const data = await api.call('preview', {id: box.dataset.preview});
+      const data = await api.call('preview', {id: box.dataset.preview, large: !!box.dataset.large});
       if (!box.isConnected) return;
       const src = L.previewUrl(data?.image);
       if (src) showImage(box, src);
@@ -193,9 +193,35 @@
       loadPreviews();
     }
   }
+  async function copyModel(text, message) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(message);
+    } catch {
+      const input = node('textarea');
+      input.value = text;
+      input.readOnly = true;
+      input.setAttribute('aria-label', '手动复制');
+      (document.querySelector('dialog[open]') || document.body).append(input);
+      input.select();
+      input.onblur = () => input.remove();
+      toast('请手动复制选中内容');
+    }
+  }
   function modelCard(row, readOnly) {
     const card = node('article', 'model');
-    const label = row.model_name || row.name || row.rel || '未命名模型';
+    const {label, base, words, url} = L.profile(row);
+    const cover = button('暂无预览', () => showDetail(row, readOnly), 'cover');
+    cover.setAttribute('aria-label', '查看 ' + label);
+    cover.title = row.rel || label;
+    card.append(cover);
+    if (L.sha(row.id) && !row.missing) {
+      cover.textContent = '读取预览中…';
+      cover.dataset.preview = row.id;
+      cover.dataset.large = '1';
+      observer.observe(cover);
+    }
+    const actions = node('div', 'actions');
     if (!readOnly) {
       const choose = node('input');
       choose.type = 'checkbox';
@@ -206,46 +232,44 @@
         if (choose.checked) state.selected.set(row.id, row); else state.selected.delete(row.id);
         drawSelection();
       });
-      card.append(choose);
-    }
-    const cover = button('暂无预览', () => showDetail(row, readOnly), 'cover');
-    cover.setAttribute('aria-label', '查看 ' + label);
-    cover.title = '在模型旁放置同名图片或 .preview.webp、.preview.png、.preview.jpg';
-    card.append(cover);
-    if (L.sha(row.id) && !row.missing) {
-      cover.textContent = '读取预览中…';
-      cover.dataset.preview = row.id;
-      observer.observe(cover);
-    }
-    const summary = node('div', 'grow');
-    const title = button(label, () => showDetail(row, readOnly), 'name');
-    title.title = label;
-    const path = node('span', 'path', row.rel || '无本地位置');
-    path.title = row.rel || '';
-    const meta = node('div', 'meta');
-    if (row.missing) meta.append(tag('失联', 'warn'));
-    if (row.manager) meta.append(tag('管理器匹配'));
-    if (row.category || row.base_model) meta.append(tag(row.category || row.base_model));
-    if (row.locations?.length > 1) meta.append(tag(`${row.locations.length} 个位置`, 'warn'));
-    if (L.sha(row.id)) meta.append(node('code', 'path', row.id.slice(0, 10)));
-    if (!readOnly) meta.append(node('span', '', size(row.size)));
-    const tags = new Set([...array(row.tags), ...array(row.sidecar_tags)]);
-    for (const item of [...tags].slice(0, 3)) meta.append(tag(item, 'neutral'));
-    summary.append(title, path, meta);
-    card.append(summary);
-    const actions = node('div', 'actions');
-    if (readOnly) {
-      if (row.favorite) actions.append(tag('已收藏'));
-      actions.append(button('详情', () => showDetail(row, true)));
-    } else {
+      actions.append(choose);
       const star = iconButton('star', row.favorite ? '取消本地收藏' : '加入本地收藏', () =>
         busy(star, '…', () => saveEdit(row, {...row, favorite: !row.favorite})));
       star.setAttribute('aria-pressed', String(!!row.favorite));
+      actions.append(star);
+    } else if (row.favorite) {
+      actions.append(tag('已收藏'));
+    }
+    const site = link(url || 'https://civitai.com/search/models?query=' + encodeURIComponent(label), '');
+    site.title = url ? '在 Civitai 查看版本' : '在 Civitai 搜索名称';
+    site.setAttribute('aria-label', site.title);
+    site.className = 'icon';
+    site.append(icon('globe'));
+    actions.append(site);
+    if (!readOnly) {
+      const send = iconButton('plane', '发送到 LoRA 管理器节点', () => openNodes([L.localItem(row)]));
+      send.disabled = !selectable(row);
+      actions.append(send);
+    }
+    actions.append(iconButton('copyIcon', words.length ? '复制触发词' : '复制模型资料', () => words.length ?
+      copyModel(words.join(', '), '已复制触发词') : copyModel(L.modelBrief(row), '已复制模型资料')));
+    const summary = node('div', 'cardSummary');
+    const title = button(label, () => showDetail(row, readOnly), 'name');
+    title.title = [label, row.rel, size(row.size)].filter(Boolean).join(' · ');
+    const meta = node('div', 'meta');
+    meta.append(tag(base || '底模未知'));
+    if (row.missing) meta.append(tag('失联', 'warn'));
+    else if (row.locations?.length > 1) meta.append(tag(row.locations.length + ' 个位置', 'warn'));
+    else if (row.category && row.category.replace(/\s+/g, '').toLowerCase() !== base.replace(/\s+/g, '').toLowerCase()) {
+      meta.append(tag(row.category, 'neutral'));
+    }
+    summary.append(title, meta);
+    if (!readOnly) {
       const add = iconButton('plus', '加入组合栈', () => addLocal([row]));
       add.disabled = !selectable(row);
-      actions.append(star, add);
+      summary.append(add);
     }
-    card.append(actions);
+    card.append(actions, summary);
     return card;
   }
   function paintModes() {
@@ -326,7 +350,7 @@
         const filtered = query.q || query.category || query.duplicates || query.favorite || query.missing || offset;
         const msg = filtered ? empty('没有匹配的模型', '换个关键词或放宽筛选条件。', button('清空筛选', reset)) :
           query.mode === 'manager' ? empty('管理器清单为空', '可在管理器页手动同步。') :
-          empty('模型库为空', '可以在设置中指定模型目录，或直接安装本地模型。', button('安装模型', () => page('install'), 'accent'));
+          empty('模型库为空', '可以在设置中指定模型目录，或直接安装本地模型。', button('安装模型', () => $('file').click(), 'accent'));
         $('results').append(msg);
       }
       pager($('pager'), offset, query.limit, data.total, list);
@@ -463,15 +487,20 @@
   function showDetail(row, readOnly) {
     const dialog = $('detail'), body = $('detailBody');
     const current = next('preview');
-    $('detailTitle').textContent = row.model_name || row.name || row.rel || '模型详情';
+    const {label: modelName, base, words, url} = L.profile(row);
+    $('detailTitle').textContent = modelName;
     const preview = node('div');
     body.replaceChildren(preview, info([
       ['SHA-256', row.id], ['相对名', row.rel], ['文件大小', readOnly ? '' : size(row.size)],
-      ['底模', row.base_model || row.manager?.base_model],
-      ['触发词', [...new Set([...array(row.words), ...array(row.manager?.words)])].join(', ')],
+      ['底模', base], ['触发词', words.join(', ')],
       ['文件标签', array(row.sidecar_tags).join(' · ')],
       ['管理器标签', array(readOnly ? row.tags : row.manager?.tags).join(' · ')], ['模型 ID', row.model_id], ['版本 ID', row.version_id]
     ]));
+    const quick = node('div', 'row');
+    if (url) quick.append(link(url, '打开 Civitai ↗'));
+    if (words.length) quick.append(button('复制触发词', () => copyModel(words.join(', '), '已复制触发词')));
+    quick.append(button('复制 AI 资料', () => copyModel(L.modelBrief(row), '已复制模型资料 JSON')));
+    body.append(quick);
     if (readOnly) {
       body.append(hint('这是只读快照。管理器收藏：' + (row.favorite ? '已收藏' : '未收藏')));
       if (L.sha(row.id)) body.append(button('在本地库查找', () => {
@@ -488,6 +517,9 @@
         body.append(locations);
       }
       if (row.missing) body.append(node('p', 'warn', '文件失联，资料仍保留。重新扫描后可更新状态。'));
+      if (selectable(row)) {
+        quick.append(button('发送到节点', () => openNodes([L.localItem(row)])));
+      }
       const category = field('分类', row.category, 80), tags = field('手工标签 · 用逗号分隔', array(row.tags).join(', '), 1500);
       const note = field('备注', row.note, 2000, true);
       const favorite = node('input'), label = node('label');
@@ -531,7 +563,7 @@
       for (const source of array(row.sources)) body.append(sourceCard(source));
     }
     if (L.sha(row.id) && !row.missing) {
-      api.call('preview', {id: row.id}).then(data => {
+      api.call('preview', {id: row.id, large:true}).then(data => {
         const src = L.previewUrl(data?.image);
         if (src && current() && dialog.open) showImage(preview, src, '模型预览');
       }).catch(() => { if (current()) preview.append(hint('本地预览暂不可用')); });
@@ -690,7 +722,7 @@
     $('bridgeControls').hidden = !embedded;
     if (!embedded) $('sendHint').textContent = '独立页面可复制或导出组合。在工作台内打开即可发送草稿。';
     const locked = !!state.sending;
-    for (const key of ['clear', 'send', 'sendWorkflow', 'copy', 'export']) $(key).disabled = !rows.length || locked;
+    for (const key of ['clear', 'send', 'sendWorkflow', 'sendStack', 'copy', 'export']) $(key).disabled = !rows.length || locked;
     $('sendMode').disabled = locked;
     box.replaceChildren();
     if (!rows.length) box.append(empty('组合栈还是空的', '在模型库点加号，或多选后一次加入。'));
@@ -777,6 +809,56 @@
     finally { state.sending = null; drawStack(); }
   });
   on(window, 'pagehide', () => state.sending?.abort());
+
+  let nodeItems = [];
+  async function openNodes(rows) {
+    const active = rows.filter(item => item.active);
+    nodeItems = L.stackPayload(active);
+    $('nodeFiles').textContent = active.map(item => item.name).join(' · ');
+    $('nodeMode').value = 'append';
+    $('nodeDialog').showModal();
+    await loadNodes();
+  }
+  async function loadNodes() {
+    const current = next('nodes');
+    $('targetNode').replaceChildren();
+    $('loadNodes').disabled = $('confirmNode').disabled = true;
+    $('nodeInfo').textContent = '正在读取 ComfyUI 当前工作流…';
+    try {
+      const result = await api.run('nodes');
+      if (!current() || !$('nodeDialog').open) return;
+      const targets = array(result.items);
+      $('targetNode').replaceChildren(...targets.map(item => new Option(item.label, item.target)));
+      $('confirmNode').disabled = !targets.length;
+      $('nodeInfo').textContent = targets.length ? '仅发送已启用项。管理器合并同名项时可能沿用节点中的权重和启用状态。' : '请在 ComfyUI 打开含可用 LoRA Manager 节点的工作流。';
+    } catch (error) {
+      if (current()) $('nodeInfo').textContent = error.message;
+    } finally {
+      if (current()) $('loadNodes').disabled = false;
+    }
+  }
+  click('sendStack', () => openNodes(state.stack));
+  click('loadNodes', loadNodes);
+  on($('nodeDialog'), 'cancel', event => { if ($('closeNode').disabled) event.preventDefault(); });
+  click('confirmNode', async () => {
+    const target = $('targetNode').value, mode = $('nodeMode').value;
+    if (!target || $('confirmNode').disabled) return;
+    if (mode === 'replace' && !confirm('替换所选节点的全部 LoRA？')) return;
+    $('confirmNode').disabled = true;
+    const controls = ['closeNode', 'loadNodes', 'nodeMode', 'targetNode'];
+    for (const id of controls) $(id).disabled = true;
+    $('nodeInfo').textContent = '正在核对模型与节点…';
+    try {
+      const result = await api.run('send-node', {items:nodeItems, target, mode, confirm:true});
+      check(result.sent, '未收到管理器回执');
+      $('nodeDialog').close();
+      toast('管理器已接收，请在 ComfyUI 核对节点');
+    } catch (error) {
+      $('nodeInfo').textContent = error.message + ' 请在 ComfyUI 核实后刷新节点。';
+    } finally {
+      for (const id of controls) $(id).disabled = false;
+    }
+  });
 
   // Picker is local-only, including when the library view is set to manager.
   let pickAction;
@@ -1109,25 +1191,12 @@
   // One staged file per panel. Cancel waits for the current chunk, never repeats install.
   function uploadControls() {
     const s = state.session;
+    const locked = !!(s?.stopping || s?.installing);
     $('file').disabled = !!s;
-    $('stage').disabled = !!s || !state.file;
-    $('cancel').disabled = !s || s.stopping || s.installing;
-    $('commit').disabled = !s?.result || s.stopping || s.installing || s.submitted;
-    $('folder').disabled = !!s?.installing;
-  }
-  function chooseFile(files) {
-    check(!state.session, '请先取消或完成当前暂存');
-    state.file = null;
-    $('fileInfo').textContent = '尚未选择文件';
-    $('progress').hidden = true;
-    uploadControls();
-    check(files?.length === 1, '一次只能选择一个文件');
-    const file = files[0];
-    L.validateFile(file);
-    state.file = file;
-    $('fileInfo').textContent = `${file.name} · ${size(file.size)}`;
-    $('uploadInfo').textContent = '点击上传并校验，不会自动安装。';
-    uploadControls();
+    $('stop').disabled = $('cancel').disabled = locked;
+    $('commit').disabled = !s?.result || locked || s.lookup || s.submitted;
+    $('folder').disabled = !s?.result || locked || s.submitted || s.result.duplicate;
+    $('lookup').disabled = locked || !!s?.lookup || !!s?.submitted;
   }
   function fileDrop(input, choose) {
     const area=input.closest('.drop');
@@ -1141,39 +1210,109 @@
       }
     });
   }
-  fileDrop($('file'), chooseFile);
   fileDrop($('lensFiles'), readLens);
-  click('stage', async () => {
-    if (state.session || !state.file) return;
-    const session = state.session = {controller: new AbortController()};
+  on($('file'), 'change', () => { if ($('file').files.length) return chooseFile([...$('file').files]); });
+  on(window, 'message', event => {
+    if (!embedded || event.source !== window.parent || event.origin !== location.origin ||
+        event.data?.type !== 'bridge.lora.install' || !(event.data.file instanceof File)) return;
+    return chooseFile([event.data.file]);
+  });
+  on(window, 'dragover', event => {
+    if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+  });
+  on(window, 'drop', event => {
+    if (event.defaultPrevented) return;
+    const files = Array.from(event.dataTransfer?.files || []);
+    if (!files.some(file => /\.safetensors$/i.test(file.name))) return;
+    event.preventDefault();
+    return chooseFile(files);
+  });
+  on($('folder'), 'input', () => { if (state.session) state.session.manual = true; });
+  function displayInstall(s, match) {
+    const data = s.result, source = match?.source;
+    const base = source?.base_model || data.base_model || '未识别，请核对目标目录';
+    s.ticket = match?.ticket || '';
+    const words = source?.words?.length ? source.words : array(data.words);
+    if (!s.manual) $('folder').value = match?.folder ?? data.folder ?? '';
+    $('modelInfo').replaceChildren(info([['模型', source?.title || data.model_name], ['底模', base],
+      ['触发词', words.join(', ')], ['标签', array(source?.tags).join(' · ')]]));
+    if (source) $('modelInfo').append(link(source.url, '在 Civitai 查看匹配版本 ↗'));
+    const image = L.previewUrl(match?.image);
+    if (image) showImage($('installCover'), image, 'Civitai 预览');
+    else $('installCover').textContent = '暂无预览';
     uploadControls();
+  }
+  async function lookup(s) {
+    if (!s?.result || s.lookup || s.submitted || s.stopping) return;
+    s.lookup = true;
+    $('lookup').hidden = true;
+    $('lookupInfo').textContent = '正在按 SHA-256 匹配 Civitai 版本和封面…';
+    uploadControls();
+    try {
+      const match = await api.run('enrich', {upload:s.upload, id:s.result.id}, s.controller.signal);
+      if (s !== state.session || s.stopping) return;
+      displayInstall(s, match);
+      $('lookupInfo').textContent = match.warning || 'Civitai 版本与文件哈希一致';
+      $('lookup').hidden = !match.warning;
+    } catch (e) {
+      if (s !== state.session || s.stopping) return;
+      displayInstall(s);
+      $('lookupInfo').textContent = e.message + ' 可按本机信息安装。';
+      $('lookup').hidden = false;
+    } finally {
+      s.lookup = false;
+      uploadControls();
+    }
+  }
+  click('lookup', () => lookup(state.session));
+  async function chooseFile(files) {
+    check(!state.session, '请先取消或完成当前暂存');
+    check(files.length === 1, '一次只能选择一个文件');
+    const file = files[0];
+    $('file').value = '';
+    L.validateFile(file);
+    const s = state.session = {controller:new AbortController()};
+    $('fileInfo').textContent = file.name + ' · ' + size(file.size);
+    $('installCover').textContent = '暂无预览';
+    $('folder').value = '';
+    $('modelInfo').replaceChildren();
+    $('lookup').hidden = true;
+    $('lookupInfo').textContent = '本机校验后，使用文件 SHA-256 匹配 Civitai。';
     $('progress').value = 0;
     $('progress').hidden = false;
     $('uploadInfo').textContent = '正在建立本机暂存…';
+    $('commit').textContent = '确认安装';
+    uploadControls();
+    $('installDialog').showModal();
     try {
-      session.work = L.stageFile(api, state.file, session, (done, total) => {
+      s.work = L.stageFile(api, file, s, (done, total) => {
         $('progress').value = done / total;
-        if (!session.stopping) $('uploadInfo').textContent = done === total ? '上传完成，正在核对 SHA-256…' : `已暂存 ${size(done)} / ${size(total)}`;
+        if (!s.stopping) $('uploadInfo').textContent = done === total ? '正在校验文件…' : '已暂存 ' + size(done) + ' / ' + size(total);
       });
-      session.result = await session.work;
-      const result = session.result;
-      $('uploadInfo').textContent = `已校验 ${size(result.size)} · ${result.duplicate ? '发现相同内容，确认后将复核并复用已有文件' : '待安装'} · SHA-256: ${result.id}`;
-    } catch (e) {
-      if (!session.stopping) {
-        $('uploadInfo').textContent = e.message + (session.upload ? ' · 请取消暂存后重新选择。' : '');
-        if (!session.upload) state.session = null;
+      s.result = await s.work;
+      if (s.stopping) return;
+      const {id, duplicate, folders} = s.result;
+      $('progress').hidden = true;
+      $('uploadInfo').textContent = 'SHA-256 · ' + id;
+      $('folders').replaceChildren(...array(folders).map(name => new Option(name, name)));
+      displayInstall(s);
+      if (duplicate) {
+        $('commit').textContent = '复用已有模型';
+        $('lookupInfo').textContent = '发现相同内容，确认后将复核并定位已有模型。';
+      } else await lookup(s);
+    } catch (error) {
+      if (!s.stopping) {
+        $('uploadInfo').textContent = error.message;
+        $('lookupInfo').textContent = '请关闭弹窗后重新选择文件。';
       }
     } finally { uploadControls(); }
-  });
-  function release(message) {
-    state.session = state.file = null;
-    $('file').value = '';
-    $('fileInfo').textContent = '尚未选择文件';
-    $('progress').hidden = true;
-    $('uploadInfo').textContent = message;
+  }
+  function release() {
+    state.session = null;
+    $('installDialog').close();
     uploadControls();
   }
-  click('cancel', async () => {
+  async function cancelInstall() {
     const s = state.session;
     if (!s || s.stopping || s.installing) return;
     s.stopping = true;
@@ -1182,27 +1321,40 @@
     $('uploadInfo').textContent = '正在停止暂存…';
     await s.work.catch(() => {});
     try {
-      if (s.upload) await api.call('cancel', {upload: s.upload});
-      release(s.submitted ? '已结束暂存，不会撤销已提交的安装。请刷新核实。' : '暂存已结束。');
-    } catch (e) { release(e.message + ' · 暂存清理未确认，请等待过期。'); }
-  });
+      if (s.upload) await api.call('cancel', {upload:s.upload});
+    } finally { release(); }
+  }
+  click('cancel', cancelInstall);
+  click('stop', cancelInstall);
+  on($('installDialog'), 'cancel', e => { e.preventDefault(); return cancelInstall(); });
   click('commit', async () => {
-    const s = state.session, folder = $('folder').value;
-    if (!s?.result || s.stopping || s.submitted) return;
+    const s = state.session, folder = $('folder').value.trim();
+    if (!s?.result || s.stopping || s.lookup || s.submitted) return;
     check(!folder || L.relative(folder), '请输入安全的相对子目录，层级间使用 /');
-    const path = (folder ? folder + '/' : '') + state.file.name;
     const id = s.result.id;
-    if (!confirm(`确认安装 ${path}？\n${size(s.result.size)} · SHA-256: ${id}\n${s.result.duplicate ? '已发现相同内容。' : ''}不会覆盖已有文件。`)) return;
     s.installing = s.submitted = true;
     uploadControls();
     $('uploadInfo').textContent = '安装中，请勿重复提交…';
     try {
-      const installed = await api.run('install', {upload: s.upload, id, folder, confirm: true});
-      release(installed.duplicate ? `已存在相同内容：${installed.rel}，未重复安装。` : `安装完成：${installed.rel}。可在模型库中检索。`);
+      const installed = await api.run('install', {upload:s.upload, id, folder, confirm:true, ticket:s.ticket});
+      release();
+      const warnings = array(installed.warnings);
+      toast([(installed.duplicate ? '已复用 ' : '已安装 ') + installed.rel, ...warnings].join(' · '), !!warnings.length);
+      page('library');
       await refresh(true);
-    } catch (e) {
+      if (installed.duplicate || !state.rows.some(row => row.id === id)) {
+        $('q').value = id;
+        await list();
+      }
+    } catch (error) {
+      if (state.session !== s) throw error;
       s.installing = false;
-      $('uploadInfo').textContent = e.message + ' · 未重试。请先刷新索引核实，再结束暂存。';
+      if (['busy', 'bad_param'].includes(error.code)) {
+        s.submitted = false;
+        $('uploadInfo').textContent = error.message + ' 请核对目标目录后重试。';
+      } else {
+        $('uploadInfo').textContent = error.message + ' 请刷新索引核实后再试。';
+      }
       uploadControls();
     }
   });

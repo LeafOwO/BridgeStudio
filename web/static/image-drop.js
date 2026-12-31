@@ -4,6 +4,7 @@
   const image = file => file.type?.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(file.name);
   const hasImage = transfer => Array.from(transfer.files || []).some(image) ||
     Array.from(transfer.items || []).some(item => item.kind === 'file' && image(item));
+  const hasLoRA = transfer => Array.from(transfer.files || []).some(file => /\.safetensors$/i.test(file.name));
   const installed = new WeakSet();
 
   function gallery(files) {
@@ -74,9 +75,16 @@
     const files = Array.from(event.dataTransfer?.files || []);
     const images = files.filter(image);
     const workflows = files.filter(file => /\.json$/i.test(file.name));
-    if (!images.length && !workflows.length) return;
+    const lora = hasLoRA(event.dataTransfer);
+    if (!lora && !images.length && !workflows.length) return;
     const panels = window.agentBridgePanels;
     if (doc !== document && (!panels.current() || doc.defaultView?.top !== window)) return;
+    if (lora) {
+      event.preventDefault();
+      if (files.length !== 1) return toast('请一次拖入一个 LoRA 文件');
+      if (!panels.localAdmin?.()) return toast('请在本机管理员会话中安装 LoRA');
+      return sendToPanel('lora_hub', 'installDialog', {type:'bridge.lora.install', file:files[0]});
+    }
     const toolflow = panels.current() === 'toolflow';
     if (workflows.length) {
       if (!window.importStudioWorkflow) return;
@@ -115,6 +123,6 @@
     doc.querySelectorAll('iframe').forEach(installPanel);
   }
 
-  window.StudioImageDrop = {installPanel, hasImage};
+  window.StudioImageDrop = {installPanel, hasImage, hasLoRA};
   install(document);
 })();

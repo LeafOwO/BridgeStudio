@@ -78,6 +78,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with self.state.lock:
             self.state.requests.append(("GET", self.path))
             mode = self.state.mode
+        if parsed.path == '/api/lm/get-registry':
+            node = dict(id=0 if mode == 'subgraph' else 7, type=0, graph_id='abc', graph_name='demo', title='Ink', mode=0,
+                        capabilities={'supports_lora': True})
+            nodes = {'abc:7': dict(node, mode=4 if mode == 'bypass' else 0), 'abc:8': dict(node, id=8, exclude_send=True),
+                     'abc:9': dict(node, id=9, mode=2), 'abc:10': dict(node, id=10, capabilities={}),
+                     'abc:11': dict(node, id=11, type=1, capabilities={'supports_lora': False})}
+            tabs = {'second': {}} if mode == 'switched' else {'first': {}}
+            data = dict(nodes=nodes, tabs=tabs, tab_count=2 if mode == 'multiple' else 1)
+            self._json(200, {'success': True, 'data': data})
+            return
         if parsed.path == "/loras":
             if mode == "ui_redirect":
                 self._send(302, "text/plain", b"redirect", {"Location": "/login"})
@@ -132,6 +142,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.state.posts.append((parsed.path, body))
         if mode == "write_500":
             self._send(500, "application/json", b"{\"error\":\"unknown\"}")
+        elif parsed.path == '/api/lm/update-lora-code':
+            self._json(200, {'success': True, 'results': [dict(node_id=0 if mode == 'subgraph' else 7, graph_id='abc', success=mode != 'failed')]})
         elif parsed.path in ("/api/lm/loras/save-metadata", "/api/lm/loras/relink-civitai"):
             self._json(200, {"success": True})
         else:
@@ -165,6 +177,50 @@ class ManagerTests(unittest.TestCase):
             self.state.mode = "ok"
             self.state.requests.clear()
             self.state.posts.clear()
+
+    def test_nodes_keep_inventory_recheck_targets_and_send_only_active_entries_once(self):
+        manager = self.manager()
+        _, listing = self.sync(manager)
+        snapshot = listing['snapshot']
+        check = lambda: None
+        items = [dict(name='a/b.c.safetensors', strength=0.5, clipStrength=0.0, active=True),
+                 dict(name='disabled.safetensors', active=False)]
+        nodes = manager.nodes(check)['items']
+        self.assertEqual([n['label'] for n in nodes], ['demo · Ink #7'])
+        target = nodes[0]['target']
+        self.assertTrue(manager.send(target, 'replace', lambda: items, check)['sent'])
+        self.assertEqual(self.state.posts, [('/api/lm/update-lora-code', dict(mode='replace',
+                         lora_code='<lora:a/b.c:0.5:0.0>', node_ids=[dict(node_id=7, graph_id='abc')]))])
+        self.assertEqual(manager.status()['snapshot'], snapshot)
+        with self.assertRaises(CliError):
+            manager.send(target, 'append', lambda: items, check)
+        target = manager.nodes(check)['items'][0]['target']
+        self.state.mode = 'bypass'
+        with self.assertRaises(CliError):
+            manager.send(target, 'append', lambda: items, check)
+        self.assertEqual(len(self.state.posts), 1)
+        self.state.mode = 'ok'
+        target = manager.nodes(check)['items'][0]['target']
+        self.state.mode = 'switched'
+        with self.assertRaises(CliError):
+            manager.send(target, 'replace', lambda: items, check)
+        target = manager.nodes(check)['items'][0]['target']
+        self.state.mode = 'multiple'
+        with self.assertRaises(CliError):
+            manager.send(target, 'replace', lambda: items, check)
+        with self.assertRaises(CliError):
+            manager.nodes(check)
+        self.assertEqual(len(self.state.posts), 1)
+        self.state.mode = 'failed'
+        target = manager.nodes(check)['items'][0]['target']
+        with self.assertRaises(CliError):
+            manager.send(target, 'append', lambda: items, check)
+        self.assertEqual(len(self.state.posts), 2)
+        self.state.mode = 'subgraph'
+        target = manager.nodes(check)['items'][0]['target']
+        items[0]['strength'] = 1e-5
+        manager.send(target, 'append', lambda: items, check)
+        self.assertEqual(self.state.posts[-1][1]['lora_code'], '<lora:a/b.c:0.00001:0.0>')
 
     def manager(self):
         return Manager(self.base, self.model.parents[1])

@@ -36,7 +36,7 @@ GROUPS = {
     'plugins/models': 'web_api.py',
     'plugins/preset': 'web_api.py',
     'plugins/lora': 'web_api.py',
-    'plugins/lora_hub': 'catalog.py files.py lab.py manager.py sites.py styles.py README.md',
+    'plugins/lora_hub': 'catalog.py files.py lab.py manager.py metadata.py sites.py styles.py README.md',
     'plugins/lora_hub/static': 'index.html app.css app.js logic.js',
     'plugins/civitai_hub': 'assets.py buzz.py client.py daily.py generate.py generate_mapping.py generate_preflight.py media.py normalize.py plugin.py README.md',
     'plugins/civitai_hub/static': 'index.html app.css app.js',

@@ -17,11 +17,13 @@ import re
 import secrets
 import stat
 import struct
+import tempfile
 import threading
 import time
 from typing import Callable
 
 from agentbridge.output import CliError
+from . import metadata
 
 
 MAX_STAGING = 8 * 1024 ** 3
@@ -216,7 +218,7 @@ def _shape_bytes(shape, dtype: str) -> int:
     return count * _DTYPE_BYTES[dtype]
 
 
-def _validate_header(raw: bytes, total_size: int) -> dict:
+def _validate_header(raw: bytes, total_size: int, name: str) -> dict:
     if len(raw) < 8:
         _fail("bad_param", "safetensors 文件缺少 header 长度")
     header_size = struct.unpack("<Q", raw[:8])[0]
@@ -274,7 +276,28 @@ def _validate_header(raw: bytes, total_size: int) -> dict:
         cursor = end
     if cursor != payload_size or not cursor:
         _fail("bad_param", "tensor 数据区为空或存在未声明数据")
-    return {"header_size": header_size, "tensors": len(ranges), "adapter_tensors": len(adapter_keys)}
+    return {"header_size": header_size, "tensors": len(ranges), "adapter_tensors": len(adapter_keys),
+            "fields": metadata.header_fields(header.get("__metadata__", {}), name)}
+
+
+def _read_header(stream, size, name):
+    prefix = stream.read(8)
+    length = int.from_bytes(prefix, "little")
+    if len(prefix) != 8 or not 0 < length <= min(MAX_HEADER, size - 8):
+        _fail("bad_param", "safetensors header 超出限制")
+    raw = prefix + stream.read(length)
+    if len(raw) != length + 8:
+        _fail("stale", "文件在校验期间发生变化")
+    return raw, _validate_header(raw, size, name)
+
+
+def cached_fields(path: Path):
+    """Update old catalog entries without rehashing gigabytes of unchanged weights."""
+    info = _plain_file(path)
+    with path.open("rb") as stream:
+        _, details = _read_header(stream, info.st_size, path.name)
+    _same_file(info, _plain_file(path))
+    return details["fields"]
 
 
 def _inspect_path(path: Path, check: _CHECK | None, *, part=None) -> dict:
@@ -288,17 +311,9 @@ def _inspect_path(path: Path, check: _CHECK | None, *, part=None) -> dict:
         with path.open("rb") as stream:
             opened = os.fstat(stream.fileno())
             _same_file(info, opened, staged=part is not None, same_source=False)
-            prefix = stream.read(8)
-            header_size = int.from_bytes(prefix, "little")
-            if len(prefix) != 8 or not 0 < header_size <= min(MAX_HEADER, info.st_size - 8):
-                _fail("bad_param", "safetensors header 超出限制")
-            header = stream.read(header_size)
-            if len(header) != header_size:
-                _fail("stale", "文件在校验期间发生变化")
-            details = _validate_header(prefix + header, info.st_size)
-            digest.update(prefix)
-            digest.update(header)
-            remaining = info.st_size - header_size - 8
+            raw, details = _read_header(stream, info.st_size, part["name"] if part else path.name)
+            digest.update(raw)
+            remaining = info.st_size - len(raw)
             while remaining:
                 _call_check(check)
                 block = stream.read(min(remaining, READ_CHUNK))
@@ -360,6 +375,57 @@ def scan(root: Path, check: _CHECK | None) -> list[dict]:
             rel = _safe_rel(path.relative_to(root).as_posix(), "rel")
             result.append({"rel": rel, **inspect_file(path, check)})
     return sorted(result, key=lambda row: row["rel"])
+
+
+def save_companions(model, info, match, details, check):
+    """Publish LoRA Manager sidecars independently, preserving existing files."""
+    outputs = {}
+    base = details.get('base_model', '')
+    words = details.get('words', [])
+    if source := match.get('source'):
+        # Manager imports a version only when it can locate its primary file.
+        primary = dict(name=model.name, primary=True, sizeKB=info['size'] / 1024,
+                       hashes={'SHA256': info['id'].upper()})
+        data = dict(modelId=source['model_id'], id=source['version_id'], baseModel=base,
+                    model=dict(name=source['title'], tags=source['tags']), trainedWords=words, files=[primary])
+        outputs['.civitai.info'] = json.dumps(data, ensure_ascii=False, indent=2).encode()
+    elif words:
+        # A partial .metadata.json makes Manager skip the model during discovery.
+        data = dict(file_name=model.stem, model_name=details.get('model_name') or model.stem,
+                    file_path=model.as_posix(), size=info['size'], modified=time.time(), sha256=info['id'],
+                    base_model=base, preview_url='', from_civitai=False, civitai={'trainedWords': words})
+        outputs['.metadata.json'] = json.dumps(data, ensure_ascii=False, indent=2).encode()
+    if match.get('image'):
+        outputs['.preview.webp'] = base64.b64decode(match['image'].split(',', 1)[1], validate=True)
+    warnings = []
+    for suffix, content in outputs.items():
+        check()
+        target = model.with_suffix(suffix)
+        temp = None
+        try:
+            _check_existing_components(target.parent)
+            with tempfile.NamedTemporaryFile(dir=target.parent, suffix='.part', delete=False) as stream:
+                temp = Path(stream.name)
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            check()
+            _check_existing_components(target.parent)
+            if os.name == 'nt':
+                os.rename(temp, target)  # Windows rename refuses an existing destination.
+            else:
+                os.link(temp, target)
+        except FileExistsError:
+            warnings.append(f'{suffix} 已存在，已保留原文件')
+        except OSError:
+            warnings.append(f'{suffix} 写入失败，请检查目录权限和磁盘空间')
+        finally:
+            try:
+                if temp is not None:
+                    temp.unlink(missing_ok=True)
+            except OSError:
+                warnings.append(f'{suffix} 临时文件清理失败')
+    return warnings
 
 
 class Uploads:
@@ -503,7 +569,21 @@ class Uploads:
             self._guard(item)
             item["sha"] = result["id"]
             item["finished"] = True
-            return {"id": result["id"], "sha": result["id"], "size": result["size"]}
+            item["fields"] = result["fields"]
+            return {"id": result["id"], "sha": result["id"], "size": result["size"], **result["fields"]}
+
+    def details(self, upload, sha, *, match=None, ticket=''):
+        """Attach only server-verified source data to the exact staged content."""
+        with self._lock:
+            self._alive()
+            item = self._get(upload)
+            if not item["finished"] or sha != item["sha"]:
+                _fail("stale", "暂存校验信息已变化")
+            if match is not None:
+                item["match"] = match
+            if ticket and item.get('match', {}).get('ticket') != ticket:
+                _fail('stale', '匹配结果已变化，请重新匹配后确认。')
+            return item['fields'], item['match'] if ticket else {}
 
     def install(self, upload: str, sha: str, folder: str, check: _CHECK | None) -> dict:
         self._alive()

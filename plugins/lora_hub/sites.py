@@ -7,7 +7,9 @@ import re
 import time
 from urllib.parse import urlsplit
 
+from agentbridge import plugins
 from agentbridge.output import CliError
+from agentbridge.services import lora
 
 _CIV = 'https://civitai.com'
 _HF = 'https://huggingface.co'
@@ -16,13 +18,13 @@ _MAX_BYTES = 8 * 1024 * 1024
 
 
 def _text(s, limit=160):
-    if not isinstance(s, str) or re.search(r'(?i)(?:\b[a-z]:[\\/]|[\\\x00-\x1f]|https?://|^/|file:|bearer\s)', s):
+    if not isinstance(s, str) or re.search(r'(?i)(?:\b[a-z]:[\\/]|[\\\x00-\x1f\ud800-\udfff]|https?://|^\s*/|file:|bearer\s)', s):
         return ''
     return s.strip()[:limit]
 
 
-def _strings(values):
-    return [s for value in values[:48] if (s := _text(value, 100))] if isinstance(values, list) else []
+def _strings(values, limit=100):
+    return [s for value in values[:48] if (s := _text(value, limit))] if isinstance(values, list) else []
 
 
 def _number(value):
@@ -60,10 +62,13 @@ def _get(url, params=None):
 
 def _civitai(mid, title, tags, version):
     vid = _number(version.get('id'))
+    base = _text(version.get('baseModel'))
+    if base.casefold() in ('other', 'unknown'):
+        base = ''
     return dict(provider='civitai', model_id=mid, version_id=vid,
                 url=f'{_CIV}/models/{mid}' + (f'?modelVersionId={vid}' if vid else ''),
-                title=_text(title) or f'Civitai #{mid}', base_model=_text(version.get('baseModel')),
-                words=_strings(version.get('trainedWords')), tags=_strings(tags))
+                title=_text(title) or f'Civitai #{mid}', base_model=base,
+                words=_strings(lora.trigger_words(version), 256), tags=_strings(tags))
 
 
 def search(provider, q):
@@ -114,7 +119,21 @@ def _manual(url):
     raise CliError('bad_param', '仅接受不含登录信息、令牌、片段或未知查询参数的公开 HTTPS 链接。')
 
 
-def match(provider, sha, url=''):
+def _cover(version):
+    images = version.get('images')
+    if not isinstance(images, list) or not images:
+        return {'image': '', 'warning': '该版本没有公开预览。'}
+    fields = ('url', 'type', 'nsfw', 'nsfwLevel')
+    candidates = [{k: row[k] for k in fields if k in row} for row in images[:32] if isinstance(row, dict)]
+    try:
+        data = plugins.call_capability('civitai.cover', {'images': candidates}, plugin='civitai_hub')['result']
+    except CliError as exc:
+        message = '启用 Civitai 中心后可读取封面。' if exc.code == 'capability_not_found' else 'Civitai 封面获取失败。'
+        return {'image': '', 'warning': message}
+    return {'image': data['image'], 'warning': '' if data['image'] else '该版本没有可用静态预览。'}
+
+
+def match(provider, sha, url='', *, cover=False):
     if not isinstance(sha, str) or not re.fullmatch('[a-f0-9]{64}', sha):
         raise CliError('bad_param', '需要完整的 SHA-256。')
     if provider == 'manual':
@@ -128,7 +147,10 @@ def match(provider, sha, url=''):
                 model = version.get('model')
                 model = model if isinstance(model, dict) else {}
                 record = _civitai(mid, model.get('name') or version.get('name'), model.get('tags'), version)
-                return {**record, 'matched_by': 'sha256', 'time': int(time.time())}
+                source = {**record, 'matched_by': 'sha256', 'time': int(time.time())}
+                if cover:
+                    return {'source': source, **_cover(version)}
+                return source
     elif provider == 'huggingface':
         page = _manual(url)
         repo = urlsplit(page['url']).path.strip('/')

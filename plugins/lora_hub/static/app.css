@@ -82,17 +82,30 @@ nav button[aria-current=page] { color: var(--mint); border-bottom-color: var(--m
 .tiles .model, .style-card { position: relative; display: flex; flex-direction: column; align-items: stretch; padding: 0; gap: 0; min-width: 0; border-radius: 12px; overflow: hidden; background: var(--panel) }
 .cover { display: grid; grid-template: 100% / 100%; place-items: center; padding: 0; border: 0; width: 100%; aspect-ratio: 1; overflow: hidden; border-radius: 0; color: var(--muted); background: var(--raised); font-size: 12px }
 .cover img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: cover }
-.tiles .model > input { position: absolute; top: 10px; left: 10px; width: 19px; height: 19px; cursor: pointer; box-shadow: 0 1px 5px #0006 }
-.tiles .grow, .style-card strong { padding: 10px 11px; text-align: left; overflow: hidden }
+.style-card strong { padding: 10px 11px; text-align: left; overflow: hidden }
+#results { grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 15px }
+#results .model { isolation: isolate; aspect-ratio: 7 / 9; background: var(--raised) }
+#results .cover { height: 100%; color: #c1cccf; aspect-ratio: auto; background: radial-gradient(ellipse at top, #30413f, #192023) }
+#results .actions, .cardSummary { position: absolute; inset-inline: 0; color: white; gap: 2px; flex-wrap: nowrap }
+#results .actions { top: 0; justify-content: flex-end; padding: 5px 6px 18px; background: linear-gradient(#080b10d9, #080b1080 56%, transparent); pointer-events: none }
+#results .actions > *, .cardSummary > * { pointer-events: auto }
+#results .actions input { margin: 0 auto 0 4px; width: 17px; height: 17px; cursor: pointer; box-shadow: 0 1px 4px #0008 }
+#results .icon { display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; color: white; text-decoration: none; border: 0 }
+#results .icon svg { filter: drop-shadow(0 1px 2px #0008); stroke-width: 2 }
+#results .icon:hover:not(:disabled) { background: #ffffff30 }
+.cardSummary { bottom: 0; padding: 33px 11px 11px; background: linear-gradient(transparent, #080b10cc 44%, #080b10f5); pointer-events: none }
+.cardSummary .meta { padding-right: 30px; flex-wrap: nowrap; min-height: 21px; pointer-events: none }
+.cardSummary .tag { background: #ffffff24; color: #f1f6f6; font-weight: 500; padding: 2px 6px }
+.cardSummary .tag.warn { color: var(--amber) }
+#results .cardSummary .name { text-shadow: 0 1px 4px #000; font-size: 15px }
+.cardSummary .icon { position: absolute; right: 6px; bottom: 6px; background: #ffffff18 }
 .style-card strong, .tiles .tag { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.tiles .actions { flex-direction: row; justify-content: flex-end; padding: 0 8px 7px }
 .tiles .cover:focus-visible { outline-offset: -3px }
 #styleCards button[aria-pressed=true], #results .model.selected { border-color: var(--mint); box-shadow: 0 0 0 1px var(--mint) }
 #groups { scroll-margin-top: 100px }
 .model:hover { border-color: #46615b }
 .model .name { padding: 0; border: 0; background: transparent; max-width: 100%; font-size: 14px; font-weight: 620; text-align: left; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .model .name:hover:not(:disabled) { background: transparent; color: var(--mint) }
-.model .path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .meta { gap: 6px; margin-top: 5px }
 .tag { display: inline-flex; border-radius: 5px; padding: 2px 7px; color: #a3e9d8; background: #203b36; font-size: 11px; max-width: 100% }
 .tag.neutral { color: #bac4c6; background: #282f33 }
@@ -115,7 +128,9 @@ nav button[aria-current=page] { color: var(--mint); border-bottom-color: var(--m
 .stack-row:last-child { border: 0 }
 .stack-row .row { gap: 4px }
 .stack-row .cover, .style-item .cover { flex: none; width: 44px; height: 44px; border-radius: 6px }
-#bridgeControls { flex-wrap: wrap }
+#bridgeControls { display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px }
+#bridgeControls button { padding-inline: 5px; white-space: nowrap }
+@media (max-width: 365px) { #bridgeControls { grid-template-columns: 1fr 1fr } #sendMode { grid-column: 1 / -1 } }
 .stack-row .name { color: var(--ink); overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .stack-row .quiet { padding: 4px 7px }
 .stack-row .weights { margin-top: 7px; gap: 10px }
@@ -141,6 +156,17 @@ dialog { width: min(630px, calc(100% - 26px)); color: var(--ink); background: va
 dialog::backdrop { background: #050809bd; backdrop-filter: blur(3px) }
 .dialogHead { position: sticky; top: 0; background: var(--panel); z-index: 1; padding: 15px 0 11px; border-bottom: 1px solid var(--line); flex-wrap: nowrap }
 .dialogHead h2 { font-size: 16px }
+.installBody { display: grid; grid-template-columns: minmax(145px, 35%) minmax(0, 1fr); align-items: start; gap: 20px }
+.installBody .flow, .installBody strong { min-width: 0; overflow-wrap: anywhere }
+#installDialog { width: min(710px, calc(100% - 26px)) }
+#installCover { aspect-ratio: 3 / 4; border-radius: 10px }
+#installCover img { object-fit: contain }
+#folder { display: block; width: 100%; margin-top: 5px }
+#modelInfo:empty { display: none }
+#uploadInfo { font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+.installActions { justify-content: flex-end; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--line) }
+#targetNode { width: 100% }
+#detailBody summary { cursor: pointer }
 #detailBody img { max-width: 100%; max-height: 240px; border-radius: 9px; display: block; margin: auto }
 .detail-grid { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 7px; font-size: 13px }
 #detailTitle, #detailBody, #detailBody > *, .detail-grid dd { min-width:0; overflow-wrap:anywhere }
@@ -183,10 +209,18 @@ dialog::backdrop { background: #050809bd; backdrop-filter: blur(3px) }
   .selection button { font-size: 12px; padding: 6px }
   .model { padding: 11px 9px; gap: 6px }
   .model .meta { font-size: 11px }
-  .model .actions button { padding: 5px 7px }
+  #results { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+  #results .actions { padding: 4px 4px 12px; gap: 0 }
+  #results .icon { width: 27px; height: 28px }
+  #results .actions input { margin-left: 3px }
+  .cardSummary { padding: 26px 8px 8px }
+  .installBody { grid-template-columns: 1fr; gap: 12px }
+  #installCover { max-height: 26dvh; aspect-ratio: auto; min-height: 100px }
+  #installCover img { max-height: 26dvh }
   .detail-grid { grid-template-columns: 70px minmax(0,1fr) }
   dialog { padding-inline: 14px }
   #provider { width: 100% }
   .box, .style-group, .site-result { padding: 13px }
 }
+@media (max-width: 320px) { #results { grid-template-columns: 1fr } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important } }

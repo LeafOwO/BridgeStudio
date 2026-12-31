@@ -381,6 +381,20 @@ def _guard(ctx, fn, *, write=False):
     return invoke
 
 
+def _model_cover(payload):
+    images = payload.get('images')
+    if not isinstance(images, list) or len(images) > 32:
+        raise CliError('bad_param', '模型预览清单无效。')
+    for row in images:
+        if isinstance(row, dict) and media.suitable(row) and media.valid_url(row.get('url')):
+            try:
+                data = media.preview(row['url'], edge=512)
+            except media.ClientError as exc:
+                raise CliError(exc.code, 'Civitai 封面读取失败。') from None
+            return {'image': 'data:image/webp;base64,' + base64.b64encode(data).decode('ascii')}
+    return {'image': ''}
+
+
 def setup(ctx):
     hub = Hub(ctx)
     ctx.register_retire(hub.retire)
@@ -416,5 +430,6 @@ def setup(ctx):
     def search_cap(payload=None):
         return hub.search_models(payload or {})
 
+    ctx.register_capability("civitai.cover", _model_cover, title="Civitai 模型封面", kind="source", scope="local", admin_only=True)
     ctx.register_capability("civitai.models", search_cap, title="Civitai 模型候选", kind="source", scope="local", admin_only=True)
     ctx.register_capability("civitai.images", lambda p=None: hub.search_images(p or {}), title="Civitai 图片与提示词", kind="source", scope="local", admin_only=True)

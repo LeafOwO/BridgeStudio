@@ -135,11 +135,16 @@ def _metadata(path, sidecars):
         _check_path(path.with_suffix(suffix))
     raw = lora._read_meta(path, suffixes=suffixes, strict=True)
     result = dict(model_name=sites._text(raw['model_name']), base_model=sites._text(raw['base_model']),
-                  sidecar_tags=sites._strings(raw['tags']), words=sites._strings(raw['trigger_words']))
+                  sidecar_tags=sites._strings(raw['tags']), words=sites._strings(raw['trigger_words'], 256))
+    for key in ('model_id', 'version_id'):
+        if number := sites._number(raw.get(key)):
+            result[key] = number
+    if result['base_model'].casefold() in ('unknown', 'other'):
+        result['base_model'] = ''
     return {key: value for key, value in result.items() if value}
 
 
-def _thumbnail(path):
+def _thumbnail(path, edge):
     # Bounded, local, single-frame input. Never serve the original bytes or image metadata.
     from PIL import Image
     limit = 8 << 20
@@ -153,11 +158,11 @@ def _thumbnail(path):
     with Image.open(io.BytesIO(data), formats=('PNG', 'JPEG', 'WEBP')) as image:
         if image.width * image.height > 16_000_000 or getattr(image, 'is_animated', False):
             return ''
-        image.thumbnail((160, 160), Image.Resampling.LANCZOS)
+        image.thumbnail((edge, edge), Image.Resampling.LANCZOS)
         with image.convert('RGB') as small:
             small.info.clear()
             out = io.BytesIO()
-            small.save(out, 'WEBP', quality=75, method=4)
+            small.save(out, 'WEBP', quality=82, method=4)
     return 'data:image/webp;base64,' + base64.b64encode(out.getvalue()).decode('ascii')
 
 
@@ -243,7 +248,21 @@ class Catalog:
                       stamp=excluded.stamp,seen=excluded.seen,present=1''',
                    (self._key, rel, sha, _fold(rel), _fold(Path(rel).stem), stamp, generation))
 
-    def record(self, rel: str, sha: str, size: int):
+    def folders(self):
+        """Only offer ordinary top-level directories in this instance's library."""
+        with os.scandir(_check_path(self.root)) as entries:
+            return sorted((entry.name for entry in entries if not entry.name.startswith('.')
+                           and entry.name.casefold() not in ('imgs', 'recipes')
+                           and entry.is_dir(follow_symlinks=False) and not _reparse(entry.stat(follow_symlinks=False))),
+                          key=_fold)
+
+    def _put_metadata(self, db, rel, sha, stamp, details):
+        payload = json.dumps(details, ensure_ascii=False)
+        searchable = _fold(' '.join(str(value) for value in details.values()))
+        db.execute('INSERT OR REPLACE INTO sidecars VALUES(?,?,?,?,?,?)',
+                   (self._key, rel, sha, stamp, payload, searchable))
+
+    def record(self, rel: str, sha: str, size: int, *, fields=None, category=''):
         """Register a file just verified and published by the installer, not a full scan."""
         entry = _location(self.root, rel, sha, size)
         with self._db(write=True, create=True) as db:
@@ -251,6 +270,10 @@ class Catalog:
             db.execute('UPDATE roots SET revision=revision+1 WHERE root=?', (self._key,))
             db.execute('UPDATE locations SET present=0 WHERE root=? AND rel=? AND present=1', (self._key, rel))
             self._put(db, entry, self._snapshot(db)[0])
+            if category:
+                db.execute("UPDATE models SET category=? WHERE sha=? AND category=''", (_text(category, 80), sha))
+            if fields is not None:
+                self._put_metadata(db, rel, sha, 'installed', fields)
             return self._item(db, sha)
 
     def _walk(self, check):
@@ -281,7 +304,7 @@ class Catalog:
                 yield rel, _stamp((self.root / rel).lstat()), companions
 
     def scan(self, check, *, tick=None):
-        from .files import inspect_file
+        from .files import cached_fields, inspect_file
 
         check()
         tick = tick or check
@@ -303,7 +326,8 @@ class Catalog:
         try:
             for rel, before, companions in self._walk(tick):
                 previous = known.get(rel)
-                sidecar_stamp = json.dumps(companions) if companions else None
+                # Old stamps only described adjacent files. Upgrade once on a cache hit.
+                sidecar_stamp = 'header1:' + json.dumps(companions)
                 if previous and previous['stamp'] == before:
                     retired.remove(rel)
                     sha = previous['sha']
@@ -311,6 +335,7 @@ class Catalog:
                     reused += 1
                     if sidecar_stamp == previous['sidecars']:
                         continue
+                    fields = cached_fields(safe_path(self.root, rel))
                 else:
                     path = safe_path(self.root, rel)
                     try:
@@ -327,9 +352,9 @@ class Catalog:
                         raise CliError('stale', '模型在扫描期间发生了变化，请重新扫描。')
                     unique.add(sha)
                     updates.append(entry)
-                if companions or last_scan is not None:
-                    details = _metadata(self.root / rel, companions)
-                    sidecar_updates.append((self._key, rel, sha, sidecar_stamp, details))
+                    fields = result['fields']
+                details = {**fields, **_metadata(self.root / rel, companions)}
+                sidecar_updates.append((rel, sha, sidecar_stamp, details))
         except OSError:
             raise CliError('missing', '模型目录或文件不可读，保留上次扫描结果。') from None
         check()
@@ -347,14 +372,8 @@ class Catalog:
             for entry in updates:
                 tick()
                 self._put(db, entry, generation)
-            for root, rel, sha, stamp, details in sidecar_updates:
-                if stamp:
-                    payload = json.dumps(details, ensure_ascii=False)
-                    searchable = _fold(' '.join(str(value) for value in details.values()))
-                    db.execute('INSERT OR REPLACE INTO sidecars VALUES(?,?,?,?,?,?)',
-                               (root, rel, sha, stamp, payload, searchable))
-                else:
-                    db.execute('DELETE FROM sidecars WHERE root=? AND rel=? AND sha=?', (root, rel, sha))
+            for update in sidecar_updates:
+                self._put_metadata(db, *update)
             missing = db.execute('''SELECT count(*) FROM (SELECT sha FROM locations WHERE root=?
                                     GROUP BY sha HAVING max(present)=0)''', (self._key,)).fetchone()[0]
         indexed = reused + len(updates)
@@ -533,12 +552,12 @@ class Catalog:
                     return self._item(db, rows[0]['sha'], rows[0]['rel'])
         raise CliError('missing', '没有匹配的本地模型。')
 
-    def preview(self, sha):
+    def preview(self, sha, *, large=False):
         _digest(sha)
         with self._db() as db:
             rows = db.execute('''SELECT rel,stamp FROM locations WHERE root=? AND sha=? AND present=1
                                  ORDER BY rel LIMIT 8''', (self._key, sha)).fetchall() if db else []
-        return self._preview(rows, sha)
+        return self._preview(rows, sha, edge=448 if large else 160)
 
     def model_preview(self, rel):
         """A local model need not have been hashed to show its adjacent thumbnail."""
@@ -553,7 +572,7 @@ class Catalog:
             pass
         return {'image': ''}
 
-    def _preview(self, rows, sha):
+    def _preview(self, rows, sha, edge=160):
         for rel, stamp in rows:
             try:
                 model = safe_path(self.root, rel)
@@ -565,7 +584,7 @@ class Catalog:
                         info = candidate.lstat()
                         if _reparse(info) or not stat.S_ISREG(info.st_mode):
                             continue
-                        key = (self._key, sha, rel, stamp, str(candidate), _stamp(info))
+                        key = (self._key, sha, rel, stamp, str(candidate), _stamp(info), edge)
                         with self._preview_lock:
                             hit = self._preview_cache.get(key)
                             if hit is not None:
@@ -574,7 +593,7 @@ class Catalog:
                             if _stamp(safe_path(self.root, rel).lstat()) == stamp:
                                 return {'image': hit}
                             continue
-                        image = _thumbnail(candidate)
+                        image = _thumbnail(candidate, edge)
                         if image and _stamp(safe_path(self.root, rel).lstat()) == stamp:
                             with self._preview_lock:
                                 self._preview_cache[key] = image

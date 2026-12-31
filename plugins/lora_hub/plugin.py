@@ -11,23 +11,24 @@ from urllib.parse import urlsplit
 
 from agentbridge import config, plugins
 from agentbridge.output import CliError, emit_ok
-from . import sites, styles
+from . import metadata, sites, styles
 from .catalog import Catalog, safe_path
-from .files import Uploads, inspect_file
+from .files import Uploads, inspect_file, save_companions
 from .manager import Manager
 
 
 _FIELDS = {
     'status': '', 'list': 'q category favorite duplicates missing offset limit mode',
-    'edit': 'id category tags favorite note', 'scan': 'background', 'job': 'job', 'preview': 'id', 'model-preview': 'rel',
+    'edit': 'id category tags favorite note', 'scan': 'background', 'job': 'job', 'preview': 'id large', 'model-preview': 'rel',
     'begin': 'name size', 'chunk': 'upload offset data', 'finish': 'upload',
-    'install': 'upload id folder confirm', 'cancel': 'upload', 'sync': '',
+    'enrich': 'upload id', 'install': 'upload id folder confirm ticket',
+    'nodes': '', 'send-node': 'items target mode confirm', 'cancel': 'upload', 'sync': '',
     'manager': 'action snapshot id favorite confirm', 'search': 'provider q',
     'link': 'id provider url confirm', 'styles': 'offset limit', 'style': 'asset_id scope',
     'records': 'q recipe favorite offset', 'record': 'instance record revision',
     'bind': 'asset_id scope name id confirm', 'resolve': 'items',
 }
-_ASYNC = {'scan', 'sync', 'manager', 'link', 'search', 'finish', 'install'}
+_ASYNC = {'enrich', 'nodes', 'send-node', 'scan', 'sync', 'manager', 'link', 'search', 'finish', 'install'}
 
 
 def _number(n, low, high):
@@ -39,18 +40,18 @@ def _number(n, low, high):
 def _validate(name, p):
     if not isinstance(p, dict) or set(p) - set(_FIELDS[name].split()):
         raise CliError('bad_param', '请检查请求字段。')
-    if name in ('manager', 'link', 'bind', 'install') and p.get('confirm') is not True:
+    if name in ('manager', 'link', 'bind', 'install', 'send-node') and p.get('confirm') is not True:
         raise CliError('bad_param', '请先明确确认本次操作。')
-    if name in ('link', 'edit', 'preview', 'install') or 'id' in p:
+    if name in ('link', 'edit', 'preview', 'install', 'enrich') or 'id' in p:
         if not isinstance(p.get('id'), str) or not re.fullmatch('[a-f0-9]{64}', p['id']):
             raise CliError('bad_param', '请选择有效模型。')
-    for k in ('favorite', 'duplicates', 'missing', 'background'):
+    for k in ('favorite', 'duplicates', 'missing', 'background', 'large'):
         if k in p and type(p[k]) is not bool:
             raise CliError('bad_param', '请检查勾选状态。')
-    for k in ('q', 'category', 'provider', 'action', 'snapshot', 'job', 'upload', 'mode', 'folder', 'name', 'url', 'note', 'scope'):
+    for k in ('q', 'category', 'provider', 'action', 'snapshot', 'job', 'upload', 'mode', 'folder', 'name', 'url', 'note', 'scope', 'target', 'ticket'):
         if k in p and (not isinstance(p[k], str) or len(p[k]) > (2048 if k == 'note' else 512)):
             raise CliError('bad_param', '字段类型错误或内容过长。')
-    if name in ('chunk', 'finish', 'install', 'cancel') and not p.get('upload'):
+    if name in ('chunk', 'finish', 'enrich', 'install', 'cancel') and not p.get('upload'):
         raise CliError('bad_param', '上传会话不存在。')
     if name in ('styles', 'list', 'records'):
         _number(p.get('offset', 0), 0, 10_000_000)
@@ -157,7 +158,7 @@ class _Session:
         def run():
             try:
                 self.check()
-                if name in ('scan', 'install', 'manager', 'sync'):
+                if name in ('scan', 'install', 'manager', 'sync', 'send-node'):
                     with self.disk:
                         self.check()
                         data = self._work(name, p)
@@ -191,6 +192,46 @@ class _Session:
             raise
         return row if row and not row.get('missing') else None
 
+    def _install(self, p):
+        sha, upload = p['id'], p['upload']
+        fields, match = self.uploads.details(upload, sha, ticket=p.get('ticket', ''))
+        if current := self._existing(sha):
+            for rel in current['locations']:
+                path = safe_path(self.settings[1], rel)
+                if path.is_file() and inspect_file(path, self.check)['id'] == sha:
+                    self.check()
+                    self.uploads.cancel(upload)
+                    return {'id': sha, 'rel': rel, 'duplicate': True}
+            raise CliError('stale', '索引中的重复文件已变化，请重新扫描后确认安装。')
+        folder = p.get('folder', '')
+        info = self.uploads.install(upload, sha, folder, self.check)
+        source = match.get('source')
+        details = dict(fields)
+        if source:
+            for key, value in [('base_model', source['base_model']), ('model_name', source['title']),
+                               ('words', source['words']), ('sidecar_tags', source['tags'])]:
+                if value:
+                    details[key] = value
+        try:
+            self.check()
+            self.catalog.record(info['rel'], sha, info['size'], fields=details, category=folder.split('/')[0][:80])
+            if source:
+                self.catalog.link(sha, source)
+        except (CliError, OSError):
+            raise CliError('index_pending', '文件已安装，但索引未更新。请重新扫描，不要重复安装。') from None
+        with self.lock:
+            if self.jobs.get(self.scan_job, {}).get('state') == 'done':
+                self.scan_job = None
+
+        def current():
+            self.check()
+            if self.catalog.current(sha)['rel'] != info['rel']:
+                raise CliError('stale', '模型位置已变化，请刷新后检查边车文件。')
+
+        path = safe_path(self.settings[1], info['rel'])
+        warnings = save_companions(path, info, match, details, current)
+        return {**info, 'duplicate': False, 'warnings': warnings}
+
     def _work(self, name, p):
         if name == 'scan':
             # Keep lifecycle checks per chunk, but don't copy the full config per file/MiB.
@@ -208,29 +249,25 @@ class _Session:
             return self.manager.sync(self.check)
         if name == 'finish':
             info = self.uploads.finish(p['upload'], self.check)
-            return {**info, 'duplicate': bool(self._existing(info['id']))}
+            folders = self.catalog.folders()
+            return {**info, 'duplicate': bool(self._existing(info['id'])), 'folders': folders,
+                    'folder': metadata.folder_for(info.get('base_model'), folders)}
+        if name == 'enrich':
+            fields, _ = self.uploads.details(p['upload'], p['id'])
+            match = sites.match('civitai', p['id'], cover=True)
+            self.check()
+            match['ticket'] = secrets.token_urlsafe(18)
+            self.uploads.details(p['upload'], p['id'], match=match)
+            base = match['source']['base_model'] or fields.get('base_model')
+            return {**match, 'folder': metadata.folder_for(base, self.catalog.folders())}
         if name == 'install':
-            checked = self.uploads.finish(p['upload'], self.check)
-            if checked['id'] != p['id']:
-                raise CliError('stale', '确认的 SHA-256 与暂存文件不一致。')
-            if current := self._existing(p['id']):
-                for rel in current['locations']:
-                    path = safe_path(self.settings[1], rel)
-                    if path.is_file() and inspect_file(path, self.check)['id'] == checked['id']:
-                        self.check()
-                        self.uploads.cancel(p['upload'])
-                        return {'id': current['id'], 'rel': rel, 'duplicate': True}
-                raise CliError('stale', '索引中的重复文件已变化，请重新扫描后确认安装。')
-            info = self.uploads.install(p['upload'], p['id'], p.get('folder', ''), self.check)
-            try:
-                self.check()
-                self.catalog.record(info['rel'], info['id'], info['size'])
-            except Exception:
-                raise CliError('index_pending', '文件已安装，但索引未更新。请重新扫描，不要重复安装。') from None
-            with self.lock:
-                if self.jobs.get(self.scan_job, {}).get('state') == 'done':
-                    self.scan_job = None
-            return {**info, 'duplicate': False}
+            return self._install(p)
+        if name == 'nodes':
+            return self.manager.nodes(self.check)
+        if name == 'send-node':
+            def resolve():
+                return styles.resolve(self.catalog, p.get('items'))['items']
+            return self.manager.send(p.get('target'), p.get('mode'), resolve, self.check)
         if name == 'search':
             return sites.search(p.get('provider'), p.get('q'))
         if name == 'link':
@@ -296,7 +333,7 @@ class _Session:
         if name == 'cancel':
             return self.uploads.cancel(p['upload'])
         if name == 'preview':
-            return self.catalog.preview(p['id'])
+            return self.catalog.preview(p['id'], large=p.get('large', False))
         if name == 'model-preview':
             return self.catalog.model_preview(p.get('rel', ''))
         if name == 'edit':

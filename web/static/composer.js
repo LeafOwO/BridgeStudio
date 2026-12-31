@@ -67,7 +67,7 @@
   main.addEventListener('dragleave',()=>{if(--depth<=0){depth=0;overlay.hidden=true;}});
   main.addEventListener('drop',e=>{
     overlay.hidden=true;depth=0;
-    if(!files(e)) return;
+    if(!files(e) || window.StudioImageDrop?.hasLoRA(e.dataTransfer)) return;
     e.preventDefault();
     if(e.dataTransfer.files.length!==1){hint.textContent='一次请选择一个工作流 JSON';return;}
     loadFile(e.dataTransfer.files[0]);

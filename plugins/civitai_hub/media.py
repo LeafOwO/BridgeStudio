@@ -31,7 +31,8 @@ def valid_url(url):
 
 def suitable(row):
     # Older public rows may omit the rating; never override an explicit restrictive flag.
-    if row.get('type', 'image') != 'image' or row.get('nsfw', False) is not False:
+    rating = row.get('nsfw', False)
+    if row.get('type', 'image') != 'image' or (rating is not False and rating != 'None'):
         return False
     level = row.get('nsfwLevel', 'None')
     return ((type(level) is int and level in (0, 1)) or
@@ -75,7 +76,7 @@ def _download(path, deadline, host=_HOST):
         return raw, fmt
 
 
-def _thumbnail(raw, fmt):
+def _thumbnail(raw, fmt, edge=160):
     try:
         from PIL import Image
     except ImportError:
@@ -87,7 +88,7 @@ def _thumbnail(raw, fmt):
             if image.format != fmt or getattr(image, 'n_frames', 1) != 1:
                 raise ClientError('format')
             image.load()
-            image.thumbnail((160, 160), Image.Resampling.LANCZOS)
+            image.thumbnail((edge, edge), Image.Resampling.LANCZOS)
             # A fresh image, not a copy of info (EXIF, ICC, XMP, prompt, comments).
             pixels = image.convert('RGBA')
             with Image.frombytes('RGBA', pixels.size, pixels.tobytes()) as clean:
@@ -103,7 +104,7 @@ def _thumbnail(raw, fmt):
         raise ClientError('format') from None
 
 
-def preview(url: str) -> bytes:
+def preview(url: str, *, edge=160) -> bytes:
     """Recheck a ticket's URL; never follow Location or retry another origin."""
     if not valid_url(url):
         raise ClientError('bad_param')
@@ -111,7 +112,7 @@ def preview(url: str) -> bytes:
     try:
         raw, fmt = _download(url[len(_ORIGIN):], deadline)
         client._remaining(deadline)
-        result = _thumbnail(raw, fmt)
+        result = _thumbnail(raw, fmt, edge)
         client._remaining(deadline)
         return result
     except ssl.SSLError:

@@ -1,7 +1,7 @@
 """Explicit, bounded LoRA Manager operations. One Manager per plugin generation.
 
 The host checks local admin, confirmation and the verified Civitai version. Only
-sync/write do I/O; no ambient HTTP session, general proxy or background polling.
+explicit manager actions do I/O; no ambient HTTP session, general proxy or background polling.
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ import time
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 from agentbridge.output import CliError
@@ -418,8 +419,72 @@ class _Snapshot:
     embed: bool
 
 
+def _targets(op):
+    try:
+        reply = op.request('/api/lm/get-registry')
+    except CliError as exc:
+        if (exc.data or {}).get('status') == 408:
+            raise CliError('upstream', '请在 ComfyUI 打开含 LoRA Manager 节点的工作流。') from None
+        raise
+    data = reply.get('data')
+    if reply.get('success') is not True:
+        raise CliError('upstream', '请在 ComfyUI 打开含 LoRA Manager 节点的工作流。')
+    if not isinstance(data, dict) or not isinstance(data.get('nodes'), dict):
+        _invalid()
+    # The Manager broadcasts to every connected tab, and can fall back to
+    # another tab's root graph when it cannot resolve the named subgraph.
+    tabs = data.get('tabs', {})
+    if not isinstance(tabs, dict):
+        _invalid()
+    if data.get('tab_count') != 1 or len(tabs) > 1:
+        raise CliError('ambiguous', '请仅保留目标 ComfyUI 标签页，避免改动其他工作流的同编号节点。')
+    tab = next(iter(tabs), None)
+    targets = {}
+    for node in data['nodes'].values():
+        if not isinstance(node, dict) or node.get('exclude_send') or node.get('mode') not in (None, 0):
+            continue
+        caps = node.get('capabilities')
+        supports = caps.get('supports_lora') if isinstance(caps, dict) else None
+        if supports is None:
+            supports = type(node.get('type')) is int and node['type'] in (1, 2, 3, 4)
+        if supports is not True:
+            continue
+        identifier, graph = node.get('id'), node.get('graph_id')
+        if type(identifier) not in (int, str) or not re.fullmatch(r'[0-9]{1,16}', str(identifier)):
+            continue
+        if graph is not None and (not isinstance(graph, str) or not graph or _text(graph) != graph):
+            continue
+        title = _text(node.get('title')) or _text(node.get('type_name')) or 'LoRA Manager'
+        graph_name = _text(node.get('graph_name'))
+        ref = dict(node_id=identifier, graph_id=graph)
+        label = ' · '.join(filter(None, [graph_name, f'{title} #{identifier}']))
+        key = hashlib.sha256(json.dumps([tab, ref, label, node.get('type_name')]).encode()).hexdigest()
+        targets[key] = (label, ref)
+    return targets
+
+
+def _syntax(items):
+    codes = []
+    names = set()
+    for item in items:
+        if not item['active']:
+            continue
+        name = str(Path(item['name']).with_suffix('')).replace('\\', '/')
+        if name in names:
+            raise CliError('ambiguous', '管理器会合并同名项，请先移除组合中的重复 LoRA。')
+        names.add(name)
+        # Manager's tag parser accepts signed decimal notation, not exponents.
+        model, clip = (format(Decimal(str(item[k])), 'f') for k in ('strength', 'clipStrength'))
+        weight = model if model == clip else f'{model}:{clip}'
+        codes.append(f'<lora:{name}:{weight}>')
+    if not codes:
+        raise CliError('bad_param', '请至少启用一个 LoRA。')
+    return ' '.join(codes)
+
+
 class Manager:
     def __init__(self, base: str, root: Path):
+        self._targets = {}
         self._gate = threading.Lock()
         self._snapshot = None
         self._url = ''
@@ -473,7 +538,7 @@ class Manager:
         return None
 
     @contextmanager
-    def _operation(self, check):
+    def _operation(self, check, *, consume=True):
         if not self._endpoint:
             raise CliError('upstream', '管理器已禁用或地址无效', data={'reason': 'disabled'})
         if not self._gate.acquire(False):
@@ -483,7 +548,8 @@ class Manager:
                 raise CliError('busy', '管理器任务已满')
             try:
                 previous = self._current()
-                self._snapshot = None  # consume before any failure, including retirement
+                if consume:
+                    self._snapshot = None  # consume before any failure, including retirement
                 op = _Operation(self._endpoint, check)
                 op.tick()
                 yield op, previous
@@ -491,6 +557,32 @@ class Manager:
                 _SLOTS.release()
         finally:
             self._gate.release()
+
+    def nodes(self, check):
+        with self._operation(check, consume=False) as (op, _):
+            targets = _targets(op)
+            self._targets = {secrets.token_urlsafe(18): (key, time.monotonic() + 120) for key in targets}
+            return {'items': [{'target': token, 'label': targets[key][0]}
+                              for token, (key, _) in self._targets.items()]}
+
+    def send(self, target, mode, resolve, check):
+        if mode not in ('append', 'replace'):
+            raise CliError('bad_param', '请选择追加或替换。')
+        with self._operation(check, consume=False) as (op, _):
+            key, expires = self._targets.pop(target, (None, 0))
+            if time.monotonic() >= expires or key not in (live := _targets(op)):
+                raise CliError('stale', '目标已变化，请重新选择管理器节点。')
+            _, ref = live[key]
+            payload = dict(node_ids=[ref], mode=mode, lora_code=_syntax(resolve()))
+            reply = op.request('/api/lm/update-lora-code', payload=payload, before_send=op.tick)
+            rows = reply.get('results')
+            if reply.get('success') is not True or not isinstance(rows, list) or len(rows) != 1:
+                _unknown()
+            row = rows[0]
+            if (not isinstance(row, dict) or row.get('success') is not True or
+                    str(row.get('node_id')) != str(ref['node_id']) or row.get('graph_id') != ref['graph_id']):
+                _unknown()
+            return {'sent': True}
 
     def sync(self, check):
         with self._operation(check) as (op, _):

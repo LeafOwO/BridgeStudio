@@ -22,6 +22,17 @@ test('static entry, classic script and element references', () => {
   assert.doesNotMatch(script, /innerHTML|\/api\/run|parent\.document/);
 });
 
+test('card uses a single verified Civitai version, combines words and exports a bounded model brief', () => {
+  const model = {...row, name:'ink', words:['a'], note:'private', manager:{name:'Manager', words:['a', 'b'], model_id:8},
+    sources:[{provider:'civitai', matched_by:'sha256', model_id:45, version_id:9, base_model:'Krea 2', title:'Ink', words:['b','c']}]};
+  const info = JSON.parse(L.modelBrief(model));
+  assert.equal(info.civitai, 'https://civitai.com/models/45?modelVersionId=9');
+  assert.equal(info.base_model, 'Krea 2');
+  assert.deepEqual(info.trigger_words, ['a', 'b', 'c']);
+  assert.equal(info.note, undefined);
+  assert.equal(L.profile({...row, model_id:'bad'}).url, '');
+});
+
 test('local index, duplicate filters, SHA and relative path validation', () => {
   assert.equal(L.listQuery().mode, 'auto');
   assert.equal(L.listQuery({duplicates:true}).duplicates, true);
@@ -165,7 +176,7 @@ function libraryPanel() {
   };
   const document = h.document = {...element(), body: element(), getElementById: get, createElement: element,
     createElementNS: element, querySelector() {}, hidden: false};
-  const window = {...element(), fetch() {}, LoRAHubLogic: {...L, client: () => client},
+  const window = h.window = {...element(), fetch() {}, LoRAHubLogic: {...L, client: () => client},
     BridgeSDK: {createPoller(task) { h.poll = task; task(); return {stop() {}}; }}};
   window.parent = window;
   class Observer {
@@ -189,9 +200,9 @@ test('multiple Lens drops parse every file and leave single-file installation se
   await drop('lensFiles',files);
   assert.equal(h.get('lensRows').children.length,2);
   assert.match(h.get('lensInfo').textContent,/2 条候选/);
-  await drop('file',files);
+  await h.window.listeners.drop({preventDefault(){}, dataTransfer:{files:[...files, {name:'ink.safetensors'}]}});
   assert.match(h.get('toast').textContent,/一个文件/);
-  assert.equal(h.get('stage').disabled,true);
+  assert.equal(h.get('commit').disabled,true);
   await drop('lensFiles',Array(33).fill(files[0]));
   assert.match(h.get('toast').textContent,/32/);
   assert.equal(h.get('lensRows').children.length,0);

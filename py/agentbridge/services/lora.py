@@ -76,7 +76,7 @@ def trigger_words(meta):
     if not isinstance(meta, dict):
         return []
     civitai = meta.get('civitai')
-    raw = (meta.get('trained_words') or meta.get('trainedWords') or meta.get('trigger_words')
+    raw = (meta.get('trained_words') or meta.get('trainedWords') or meta.get('trigger_words') or meta.get('triggerWords')
            or (civitai.get('trainedWords') if isinstance(civitai, dict) else None))
     result, seen = [], set()
     for line in raw if isinstance(raw, list) else [raw]:
@@ -98,7 +98,7 @@ META_SUFFIXES = ('.metadata.json', '.civitai.info', '.json')
 
 def _read_meta(p: Path, *, suffixes=META_SUFFIXES, strict=False) -> dict:
     """读 ComfyUI 风格的 `.metadata.json` 边车文件。"""
-    d, words = {}, []
+    result = dict(model_name=None, base_model=None, tags=[], trigger_words=[])
     for suffix in suffixes:
         mp = p.with_suffix(suffix)
         try:
@@ -113,17 +113,19 @@ def _read_meta(p: Path, *, suffixes=META_SUFFIXES, strict=False) -> dict:
             continue
         if not isinstance(meta, dict):
             continue
-        if suffix == '.metadata.json':
-            d = meta
-        words = trigger_words(meta)
-        if words:
+        civ = meta.get('civitai') if isinstance(meta.get('civitai'), dict) else meta
+        model = civ.get('model') if isinstance(civ.get('model'), dict) else {}
+        result['model_name'] = result['model_name'] or meta.get('model_name') or model.get('name')
+        result['base_model'] = result['base_model'] or meta.get('base_model') or civ.get('baseModel')
+        result['tags'] = result['tags'] or meta.get('tags') or model.get('tags') or []
+        result['trigger_words'] = result['trigger_words'] or trigger_words(meta)
+        if 'model_id' not in result and type(civ.get('modelId')) is int and 0 < civ['modelId'] < 2**53:
+            result['model_id'] = civ['modelId']
+            if type(civ.get('id')) is int and 0 < civ['id'] < 2**53:
+                result['version_id'] = civ['id']
+        if result['trigger_words'] and result['base_model'] and result.get('model_id'):
             break
-    return {
-        "model_name": d.get("model_name"),
-        "base_model": d.get("base_model"),
-        "tags": d.get("tags") or [],
-        "trigger_words": words,
-    }
+    return result
 
 
 LM_PREFIX = "/api/lm"

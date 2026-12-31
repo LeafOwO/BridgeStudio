@@ -30,7 +30,7 @@ os.environ.update(AGENT_BRIDGE_HOME=str(HOME), AGENT_BRIDGE_ROOT=str(ROOT), INTA
                   INTAKE_VAULT=str(HOME / 'vault'), EXTRACTOR_HOME=str(HOME / 'extractor'))
 (HOME / 'config.json').write_text('{"lora_manager":false}', encoding='utf8')
 from agentbridge import config, plugins
-from agentbridge.services import lora
+from agentbridge.services import lora, studio_edits
 from agentbridge.output import CliError
 from lora_hub import sites
 import server
@@ -261,6 +261,134 @@ class Host(unittest.TestCase):
         done = self.complete('finish', {'upload': uid})
         self.assertEqual(done['id'], SHA)
         return uid, done['duplicate']
+
+    def test_staged_civitai_preview_install_sidecars_and_reuse(self):
+        from PIL import Image
+        root = HOME / 'incoming' / 'models'
+        (root / 'Krea2' / 'nested').mkdir(parents=True)
+        (root / 'recipes').mkdir()
+        cfg = dict(config.load(), data_dir=str(root.parent), comfy_lora_dir=str(root))
+        response = dict(id=123, modelId=456, baseModel='Krea 2', trainedWords=['ink, wash', 'WASH'],
+                        model=dict(name='Ink', tags=['style']), files=[{'hashes': {'SHA256': SHA.upper()}}],
+                        images=[dict(type='video', url='https://image.civitai.com/a.mp4'),
+                                dict(nsfw='None', nsfwLevel=1, url='https://image.civitai.com/cdn/ink.png')])
+        image = io.BytesIO()
+        Image.new('RGB', (640, 800), 'teal').save(image, 'PNG')
+        with patch.object(config, 'load', return_value=cfg), \
+                patch('agentbridge_plugin_lora_hub.sites._get', return_value=response) as get, \
+                patch('agentbridge_plugin_civitai_hub.media._download', return_value=(image.getvalue(), 'PNG')) as fetch:
+            uid, duplicate = self.upload()
+            self.assertFalse(duplicate)
+            get.assert_not_called()
+            data = dict(upload=uid, id=SHA)
+            match = self.complete('enrich', data)
+            self.assertEqual(match['folder'], 'Krea2')
+            self.assertTrue(match['image'].startswith('data:image/webp;base64,'), match.get('warning'))
+            self.assertEqual(get.call_args.args, ('https://civitai.com/api/v1/model-versions/by-hash/' + SHA,))
+            self.assertEqual(fetch.call_args.args[0], '/cdn/ink.png')
+            self.assertFalse(list(root.rglob('*.safetensors')))
+            op = dict(data, folder=match['folder'], ticket=match['ticket'], confirm=True)
+            stale = self.request('install', dict(op, ticket='obsolete'))
+            self.assertEqual(self.wait_job_error(stale)['code'], 'stale')
+            self.request('install', dict(op, confirm=False), expected=400)
+            result = self.complete('install', op)
+            model = root / result['rel']
+            self.assertEqual(model.read_bytes(), BLOB)
+            self.assertFalse(model.with_suffix('.txt').exists())
+            version = json.loads(model.with_suffix('.civitai.info').read_text(encoding='utf8'))
+            primary = next(item for item in version['files'] if item.get('primary'))
+            self.assertEqual(primary['hashes']['SHA256'], SHA.upper())
+            self.assertEqual((primary['name'], primary['sizeKB'] * 1024), (model.name, len(BLOB)))
+            self.assertEqual(version['trainedWords'], ['ink', 'wash'])
+            linked = studio_edits.lookup_triggers({'names': [result['rel']]})
+            self.assertEqual(linked['items'], [dict(words=['ink', 'wash'])])
+            with Image.open(model.with_suffix('.preview.webp')) as cover:
+                self.assertEqual(max(cover.size), 512)
+            self.complete('scan', {})
+            row = self.request('list', dict(q='wash', category='Krea2'))['items'][0]
+            self.assertEqual((row['base_model'], row['model_id'], row['version_id']), ('Krea 2', 456, 123))
+            self.assertEqual(row['sources'][0]['matched_by'], 'sha256')
+            self.assertIn('image/webp', self.request('preview', dict(id=SHA, large=True))['image'])
+            second, duplicate = self.upload()
+            self.assertTrue(duplicate)
+            self.assertTrue(self.complete('install', dict(op, upload=second, ticket=''))['duplicate'])
+            self.assertEqual(len(list(root.rglob('*.safetensors'))), 1)
+
+    def wait_job_error(self, job):
+        for _ in range(200):
+            data = self.request('job', job)
+            if data['state'] != 'running':
+                self.assertEqual(data['state'], 'error', data)
+                return data['error']
+            time.sleep(.015)
+        self.fail('job timed out')
+
+    def test_offline_install_uses_header_preserves_selection_and_cancels(self):
+        root = HOME / 'offline' / 'models'
+        (root / 'MOSS Image').mkdir(parents=True)
+        cfg = dict(config.load(), data_dir=str(root.parent), comfy_lora_dir=str(root))
+        header = json.loads(BLOB[8:-8])
+        header['__metadata__'] = {'modelspec.architecture':'MOSS-Image', 'modelspec.trigger_phrase':'wash, WASH',
+                                  'ss_sd_model_name':str(HOME)}
+        raw = json.dumps(header).encode()
+        blob = struct.pack('<Q', len(raw)) + raw + BLOB[-8:]
+        with patch.object(config, 'load', return_value=cfg), \
+                patch('agentbridge_plugin_lora_hub.sites._get', return_value={'modelId':42,'id':123,'files':[]}):
+            for cancel in (True, False):
+                upload = self.request('begin', dict(name='ink.safetensors', size=len(blob)))
+                self.request('chunk', dict(upload, offset=0, data=base64.b64encode(blob).decode()))
+                done = self.complete('finish', upload)
+                self.assertEqual((done['folder'], done['words'], done['folders']), ('MOSS Image', ['wash'], ['MOSS Image']))
+                args = dict(upload, id=done['id'])
+                job = self.request('enrich', args)
+                self.assertEqual(self.wait_job_error(job)['code'], 'missing')
+                if cancel:
+                    self.request('cancel', upload)
+                    self.assertFalse(list(root.rglob('*.part')))
+                else:
+                    self.complete('install', dict(args, folder='manual', confirm=True))
+            self.complete('scan', {})
+            row = self.request('list', dict(q='wash'))['items'][0]
+            self.assertEqual((row['rel'], row['sources']), ('manual/ink.safetensors', []))
+            self.assertFalse(list(root.rglob('*.txt')))
+            model = root / row['rel']
+            meta = json.loads(model.with_suffix('.metadata.json').read_text(encoding='utf8'))
+            self.assertEqual((meta['sha256'], meta['size'], meta['file_name']), (done['id'], len(blob), 'ink'))
+            self.assertFalse(meta['from_civitai'])
+            self.assertEqual(meta['civitai']['trainedWords'], ['wash'])
+            linked = studio_edits.lookup_triggers({'names': [row['rel']]})
+            self.assertEqual(linked['items'], [dict(words=['wash'])])
+
+    def test_install_uses_only_confirmed_match_and_preserves_siblings(self):
+        root = HOME / 'staged' / 'models'
+        root.mkdir(parents=True)
+        cfg = dict(config.load(), data_dir=str(root.parent), comfy_lora_dir=str(root))
+        response = dict(id=123, modelId=456, baseModel='Other', trainedWords=['ignored'],
+                        files=[{'hashes': {'SHA256': SHA}}])
+        with patch.object(config, 'load', return_value=cfg), \
+                patch('agentbridge_plugin_lora_hub.sites._get', return_value=response):
+            uid, _ = self.upload()
+            data = dict(upload=uid, id=SHA)
+            match = self.complete('enrich', data)
+            self.assertEqual(match['source']['base_model'], '')
+            (root / 'ink.txt').write_text('ordinary notes')
+            self.complete('install', dict(data, confirm=True))
+            self.assertFalse((root / 'ink.civitai.info').exists())
+            self.assertEqual((root / 'ink.txt').read_text(), 'ordinary notes')
+            self.assertFalse(lora._read_meta(root / 'ink.safetensors')['trigger_words'])
+            self.assertFalse(self.request('list', {})['items'][0]['sources'])
+
+            other = root.parent / 'other'
+            other.mkdir()
+            cfg['comfy_lora_dir'] = str(other)
+            old = other / 'ink.civitai.info'
+            old.write_text('{}')
+            data['upload'], _ = self.upload()
+            match = self.complete('enrich', data)
+            result = self.complete('install', dict(data, ticket=match['ticket'], confirm=True))
+            self.assertIn('.civitai.info', result['warnings'][0])
+            self.assertEqual(old.read_text(), '{}')
+            self.assertFalse(list(other.rglob('*.part')))
 
     def test_import_style_and_duplicates(self):
         uid, dup = self.upload()

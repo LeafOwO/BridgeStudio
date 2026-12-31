@@ -134,7 +134,14 @@ test('host routes actual image files from the shell or a same-origin panel, afte
   assert.deepEqual(events.at(-1), ['bridge.workflow.images', file, location.origin]);
 
   window.agentBridgePanels.localAdmin = () => true;
-  window.agentBridgePanels.list = () => [{id:'intake'}];
+  window.agentBridgePanels.list = () => [{id:'intake'}, {id:'lora_hub'}];
+  const model = {name:'ink.SAFETENSORS'};
+  for (const view of [window, nested.defaultView]) {
+    view.drop({...drop, dataTransfer:{files:[model]}});
+    assert.deepEqual(events.at(-1), ['lora_hub','installDialog',undefined,model]);
+  }
+  window.drop({...drop, dataTransfer:{files:[model, file]}});
+  assert.match(events.at(-1), /一个 LoRA/);
   window.importStudioWorkflow = json => events.push(json);
   const json = {name:'test.JSON'};
   nested.defaultView.drop({...drop, dataTransfer:{files:[json]}});

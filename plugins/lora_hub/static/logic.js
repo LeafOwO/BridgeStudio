@@ -5,8 +5,8 @@
   const MAX_FILE = 4 * 1024 ** 3;
   const CHUNK = 2 * 1024 ** 2;
   const MAX_STACK = 100;
-  const routes = new Set(('status records list edit scan job preview begin chunk finish install cancel sync manager search link styles style bind resolve').split(' '));
-  const slow = new Set(['scan', 'sync', 'finish', 'install', 'search', 'manager', 'link']);
+  const routes = new Set(('status records list edit scan job preview begin chunk finish enrich install cancel sync manager nodes send-node search link styles style bind resolve').split(' '));
+  const slow = new Set(['scan', 'sync', 'finish', 'install', 'search', 'manager', 'link', 'enrich', 'nodes', 'send-node']);
   const sha = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
   const array = value => Array.isArray(value) ? value : [];
   const clean = (s, n) => typeof s === 'string' && s.length > 0 && s.length <= n && !/[\x00-\x1f\x7f]/.test(s);
@@ -56,6 +56,24 @@
   function previewUrl(image) {
     return typeof image === 'string' && image.length <= 3 * 1024 ** 2 &&
       /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/i.test(image) ? image : '';
+  }
+  function profile(row) {
+    const source = array(row.sources).find(s => s.provider === 'civitai' && s.matched_by === 'sha256');
+    const owner = source || (row.model_id ? row : row.manager);
+    const label = row.model_name || source?.title || row.manager?.name || row.name || row.rel || '未命名模型';
+    const base = [row.base_model, source?.base_model, row.manager?.base_model].find(
+      name => name && !/^(unknown|other)$/i.test(name)) || '';
+    const words = [...new Set([...array(row.words), ...array(row.manager?.words), ...array(source?.words)])];
+    const valid = id => Number.isSafeInteger(id) && id > 0;
+    const url = valid(owner?.model_id) ? 'https://civitai.com/models/' + owner.model_id +
+      (valid(owner.version_id) ? '?modelVersionId=' + owner.version_id : '') : '';
+    return {label, base, words, url};
+  }
+  function modelBrief(row) {
+    const {label, base, words, url} = profile(row);
+    return JSON.stringify({name:label, rel:row.rel, sha256:row.id, base_model:base, trigger_words:words,
+      tags:[...new Set([...array(row.tags), ...array(row.sidecar_tags), ...array(row.manager?.tags)])],
+      civitai:url}, null, 2);
   }
   function listQuery(filters = {}, offset = 0, limit = PAGE_SIZE) {
     const {q = '', category = '', favorite = false, duplicates = false, missing = false, mode = 'auto'} = filters;
@@ -327,7 +345,7 @@
     }
     return rows;
   }
-  const logic = {variant, lensFile, lensConflicts, stem, PAGE_SIZE, MAX_FILE, MAX_STACK, CHUNK, sha, array, check, relative, managerUrl, https, searchUrl, previewUrl,
+  const logic = {profile, modelBrief, variant, lensFile, lensConflicts, stem, PAGE_SIZE, MAX_FILE, MAX_STACK, CHUNK, sha, array, check, relative, managerUrl, https, searchUrl, previewUrl,
     listQuery, localItem, fromGroup, stackPayload, resolveResult, exportStack, managerAction, client, validateFile, stageFile, bridge};
   if (typeof module === 'object' && module.exports) module.exports = logic;
   else root.LoRAHubLogic = logic;
