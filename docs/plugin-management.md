@@ -84,7 +84,7 @@
 | `POST /api/plugins/enable` | 本机管理员 | `{"id": "<plugin-id>"}` | `{"id","enabled":true,"loaded":bool,"fallback":bool}` | 同上；`loaded:false` 表示加载失败；`fallback:true` 表示重试失败仍用旧版；`close_failed` 时返回 500 |
 | `POST /api/plugins/uninstall` | 本机管理员 | `{"id": "<plugin-id>","confirm":true}`（`confirm` 必须为布尔 true） | `{"id","removed":true,"archive":"<目录名>","warnings":[]}`，`warnings` 为字符串列表，可能含 `leftover_staging` | 400 缺 confirm 或多余字段；403；404；500 移动失败或目录不安全 |
 | `POST /api/plugins/reload` | 本机管理员 | `{"id": "<plugin-id>"}` | `{"id","loaded":bool,"version":"…","error"?}` | 已关闭或不存在的插件返回错误 |
-| `POST /api/plugins/install-local` | 本机管理员 | `{"archive_base64":"…","confirm":true,"upgrade"?:bool}` | `{"id","version","installed":true,"upgraded":bool,"loaded":true,"warnings":[]}` | 非法 zip/清单/越界/覆盖预装/加载失败 |
+| `POST /api/plugins/install-local` | 本机管理员 | `{"archive_base64":"…","confirm":true,"upgrade"?:bool}` | `{"id","version","installed":true,"upgraded":bool,"loaded":bool,"warnings":[]}` | 非法 zip/清单/越界/覆盖预装/加载失败 |
 | `POST /api/plugins/rollback` | 本机管理员 | `{"id":"<plugin-id>","confirm":true}` | `{"id","version","rolled_back":true,"load":…}` | 没有历史版本或路径不安全 |
 | `GET /api/plugins/logs` | 本机管理员（回环） | 查询 `plugin` / `level` / `category` / `limit` | `{"items":[…],"stats":{…}}` | 403 非本机管理员 |
 | `POST /api/plugins/logs/clear` | 本机管理员（回环） | `{"plugin"?: "<id>"}` | `{"cleared":n}` | 403 |

@@ -518,7 +518,7 @@
           var text = String(reader.result || '');
           var b64 = text.indexOf(',') >= 0 ? text.split(',')[1] : '';
           var res = await api('/api/plugins/install-local', { method: 'POST', body: JSON.stringify({ archive_base64: b64, confirm: true }) });
-          toast('已安装插件 ' + res.id + ' v' + res.version);
+          toast('已安装插件 ' + res.id + ' v' + res.version + (res.loaded === false ? '（保持关闭）' : ''));
           fileInput.value = '';
           await refreshAfterChange();
           loadPluginSettings();

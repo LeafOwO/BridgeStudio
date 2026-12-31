@@ -14,13 +14,13 @@ import os
 import re
 import shutil
 import stat
+import tempfile
 import time
-import uuid
 import zipfile
 from pathlib import Path
 
-from . import __version__, config, permissions, plugin_settings
-from .filelock import atomic_write_json
+from . import __version__, config, permissions, plugin_settings, plugins
+from .filelock import FileLock, atomic_write_json
 from .output import CliError
 
 MAX_ARCHIVE_BYTES = 8 * 1024 * 1024
@@ -29,40 +29,46 @@ MAX_FILES = 2000
 MAX_PATH_LEN = 240
 _RESERVED = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$", re.I)
 _BAD_CHARS = re.compile(r'[\x00-\x1f<>:"|?*]')
+_VERSION = re.compile(r"\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?")
 
 
 def _bad(msg: str, hint: str = "") -> CliError:
     return CliError("bad_param", msg, hint=hint)
 
 
-def _state_root() -> Path:
-    # 插件注册表/备份/暂存属于全局插件根，不随当前实例切换（K-21）。
-    return config.global_state_dir()
-
-
 def _registry_path() -> Path:
-    return _state_root() / "plugin_registry.json"
+    return config.global_state_root() / "plugin_registry.json"
 
 
 def _registry_load() -> dict:
-    path = _registry_path()
-    if not path.exists():
-        return {"packages": {}}
     try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
-    except Exception:
+        data = json.loads(_registry_path().read_text(encoding="utf-8-sig"))
+        packages = data["packages"]
+        if not isinstance(packages, dict):
+            raise ValueError()
+        for pid, record in packages.items():
+            if not plugins._PLUGIN_ID.fullmatch(pid) or not _VERSION.fullmatch(record["version"]):
+                raise ValueError()
+            history = record["previous"]
+            if not isinstance(history, list):
+                raise ValueError()
+            for item in history:
+                if not _VERSION.fullmatch(item["version"]) or not isinstance(item["backup"], str) or not item["backup"]:
+                    raise ValueError()
+        return data
+    except FileNotFoundError:
         return {"packages": {}}
-    if not isinstance(data, dict) or not isinstance(data.get("packages"), dict):
-        return {"packages": {}}
-    return data
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
+        raise CliError("plugin_error", f"插件登记读取失败：{type(exc).__name__}") from exc
 
 
 def _registry_save(data: dict) -> None:
     atomic_write_json(_registry_path(), data)
 
 
-def _plugins_root() -> Path:
-    return Path(config.load()["_root"]) / "plugins"
+def registry_snapshot() -> dict:
+    with plugins._discover_lock:
+        return {"packages": _registry_load()["packages"]}
 
 
 def _validate_entry(info: zipfile.ZipInfo, names_seen: set[str]) -> str:
@@ -107,7 +113,7 @@ def _validate_entry(info: zipfile.ZipInfo, names_seen: set[str]) -> str:
     return normalized
 
 
-def _extract_zip(data: bytes, staging: Path) -> tuple[str, list[str]]:
+def _extract_zip(data: bytes, staging: Path) -> int:
     names_seen: set[str] = set()
     skipped = []
     try:
@@ -123,11 +129,7 @@ def _extract_zip(data: bytes, staging: Path) -> tuple[str, list[str]]:
         total = sum(max(0, i.file_size) for i in infos)
         if total > MAX_TOTAL_BYTES:
             raise _bad(f"压缩包解压后超过上限 {MAX_TOTAL_BYTES // (1024 * 1024)} MB")
-        entries = []
-        for info in infos:
-            normalized = _validate_entry(info, names_seen)
-            entries.append((info, normalized))
-        names = {n for _, n in entries}
+        names = {_validate_entry(info, names_seen) for info in infos}
         # 支持 zip 内多一层顶级目录（且只有一层）
         prefix = ""
         if "manifest.json" not in names:
@@ -138,23 +140,19 @@ def _extract_zip(data: bytes, staging: Path) -> tuple[str, list[str]]:
                     prefix = top + "/"
             if not prefix:
                 raise _bad("压缩包根目录缺少 manifest.json")
-        written = 0
         actual_total = 0
         staging_real = os.path.realpath(str(staging))
-        for info, normalized in entries:
+        for info in infos:
             src_name = info.filename
             rel = src_name[len(prefix):] if prefix and src_name.startswith(prefix) else src_name
             if not rel:
                 continue
-            if src_name.endswith("/"):
-                dest = Path(staging_real, rel)
-                if not _within(staging_real, dest):
-                    raise _bad("压缩包条目越界")
-                dest.mkdir(parents=True, exist_ok=True)
-                continue
             dest = Path(staging_real, rel)
             if not _within(staging_real, dest) or dest.is_symlink():
                 raise _bad("压缩包条目越界")
+            if info.is_dir():
+                dest.mkdir(parents=True, exist_ok=True)
+                continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             parent_real = os.path.realpath(str(dest.parent))
             if not _within(staging_real, parent_real):
@@ -168,7 +166,6 @@ def _extract_zip(data: bytes, staging: Path) -> tuple[str, list[str]]:
                     if actual_total > MAX_TOTAL_BYTES:
                         raise _bad("压缩包实际解压大小超限")
                     dst.write(chunk)
-            written += 1
             if rel.endswith(".py"):
                 try:
                     compile(dest.read_bytes().decode("utf-8-sig"), rel, "exec")
@@ -178,7 +175,7 @@ def _extract_zip(data: bytes, staging: Path) -> tuple[str, list[str]]:
             raise _bad("插件包内 Python 文件语法错误：" + "; ".join(skipped[:3]))
         if not (staging_real and (Path(staging_real) / "manifest.json").is_file()):
             raise _bad("压缩包缺少 manifest.json")
-    return prefix, [n for _, n in entries]
+    return len(infos)
 
 
 def _within(root: str, target: Path) -> bool:
@@ -190,32 +187,24 @@ def _within(root: str, target: Path) -> bool:
 
 
 def _validate_package_manifest(staging: Path) -> dict:
-    manifest_path = staging / "manifest.json"
-    if manifest_path.is_symlink() or not manifest_path.is_file() or manifest_path.stat().st_size > 64 * 1024:
-        raise _bad("manifest.json 不可用")
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-    except Exception:
-        raise _bad("manifest.json 不是合法 JSON") from None
-    if not isinstance(manifest, dict):
-        raise _bad("manifest.json 必须是对象")
+        manifest = plugins._manifest_info(staging)
+    except ValueError as exc:
+        raise _bad(str(exc)) from exc
     pid = manifest.get("id")
-    if not isinstance(pid, str) or not re.match(r"^[a-z0-9][a-z0-9_-]{0,40}\Z", pid):
+    if not isinstance(pid, str) or not plugins._PLUGIN_ID.fullmatch(pid):
         raise _bad("manifest.id 不合法（小写字母/数字/下划线/连字符）")
-    if manifest_path.parent.name != staging.name:
-        pass
     version = manifest.get("version")
-    if not isinstance(version, str) or not re.match(r"^\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?$", version):
+    if not isinstance(version, str) or not _VERSION.fullmatch(version):
         raise _bad("manifest.version 必须是 major.minor.patch 形式")
     api = manifest.get("api")
-    if type(api) is not int or not 1 <= api <= 2:
+    if type(api) is not int or not 1 <= api <= plugins.API_VERSION:
         raise _bad("manifest.api 必须是 1 或 2")
     minver = manifest.get("min_framework_version")
     if minver is not None:
         if not isinstance(minver, str):
             raise _bad("min_framework_version 必须是字符串")
-        from .plugins import _version_tuple
-        if _version_tuple(minver) > _version_tuple(__version__):
+        if plugins._version_tuple(minver) > plugins._version_tuple(__version__):
             raise _bad(f"插件要求框架 >= {minver}，当前 {__version__}")
     mode = manifest.get("execution", "inprocess")
     if mode not in ("inprocess", "process"):
@@ -230,175 +219,163 @@ def _validate_package_manifest(staging: Path) -> dict:
     try:
         permissions.validate_permissions(manifest.get("permissions"))
         plugin_settings.validate_schema(manifest.get("settings"))
+        plugins._validate_manifest_ui(manifest, pid)
     except (permissions.ManifestError, plugin_settings.SettingsSchemaError) as exc:
         raise _bad(f"插件清单校验失败：{exc}") from None
     return manifest
 
 
-def install_local(data: bytes, *, confirm: bool = False, upgrade: bool = False) -> dict:
+def install_local(data: bytes, *, confirm: bool = False, upgrade: bool = False, activate: bool = False) -> dict:
     if confirm is not True:
         raise _bad("安装本地插件包需要 confirm: true")
     if not isinstance(data, (bytes, bytearray)):
         raise _bad("缺少压缩包数据")
     if not data or len(data) > MAX_ARCHIVE_BYTES:
         raise _bad(f"压缩包大小必须在 1 字节到 {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB 之间")
-    staging_root = _state_root() / "plugin-staging"
-    staging_root.mkdir(parents=True, exist_ok=True)
-    staging = staging_root / uuid.uuid4().hex[:12]
-    staging.mkdir(parents=True, exist_ok=False)
-    try:
-        _prefix, names = _extract_zip(bytes(data), staging)
-        manifest = _validate_package_manifest(staging)
-        pid = manifest["id"]
-        # viewer 已并入工作台，旧 id 仍保留，门面不再授予它内置权限。
-        if pid == "viewer" or permissions.is_trusted(pid):
-            raise CliError("forbidden",
-                           f"插件 {pid} 是内置插件 id，不能通过本地包安装或替换。",
-                           hint="内置插件即使已卸载也保留原 id，请使用新的插件 id。")
-        target = _plugins_root() / pid
-        registry = _registry_load()
-        managed = registry["packages"].get(pid) if isinstance(registry["packages"].get(pid), dict) else None
-        warnings = []
-        if manifest.get("permissions") is None:
-            warnings.append("未声明 permissions：门面能力按最严格处理（高风险能力会被拒绝）")
-        if target.exists():
-            if not managed:
-                raise CliError("forbidden",
-                               f"插件 {pid} 是预装/内置插件或不受本工具托管，拒绝覆盖。",
-                               hint="第三方插件请使用新的插件 id。")
-            if not upgrade:
-                raise CliError("already_exists", f"插件 {pid} 已安装。",
-                               hint="升级本地插件包请带 upgrade: true。")
-        if not _within(os.path.realpath(str(_plugins_root())), target):
-            raise _bad("插件目录越界")
-        backup_rel = ""
-        version_old = None
-        if target.exists():
-            version_old = str(managed.get("version") or "")
-            backups = _state_root() / "plugin_backups" / pid
-            backups.mkdir(parents=True, exist_ok=True)
-            bname = f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{version_old or 'unknown'}-{uuid.uuid4().hex[:4]}"
-            bdir = backups / bname
-            from .plugins import _check_tree_no_links
-            _check_tree_no_links(target)
-            shutil.copytree(target, bdir, symlinks=False)
-            backup_rel = str(bdir)
-        # 移动到 plugins/<id>；升级时先移走旧目录，失败再还原
-        old_swap = None
-        if target.exists():
-            old_swap = target.with_name(target.name + ".installing-" + uuid.uuid4().hex[:6])
-            os.replace(target, old_swap)
-        try:
-            shutil.move(str(staging), str(target))
-        except Exception:
-            if old_swap is not None and old_swap.exists() and not target.exists():
-                os.replace(old_swap, target)
-            raise
-        if old_swap is not None:
-            shutil.rmtree(old_swap, ignore_errors=True)
-        previous = managed.get("previous") if isinstance(managed, dict) and isinstance(managed.get("previous"), list) else []
-        if backup_rel:
-            previous.append({"version": version_old or "", "backup": backup_rel,
-                             "archived_at": time.time()})
-        registry["packages"][pid] = {
-            "version": manifest["version"],
-            "installed_at": time.time(),
-            "previous": previous[-3:],
-        }
-        _registry_save(registry)
-        return {"id": pid, "version": manifest["version"], "installed": True,
-                "upgraded": bool(backup_rel), "backup": backup_rel, "files": len(names),
-                "warnings": warnings}
-    except CliError:
-        raise
-    except OSError as exc:
-        raise CliError("plugin_error", f"安装失败：{type(exc).__name__}: {exc}") from None
-    finally:
-        if staging.exists():
-            shutil.rmtree(staging, ignore_errors=True)
+    return _change(activate, data=data, upgrade=upgrade)
 
 
-def rollback_local(plugin_id: str, *, confirm: bool = False) -> dict:
+def rollback_local(plugin_id: str, *, confirm: bool = False, activate: bool = False) -> dict:
     if confirm is not True:
         raise _bad("回滚插件需要 confirm: true")
-    if not isinstance(plugin_id, str) or not re.match(r"^[a-z0-9][a-z0-9_-]{0,40}\Z", plugin_id):
+    if not isinstance(plugin_id, str) or not plugins._PLUGIN_ID.fullmatch(plugin_id):
         raise _bad("插件 ID 不合法")
+    return _change(activate, pid=plugin_id)
+
+
+def _change(activate, *, data=None, upgrade=False, pid=None):
+    lock = FileLock(_registry_path().with_suffix(".lock"), timeout=3, required=True)
+    try:
+        with plugins._management(), plugins.request_context(None, None), lock:
+            return _stage_package(data, pid, upgrade, activate)
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise CliError("plugin_error", f"插件包处理失败：{type(exc).__name__}") from exc
+
+
+def _stage_package(data, pid, upgrade, activate):
+    state, root = plugins._plugins_root_state()
+    if state != "ok":
+        raise CliError("plugin_error", "插件根目录不可用")
     registry = _registry_load()
-    record = registry["packages"].get(plugin_id)
-    if not isinstance(record, dict) or not record.get("previous"):
-        raise CliError("not_found", f"插件 {plugin_id} 没有可回滚的历史版本")
-    prev = record["previous"][-1]
-    backup = Path(str(prev.get("backup") or ""))
-    state_root = _state_root().resolve()
+    warnings = []
+    incoming = Path(tempfile.mkdtemp(prefix=".install-", dir=root))
     try:
-        backup_real = Path(os.path.realpath(str(backup)))
-    except (OSError, ValueError):
-        raise CliError("not_found", "历史版本备份目录不存在")
-    if not backup_real.is_dir() or not (backup_real == state_root or state_root in backup_real.parents):
-        raise CliError("not_found", "历史版本备份目录不存在或不在状态目录内")
-    target = _plugins_root() / plugin_id
-    if not target.exists():
-        raise CliError("not_found", f"当前插件目录不存在：{plugin_id}")
-    from .plugins import _check_tree_no_links
-    if not _within(os.path.realpath(str(_plugins_root())), target):
-        raise _bad("插件目录越界")
-    _check_tree_no_links(target)
-    _check_tree_no_links(backup_real)
-    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
-    current_backup = _state_root() / "plugin_backups" / plugin_id / f"{stamp}-rollback-{uuid.uuid4().hex[:4]}"
-    current_backup.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(target, current_backup, symlinks=False)
-    swap = target.with_name(target.name + ".rolling-" + uuid.uuid4().hex[:6])
-    os.replace(target, swap)
+        if pid is None:
+            result = {"installed": True, "files": _extract_zip(data, incoming)}
+        else:
+            history = registry["packages"].get(pid, {}).get("previous")
+            if not history:
+                raise CliError("not_found", f"插件 {pid} 没有可回滚的历史版本")
+            backup = Path(history[-1]["backup"]).resolve()
+            folder = config.global_state_root() / "plugin_backups" / pid
+            if not backup.is_dir() or backup.parent != folder.resolve():
+                raise CliError("not_found", "历史版本备份目录不可用")
+            plugins._check_tree_no_links(backup)
+            shutil.copytree(backup, incoming, dirs_exist_ok=True)
+            result = {"rolled_back": True}
+        manifest = _validate_package_manifest(incoming)
+        if pid is not None and (manifest["id"] != pid or manifest["version"] != history[-1]["version"]):
+            raise _bad("备份清单与登记不一致")
+        if manifest.get("permissions") is None:
+            warnings.append("未声明 permissions：门面能力按最严格处理（高风险能力会被拒绝）")
+        result.update(id=manifest["id"], version=manifest["version"], warnings=warnings)
+        _switch(registry, incoming, manifest, result, upgrade, activate)
+        return result
+    finally:
+        if not plugins._remove_tree(incoming):
+            warnings.append("leftover_staging")
+
+
+def _switch(registry, incoming, manifest, result, upgrade, activate):
+    pid = manifest["id"]
+    if pid == "viewer" or permissions.is_trusted(pid):
+        raise CliError("forbidden", f"内置插件 {pid} 不能通过本地包安装或替换。")
+    target = incoming.parent / pid
+    packages = registry["packages"]
+    record = packages.get(pid)
+    rollback = result.get("rolled_back", False)
+    exists = os.path.lexists(target)
+    if exists:
+        if not record:
+            raise CliError("forbidden", f"插件 {pid} 不受本工具托管，拒绝覆盖。")
+        if not rollback and not upgrade:
+            raise CliError("already_exists", f"插件 {pid} 已安装。", hint="升级本地插件包请带 upgrade: true。")
+        plugins._plugin_dir_path(pid)
+        plugins._check_tree_no_links(target)
+    elif rollback:
+        raise CliError("not_found", f"当前插件目录不存在：{pid}")
+
+    old = None
+    if activate:
+        old = next((ctx for ctx in plugins.discover() if ctx.plugin_id == pid), None)
+        if plugins._loaded is None:
+            raise CliError("plugin_error", "首次扫描未完成，请重试")
+    enabled = activate and pid not in plugins._disabled_ids()
+    previous = record["previous"] if record else []
+    backup = swap = None
+    now = time.time()
+    if exists:
+        folder = config.global_state_dir("plugin_backups") / pid
+        folder.mkdir(exist_ok=True)
+        name = time.strftime("%Y%m%d-%H%M%S", time.gmtime(now)) + "-" + incoming.name.removeprefix(".install-")
+        backup = folder / plugins._unique_name(folder, name)
+        swap = backup if plugins._same_volume(target, folder) else target.with_name(".previous-" + name)
+        if not rollback:
+            previous = [*previous, {"version": record["version"], "backup": str(backup), "archived_at": now}]
+    result["backup"] = str(backup) if backup else ""
+    if rollback:
+        new = dict(record, version=manifest["version"], previous=previous[:-1], rolled_back_at=now)
+    else:
+        result["upgraded"] = exists
+        new = dict(version=manifest["version"], installed_at=now, previous=previous[-3:])
+
+    # 在正式位置试载。登记写入及候选准备成功后才替换活动上下文。
+    moved_old = moved_new = saved = False
+    candidate = None
     try:
-        shutil.copytree(backup_real, target, symlinks=False)
-    except Exception:
-        shutil.rmtree(target, ignore_errors=True)
-        os.replace(swap, target)
+        if exists:
+            if swap != backup:
+                shutil.copytree(target, backup)
+                if plugins._tree_digest(target) != plugins._tree_digest(backup):
+                    raise CliError("plugin_error", "跨卷备份校验失败")
+            os.replace(target, swap)
+            moved_old = True
+        os.replace(incoming, target)
+        moved_new = True
+        if enabled:
+            candidate, error = plugins._activate_context(target, manifest=manifest, publish=False)
+            if candidate is None:
+                raise CliError("plugin_error", "插件加载失败：" + plugins._public_error(error["error"]))
+        _registry_save(dict(registry, packages={**packages, pid: new}))
+        saved = True
+        if old is not None:
+            plugins._retire_before_change(old, candidate)
+        elif candidate is not None and candidate._worker is None:
+            plugins._publish_package(candidate)
+        if activate:
+            plugins._publish_change(pid, candidate)
+    except BaseException as primary:
+        cleanup_error = ""
+        if candidate is not None and not saved and plugins._retire_context(candidate):
+            cleanup_error = "，候选插件退役失败，已加入重试队列"
+        try:
+            if moved_new:
+                os.replace(target, incoming)
+            if moved_old:
+                os.replace(swap, target)
+            if saved:
+                _registry_save(registry)
+        except OSError as recovery:
+            raise CliError("plugin_error", f"版本切换失败且还原失败：{type(recovery).__name__}，请核对备份和登记。" + cleanup_error) from primary
+        if swap != backup and not plugins._remove_tree(backup):
+            cleanup_error += "，临时备份清理失败"
+        if isinstance(primary, (CliError, OSError)):
+            reason = primary.message if isinstance(primary, CliError) else type(primary).__name__
+            raise CliError("plugin_error", f"已撤销插件切换：{reason}{cleanup_error}") from primary
         raise
-    shutil.rmtree(swap, ignore_errors=True)
-    previous = list(record.get("previous") or [])
-    previous.pop()
-    record["version"] = str(prev.get("version") or "")
-    record["previous"] = previous
-    record["rolled_back_at"] = time.time()
-    registry["packages"][plugin_id] = record
-    _registry_save(registry)
-    return {"id": plugin_id, "version": record["version"], "rolled_back": True,
-            "backup": str(current_backup)}
-
-
-def registry_snapshot() -> dict:
-    registry = _registry_load()
-    return {"packages": registry.get("packages") or {}}
-
-
-def discard_install(plugin_id: str) -> dict:
-    """撤销刚装入但加载失败的新插件：删除目录与注册记录（仅当无历史版本）。"""
-    registry = _registry_load()
-    record = registry["packages"].get(plugin_id)
-    if not isinstance(record, dict):
-        return {"id": plugin_id, "discarded": False}
-    if record.get("previous"):
-        return {"id": plugin_id, "discarded": False, "reason": "has_previous"}
-    target = _plugins_root() / plugin_id
-    if target.is_dir():
-        shutil.rmtree(target, ignore_errors=True)
-    registry["packages"].pop(plugin_id, None)
-    _registry_save(registry)
-    return {"id": plugin_id, "discarded": True}
-
-
-def discard_registry_previous(plugin_id: str) -> dict:
-    """升级失败已回滚后，清掉刚写入的上一版本记录（避免重复回滚）。"""
-    registry = _registry_load()
-    record = registry["packages"].get(plugin_id)
-    if not isinstance(record, dict):
-        return {"id": plugin_id, "cleaned": False}
-    prev = list(record.get("previous") or [])
-    if prev:
-        prev.pop()
-        record["previous"] = prev
-        registry["packages"][plugin_id] = record
-        _registry_save(registry)
-    return {"id": plugin_id, "cleaned": True}
+    if swap != backup and not plugins._remove_tree(swap):
+        result["warnings"].append("leftover_staging")
+    if activate and rollback:
+        result["load"] = {"id": pid, "enabled": True, "loaded": True, "fallback": False} if enabled else {}
+    elif activate:
+        result["loaded"] = enabled

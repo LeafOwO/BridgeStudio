@@ -1,7 +1,6 @@
 """插件元数据清理和面板目录视图。"""
 from __future__ import annotations
 
-import os
 import re
 import urllib.parse
 from pathlib import Path
@@ -172,7 +171,7 @@ def _dependencies(pid, uses, provided, valid_id, valid_capability):
     return rows
 
 
-def build_catalog(base, loaded, errors, disabled, *, valid_id, valid_capability, safe_dir, read_manifest):
+def build_catalog(directories, loaded, errors, disabled, *, valid_id, valid_capability, read_manifest):
     loaded_map = {ctx.plugin_id: ctx for ctx in loaded}
     provided = {pid: {cap["name"] for cap in ctx._capabilities} for pid, ctx in loaded_map.items()}
     impacts = {pid: [] for pid in loaded_map}
@@ -181,22 +180,14 @@ def build_catalog(base, loaded, errors, disabled, *, valid_id, valid_capability,
         if isinstance(item, dict) and isinstance(item.get("dir"), str):
             errs[item["dir"]] = item
     out = []
-    try:
-        with os.scandir(base) as it:
-            entries = sorted(it, key=lambda e: e.name)
-    except OSError:
-        entries = []
-    for entry in entries:
-        pid = entry.name
-        if not valid_id(pid) or not safe_dir(entry):
-            continue
+    for pid, directory in sorted(directories.items()):
         ctx = loaded_map.get(pid)
         manifest = None
         manifest_err = ""
         # 已加载插件以当前生效版本为准，包括重载失败时保留的版本。
         if ctx is None:
             try:
-                manifest = read_manifest(Path(entry.path))
+                manifest = read_manifest(Path(directory))
             except ValueError:
                 manifest_err = "manifest.json 无法读取"
             if manifest is not None:

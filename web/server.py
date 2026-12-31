@@ -1287,30 +1287,15 @@ def api_plugins_install_local(q, body):
         data = base64.b64decode(raw, validate=True)
     except (binascii.Error, ValueError):
         raise CliError("bad_param", "archive_base64 不是合法 base64") from None
-    upgrade = body.get("upgrade") is True
-    result = plugin_packages.install_local(data, confirm=True, upgrade=upgrade)
-    pid = result["id"]
-    with plugins.request_context(None, None):
-        plugins.discover(refresh=True)
-        err = next((e for e in plugins.errors() if e.get("dir") == pid), None)
-    if err:
-        # 加载失败不留半成品：新装直接移除，升级时回滚到上一版备份。
-        msg = plugins._public_error(err.get("error"))
-        try:
-            if upgrade and result.get("backup"):
-                plugin_packages.rollback_local(pid, confirm=True)
-                with plugins.request_context(None, None):
-                    plugins.discover(refresh=True)
-            else:
-                plugin_packages.discard_install(pid)
-                with plugins.request_context(None, None):
-                    plugins.discover(refresh=True)
-        except Exception:
-            pass
-        plugin_logs.log("host", "error", f"本地插件安装后加载失败：{pid}：{msg}", category="plugin_manage")
-        raise CliError("plugin_error", f"插件加载失败，已撤销安装：{msg}")
-    result["loaded"] = True
-    plugin_logs.log("host", "info", f"已安装本地插件 {pid} v{result.get('version')}", category="plugin_manage")
+    result = plugin_packages.install_local(data, confirm=True, upgrade=body.get("upgrade") is True, activate=True)
+    return _package_response(result, "安装")
+
+
+def _package_response(result, action):
+    try:
+        plugin_logs.log("host", "info", f"插件{action}：{result['id']} v{result['version']}", category="plugin_manage")
+    except (OSError, RuntimeError, OverflowError) as exc:
+        result["warnings"].append(f"写入管理日志失败：{type(exc).__name__}")
     return ok(result)
 
 
@@ -1321,26 +1306,8 @@ api_plugins_install_local.local_browser_only = True
 def api_plugins_rollback(q, body):
     _require_local_admin()
     pid = _plugin_body(body, confirm=True)
-    was_enabled = pid not in plugins._disabled_ids()
-    if was_enabled:
-        try:
-            plugins.set_enabled(pid, False)
-        except CliError:
-            pass
-    try:
-        res = plugin_packages.rollback_local(pid, confirm=True)
-    except Exception:
-        if was_enabled:
-            try:
-                plugins.set_enabled(pid, True)
-            except Exception:
-                pass
-        raise
-    loaded = {}
-    if was_enabled:
-        loaded = plugins.set_enabled(pid, True)
-    plugin_logs.log("host", "info", f"插件回滚：{pid} → {res.get('version')}", category="plugin_manage")
-    return ok({**res, "load": loaded})
+    result = plugin_packages.rollback_local(pid, confirm=True, activate=True)
+    return _package_response(result, "回滚")
 
 
 api_plugins_rollback.local_browser_only = True

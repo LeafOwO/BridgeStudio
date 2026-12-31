@@ -532,23 +532,36 @@ class PluginPlatformTests(unittest.TestCase):
                 ("plugin.py", code),
             ])
         good_code = "def setup(ctx):\n    pass\n"
-        plugin_packages.install_local(pack("1.0.0", good_code), confirm=True)
-        plugin_packages.install_local(pack("1.1.0", good_code), confirm=True, upgrade=True)
-        snap = plugin_packages.registry_snapshot()["packages"]["multi"]
-        self.assertEqual(snap["version"], "1.1.0")
-        self.assertEqual([p["version"] for p in snap["previous"]], ["1.0.0"])
-        bad_v3 = pack("1.2.0", "def setup(ctx):\n    raise RuntimeError('boom')\n")
-        body = {"archive_base64": base64.b64encode(bad_v3).decode("ascii"),
-                "confirm": True, "upgrade": True}
+        for minor in range(4):
+            plugin_packages.install_local(pack(f"1.{minor}.0", good_code), confirm=True, upgrade=True)
+        record = plugin_packages.registry_snapshot()["packages"]["multi"]
+        self.assertEqual(len(record["previous"]), 3)
+        previous = plugins.reload_plugin("multi")
+        self.assertTrue(previous["loaded"])
+        live = plugins.discover()
+        bad = pack("1.4.0", "def setup(ctx):\n    raise RuntimeError('boom')\n")
+        body = {"archive_base64": base64.b64encode(bad).decode(), "confirm": True, "upgrade": True}
         with plugins.request_context("admin", "127.0.0.1"):
             with self.assertRaises(CliError) as ex:
                 server.api_plugins_install_local({}, body)
-        self.assertEqual(ex.exception.code, "plugin_error")
-        snap = plugin_packages.registry_snapshot()["packages"]["multi"]
-        # 回滚后应保留更早的 1.0.0 历史，而不是被二次 pop 丢掉
-        self.assertEqual(snap["version"], "1.1.0")
-        self.assertEqual([p["version"] for p in snap["previous"]], ["1.0.0"])
-        self.assertIn("pass", (APP / "plugins" / "multi" / "plugin.py").read_text(encoding="utf-8"))
+            self.assertEqual(ex.exception.code, "plugin_error")
+            nested = "def setup(ctx):\n    from agentbridge import plugins\n    plugins.set_enabled(ctx.plugin_id, False)"
+            body["archive_base64"] = base64.b64encode(pack("1.4.0", nested)).decode()
+            with self.assertRaisesRegex(CliError, "不能修改插件状态"):
+                server.api_plugins_install_local({}, body)
+            self.assertNotIn("multi", plugins._disabled_ids())
+            with patch.object(plugin_packages, "_registry_save", side_effect=OSError("full")):
+                with self.assertRaises(CliError):
+                    server.api_plugins_rollback({}, {"id": "multi", "confirm": True})
+            self.assertIs(plugins.discover(), live)
+            self.assertEqual(plugin_packages.registry_snapshot()["packages"]["multi"], record)
+            path = APP / "plugins/multi/manifest.json"
+            self.assertEqual(json.loads(path.read_bytes())["version"], record["version"])
+            plugins.set_enabled("multi", False)
+            body["archive_base64"] = base64.b64encode(pack("1.4.0", good_code)).decode()
+            _, response = _api_data(server.api_plugins_install_local({}, body))
+            self.assertFalse(response["data"]["loaded"])
+            self.assertTrue(plugins.set_enabled("multi", True)["loaded"])
 
 
 if __name__ == "__main__":

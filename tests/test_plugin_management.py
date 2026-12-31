@@ -675,6 +675,27 @@ def setup(ctx):
         self.assertIn('NEW', row['trace'])
 
 
+    def test_incomplete_scan_keeps_existing_instances_and_diagnostics(self):
+        host = self.plugins
+        before = host.discover()
+        host._errors.append(host._set_close_failed('heavy', 'busy'))
+        real_open = open
+
+        def busy(path, *args, **kwargs):
+            if path == self.pdir / 'beta' / 'manifest.json':
+                raise PermissionError('occupied')
+            return real_open(path, *args, **kwargs)
+
+        with patch('builtins.open', busy), patch.object(host, '_activate_context', wraps=host._activate_context) as activate:
+            self.assertIs(host.discover(refresh=True), before)
+            activate.assert_not_called()
+        with patch.object(os, 'scandir', side_effect=OSError('busy')):
+            self.assertIs(host.discover(refresh=True), before)
+            self.assertEqual({e['kind'] for e in host.snapshot()['errors']}, {'close_failed', 'scan_failed'})
+        self.assertEqual(host.call_capability('alpha.echo', {'value': 9})['result'], {'value': 9})
+        host.discover(refresh=True)
+        self.assertEqual([e['kind'] for e in host.errors()], ['close_failed'])
+
     def test_first_bad_manifest_does_not_crash_discover_or_catalog(self):
         bad = self.pdir / 'aaa_bad'
         bad.mkdir()
