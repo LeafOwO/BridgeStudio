@@ -46,13 +46,14 @@ def _report(task, stage, exc):
 
 def _snapshot(value):
     # 与 Web 响应采用相同的编码，隔离任务返回后仍可能被修改的对象。
-    return json.loads(json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+    return json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
 class TaskHandle:
     def __init__(self, task: dict, cancel_event: threading.Event):
         self._task = task
         self._event = cancel_event
+        self._cancel_observed = False
         self._process = None
         self._callbacks = []
 
@@ -62,7 +63,9 @@ class TaskHandle:
 
     @property
     def cancelled(self) -> bool:
-        return self._event.is_set()
+        if self._event.is_set():
+            self._cancel_observed = True
+        return self._cancel_observed
 
     def check_cancel(self) -> None:
         if self._event.is_set():
@@ -105,7 +108,7 @@ class TaskHandle:
     def on_cancel(self, callback) -> None:
         """取消前登记由取消方调用，取消后登记则立即执行一次。"""
         with _lock:
-            if not self.cancelled:
+            if not self._event.is_set():
                 self._callbacks.append(callback)
                 return
         self._notify(callback)
@@ -119,7 +122,7 @@ class TaskHandle:
             self._notify(callback)
 
     def wait(self, timeout: float | None = None) -> bool:
-        return self._event.wait(timeout)
+        return self._event.wait(timeout) and self.cancelled
 
 
 _lock = threading.RLock()
@@ -139,8 +142,11 @@ def _remove_done_locked(plugin_id: str | None = None, *, keep: int = 0) -> int:
 
 def _public(task: dict) -> dict:
     out = {k: v for k, v in task.items() if not k.startswith("_")}
+    out["meta"] = json.loads(out["meta"]) if out["meta"] else {}
+    if out["result"] is not None:
+        out["result"] = json.loads(out["result"])
     if out["status"] == "cancelled":
-        out["detail"] = "任务已取消"
+        out["detail"] = "任务已取消，已执行的操作可能仍然生效"
     elif out["cancel_requested"] and out["status"] in ("queued", "running"):
         out["detail"] = "正在取消…"
     return out
@@ -167,7 +173,7 @@ def start(title: str, fn, *, subtitle: str = "", plugin: str = "", cancellable: 
         "error": "",
         "error_type": "",
         "result": None,
-        "meta": _snapshot(meta) if isinstance(meta, dict) else {},
+        "meta": _snapshot(meta) if isinstance(meta, dict) else None,
         "created_at": now,
         "updated_at": now,
         "finished_at": None,
@@ -193,12 +199,14 @@ def start(title: str, fn, *, subtitle: str = "", plugin: str = "", cancellable: 
                 task.update(status="running", updated_at=_timestamp(task))
             handle.check_cancel()
             result = fn(handle)
+            # 兼容通过 wait 或 cancelled 响应取消的任务。迟到的取消请求不能抹掉已提交的结果。
+            if handle._cancel_observed:
+                raise CancelledError()
             try:
                 fields = {"result": _snapshot(result)}
             except BaseException as exc:
                 fields = {"result_error": f"任务已执行，结果无法显示：{type(exc).__name__}"}
             with _lock:
-                handle.check_cancel()
                 finish_locked("done", **fields)
         except CancelledError:
             with _lock:
