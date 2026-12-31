@@ -1213,7 +1213,10 @@ Set-Content -LiteralPath $sample -Encoding utf8 -Value &#x27;{&quot;positive&quo
 <p>「画风」显示入库时保存的样图。点卡片查看 LoRA 分组和权重。没有样图的条目仍可按名称选择。</p>
 <h3 id="lora-3">安装和同步文件</h3>
 <ul>
-<li><strong>安装模型</strong>。选择或拖入单个 <code>.safetensors</code> 文件，最大 4 GiB。需要分目录时填目标子目录，留空为模型根。点「上传并校验」，核对后点「确认安装」，或点「取消暂存」。已有文件会保留，安装成功后模型自动入库。</li>
+<li><strong>安装模型</strong>。从文件管理器拖入单个 <code>.safetensors</code> 文件（最大 4 GiB），或点「安装模型」选择文件。LoRA Lens 的专用拖放区用于解析。弹窗先在本机校验，再用 SHA-256 自动匹配 Civitai 公开版本，通过 Civitai 中心读取静态封面。离线或无匹配时可按本机信息继续安装。</li>
+<li><strong>核对分类</strong>。根据模型头、文件名和匹配版本建议一级目录，优先使用已有目录。可手动改目录，留空安装到模型根。确认后入库，匹配成功时将触发词等版本信息写入同名 <code>.civitai.info</code>，可用的封面保存为 <code>.preview.webp</code>。离线安装时，文件头里明确标注的触发词会写入 LoRA Manager 格式的 <code>.metadata.json</code>。已有的边车和预览文件会保留，相同内容复用现有模型。</li>
+<li><strong>使用卡片</strong>。点封面查看大图和详细资料。卡片提供本地收藏、前往 Civitai 版本页或搜索、复制触发词和加入组合栈。详情页点「复制 AI 资料」获取模型相对名、底模、触发词、标签和来源等 JSON 字段。</li>
+<li><strong>发送到节点</strong>。只保留一个 ComfyUI 标签页，打开带 LoRA Manager 节点的工作流，点卡片的纸飞机或组合栈的「发送到管理器节点」。选择目标和追加或替换，确认后发送已启用项的模型与 CLIP 权重。管理器合并同名项时可能沿用原权重和启用状态，请在 ComfyUI 中检查节点。</li>
 <li><strong>核对来源</strong>。站点检索按需发起，选择已匹配的本地模型再关联来源。下载文件后另行安装。</li>
 <li><strong>管理器</strong>。点「同步清单」读取上游。写回收藏与版本重关联在本地详情另行确认。上游变更后再次同步。</li>
 </ul>
