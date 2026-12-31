@@ -290,6 +290,137 @@ test('non-local single caller keeps the original run route only after panel iden
   assert.equal(h.context.state.job,'single');
 });
 
+function remoteGeneration(count=3){
+  const h=generation();
+  h.context.window.agentBridgePanels.localAdmin=()=>false;
+  h.$('#instanceSel').value=''; // The instance picker is only populated on local panels.
+  h.$('#copies').value=String(count);
+  h.apiImpl=async path=>path==='/api/instances'?{active:'local'}:{status:'queued'};
+  h.postImpl=async()=>({prompt_id:'p'+h.writes.length});
+  return h;
+}
+
+test('remote generation freezes sixteen planned runs, waits for each receipt and tracks only the first',async()=>{
+  const h=remoteGeneration(16), first=deferred();
+  h.postImpl=async()=>h.writes.length===1?first.promise:{prompt_id:'p'+h.writes.length};
+  const sending=h.click();await flush();
+  assert.equal(h.writes.length,1);
+  assert.match(h.$('#go').textContent,/1\/16/);
+  await h.click();await h.context.enqueue('another',[{}]);
+  h.params.stack[0].weight=1;h.context.state.wf='new';
+  h.policy.activate('gal');h.visibility(true);
+  first.resolve({prompt_id:'p1'});await sending;
+  assert.equal(h.writes.length,16);
+  assert.deepEqual(h.writes,Array.from({length:16},(_,i)=>['/api/run',{workflow:'moss',params:{
+    seed:String(9223372036854775807n+BigInt(i)),fixed:'9007199254740993',stack:[{weight:0.25}]}}]));
+  assert.equal(h.saves,0);assert.equal(h.operations,0);
+  assert.equal(h.context.state.job,'p1');assert.equal(h.$('#recentJobs').children.length,16);
+  assert.ok(h.calls.every(path=>path==='/api/instances'));
+  h.visibility(false);await flush();
+  assert.equal(h.calls.at(-1),'/api/job?id=p1');
+  assert.match(h.toasts.at(-1),/已提交 16/);
+  h.$('#copies').value='17';await h.click();await h.context.enqueue('moss',Array(17).fill({}));
+  assert.match(h.toasts.at(-1),/1 至 16/);assert.equal(h.writes.length,16);
+});
+
+test('remote denial preserves accepted jobs and an explicit retry uses only the original remaining seeds',async()=>{
+  const h=remoteGeneration();
+  h.jobs.syncPanel();assert.equal(h.$('#copies').max,'16');
+  h.$('#seedPlan').value='random';
+  h.postImpl=async()=>{
+    if(h.writes.length===2)throw Object.assign(Error('只读账号'),{status:403,code:'forbidden'});
+    return {prompt_id:'p'+h.writes.length};
+  };
+  await h.click();await h.click();
+  assert.match(h.section().textContent,/已提交 1\/3.*只读账号/);
+  assert.equal(h.writes.length,2);assert.equal(h.context.state.job,'p1');
+  assert.equal(h.statuses.at(-1).error,true);
+  h.params.stack[0].weight=2;h.context.state.wf='another';
+  const retry=h.section().button('继续未提交项');
+  await Promise.all([retry.onclick(),retry.onclick()]);await retry.onclick();
+  assert.equal(h.seeds,3);assert.deepEqual(h.writes.map(([,body])=>body.params.seed),['1','2','2','3']);
+  assert.deepEqual(h.writes[1],h.writes[2]);assert.equal(h.section().hidden,true);
+  assert.equal(h.statuses.at(-1).error,false);
+  h.context.window.agentBridgePanels.localAdmin=()=>true;
+  h.jobs.syncPanel();assert.equal(h.$('#copies').max,'20');
+});
+
+test('stop waits for the pending response and discard never cancels submitted jobs',async()=>{
+  const h=remoteGeneration(), reply=deferred();
+  h.$('#seedPlan').value='fixed';h.postImpl=()=>reply.promise;
+  const sending=h.click();await flush();
+  h.section().button('停止后续提交').onclick();
+  assert.equal(h.$('#go').disabled,true);
+  reply.resolve({prompt_id:id});await sending;
+  assert.match(h.section().textContent,/已提交 1\/3.*已停止/);
+  assert.match(h.$('#recentJobs').textContent,/same-pr/);
+  assert.equal(h.writes[0][1].params.seed,h.params.seed);
+  h.confirm=false;h.section().button('放弃剩余项').onclick();
+  await h.click();assert.equal(h.writes.length,1);
+  h.confirm=true;h.section().button('放弃剩余项').onclick();
+  assert.equal(h.section().hidden,true);assert.equal(h.writes.length,1);
+  assert.match(h.$('#recentJobs').textContent,/same-pr/);
+});
+
+test('identity, target and document changes stop the next write, even across a delayed instance read',async()=>{
+  for(const change of [h=>h.event('pagehide'),h=>h.event('bridge:unauthorized'),
+    h=>{h.context.window.agentBridgePanels.localAdmin=()=>true;},
+    h=>{h.context.window.agentBridgePanels.ready=()=>false;},h=>{h.$('#instanceSel').value='other';},
+    h=>{h.active='other';}]){
+    const h=remoteGeneration(2), gate=deferred();
+    h.active='local';
+    h.apiImpl=async path=>{
+      if(path!=='/api/instances')return {status:'queued'};
+      if(h.writes.length)await gate.promise;
+      return {active:h.active};
+    };
+    const sending=h.click();await flush();change(h);gate.resolve();await sending;
+    h.event('pageshow');await flush();
+    assert.deepEqual(h.writes.map(([path])=>path),['/api/run']);
+    assert.match(h.section().textContent,/已提交 1\/2/);
+    assert.equal(h.saves,0);
+  }
+});
+
+test('uncertain run responses freeze generation and replay until manual task-center review',async()=>{
+  for(const bad of [null,{}, {prompt_id:'p1'}, {prompt_id:'  '}, {prompt_id:'p2',workflow:'other'},
+    Object.assign(Error('disconnect'),{code:'comfy_down',status:503}),
+    Object.assign(Error('unknown'),{code:'receipt_unknown',status:400}),Error('timeout')]){
+    const h=remoteGeneration();
+    h.postImpl=async()=>{
+      if(h.writes.length===1)return {prompt_id:'p1'};
+      if(bad instanceof Error)throw bad;
+      return bad;
+    };
+    await h.click();await h.click();await h.context.enqueue('moss',[{}]);
+    assert.match(h.section().textContent,/已提交 1\/3.*第 2 项回执待核对/);
+    assert.equal(h.section().buttons('继续未提交项').length,0);
+    await assert.rejects(h.jobs.beforeClose(),/核对/);
+    assert.equal(h.writes.length,2);assert.equal(h.context.state.job,'p1');
+    assert.equal(h.statuses.at(-1).error,true);
+  }
+});
+
+test('page reload remembers only submission counts and a close cannot advance the plan',async()=>{
+  const data=new Map(), gate=deferred();
+  const storage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+  const a=remoteGeneration(2);a.context.window.sessionStorage=storage;
+  a.postImpl=()=>gate.promise;
+  const sending=a.click();await flush();
+  assert.deepEqual([...data.values()],['0/2']);
+  const close=a.jobs.beforeClose();assert.equal(a.jobs.beforeClose(),close);
+  gate.resolve({});await sending;await assert.rejects(close,/核对/);
+  const b=remoteGeneration(1);b.context.window.sessionStorage=storage;
+  b.jobs.syncPanel();await b.click();
+  assert.match(b.section().textContent,/回执待核对.*0\/2/);
+  b.confirm=false;b.section().button('已在任务中心核对').onclick();await b.click();
+  assert.equal(b.writes.length,0);assert.equal(b.calls.length,0);
+  b.confirm=true;b.section().button('已在任务中心核对').onclick();
+  assert.equal(data.size,0);assert.equal(b.writes.length,0);
+  await b.click();assert.equal(b.writes.length,1);assert.equal(data.size,0);
+  assert.equal(a.writes.length,1);
+});
+
 test('pending/running/history load only on expansion, preserve open rows, copy precise node values',async()=>{
   const h=harness();h.live.running=[{prompt_id:'active'}];await h.show();
   assert.deepEqual(h.calls,['queue','history','/api/queue/memory']);

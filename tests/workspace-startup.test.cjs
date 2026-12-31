@@ -60,6 +60,7 @@ test('host loads job and draft owners before startup and accepts twenty copies',
   assert.deepEqual(scripts.filter(script=>required.includes(script)), required);
   assert.match(html, /id="copies"[^>]+min="1" max="20"/);
   assert.match(read('app.js'), /1 到 20 个独立任务/);
+  assert.match(read('app.js'), /逐项提交 1 到 16 个任务/);
   for (const id of ['openQueue','tab-queue','queueNotice','panelHost','panelFrame','genbar']) {
     assert.equal(html.split('id="'+id+'"').length, 2, id);
   }
@@ -90,6 +91,8 @@ test('the first local snapshot and workflow completion precede draft and batch r
 
 test('an unconfirmed or remote identity cannot restore or resume a stale session', async () => {
   const {ctx, calls, route, timers, $} = host();
+  const identities=[];
+  ctx.MimiJobs.syncPanel=()=>identities.push(ctx.agentBridgePanels.localAdmin());
   const late = Promise.withResolvers();
   ctx.agentBridgePanels.ready = () => false;
   ctx.agentBridgePanels.refresh = async () => false;
@@ -101,6 +104,7 @@ test('an unconfirmed or remote identity cannot restore or resume a stale session
   ctx.agentBridgePanels.localAdmin = () => false;
   route('gen');
   await flush();
+  assert.deepEqual(identities,[false]);
   assert.deepEqual(calls, []);
   ctx.agentBridgePanels.localAdmin = () => true;
   ctx.MimiDraft.ready = () => {calls.push('draft'); return late.promise;};
@@ -116,6 +120,7 @@ test('an unconfirmed or remote identity cannot restore or resume a stale session
   route('gen');
   await flush();
   assert.deepEqual(calls, ['draft','draft','jobs']);
+  assert.deepEqual(identities,[false,true,false,true]);
 });
 
 test('failed workflow discovery is retryable and an empty installation can restore tasks', async () => {
