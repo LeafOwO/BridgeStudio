@@ -1640,7 +1640,7 @@
     return Math.round(a);
   }
 
-  function compileMossLayout(width, height) {
+  function compileMossLayout(width, height, includeSources = false) {
     const cx0 = width * 0.5;
     const cy0 = height * 0.5;
     const scale = getScaleFactor(width, height);
@@ -1804,6 +1804,7 @@
         entry.head_pitch_deg = Math.round((j.headPitch || 0) + (j.torsoPitch || 0) * 0.4);
       }
 
+      if (includeSources) entry.sourceId = obj.id;
       objMetaByLabel.set(entry.label, { obj, handles, projPolys, entry });
       compiledObjs.push(entry);
     });
@@ -1996,6 +1997,7 @@
 
     if (state.layout2dBoxes.length) {
       out.layout_boxes = state.layout2dBoxes.map(b => ({
+        ...(includeSources ? {sourceId:b.id, text:b.text} : {}),
         label: b.label,
         kind: b.kind,
         layer: b.layer,
@@ -2442,8 +2444,8 @@
     return clamp(Math.round(v / 16) * 16, 0, maxV);
   }
 
-  function compileMossWithDiagnostics(width, height) {
-    const base = compileMossLayout(width, height);
+  function compileMossWithDiagnostics(width, height, {includeSources = false} = {}) {
+    const base = compileMossLayout(width, height, includeSources);
     const warnings = [];
     const humans = base.objects.filter(o => o.kind === 'mannequin');
 
@@ -2550,6 +2552,7 @@
       const sy2 = Math.max(sy1 + 16, snap16(y2, height));
       const isText = b.kind === 'text_title' || b.kind === 'text_sub';
       const item = {
+        ...(includeSources ? {sourceId:b.sourceId} : {}),
         label: isText ? 'text' : 'object',
         name: b.label,
         layer: b.layer,
@@ -2574,6 +2577,7 @@
       const sx2 = Math.max(sx1 + 16, snap16(x2, width));
       const sy2 = Math.max(sy1 + 16, snap16(y2, height));
       return {
+        ...(includeSources ? {sourceId:o.sourceId, number:o.z_order} : {}),
         label: o.kind === 'mannequin' ? 'character' : 'object',
         name: o.label,
         depth_m: o.depth_m,
@@ -3136,7 +3140,7 @@
     return `[Camera & Perspective Reference] Projection: ${pA.name}, FOV ${state.fov}° (${eqMm}), ${angleDesc}${tiltDesc}, camera yaw ${Math.round(state.yaw)}° / pitch ${Math.round(state.pitch)}°. Scene composition: ${humanDesc} ${boxDesc}. Follow the exact spatial perspective and proportions shown in the reference map.`;
   }
   function compileLayout(width, height) { return compileMossLayout(width, height); }
-  function compile(width, height) { return compileMossWithDiagnostics(width, height); }
+  function compile(width, height, options) { return compileMossWithDiagnostics(width, height, options); }
   function renderDataURL(opts = {}) {
     const w = opts.width || 1280, h = opts.height || 896;
     if (!engine._offCanvas) engine._offCanvas = makeCanvas();

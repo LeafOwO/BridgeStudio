@@ -266,6 +266,10 @@ test('loadScene vs loadProject/serialize roundtrip and light aliases', () => {
   assert.equal(eng2.state.sceneObjects[0].joints.headYaw, 33);
   assert.equal(eng2.state.show.thirds, true);
   assert.equal(eng2.state.layout2dBoxes[0].text, 'hello');
+  const transfer = eng2.compile(1024,1536,{includeSources:true}).moss_draft_skeleton.items;
+  assert.equal(transfer.find(item => item.sourceId === 'l1').text, 'hello');
+  assert.ok(transfer.some(item => item.number === 1 && item.sourceId));
+  assert.ok(eng2.compile(1024,1536).moss_draft_skeleton.items.every(item => !('sourceId' in item)));
   assert.equal(eng2.state.refOpacity, 0.55);
   assert.equal(eng2.state.poseStudioOpen, true);
   assert.equal(eng2.state.selectedObjectId, eng.state.selectedObjectId);

@@ -133,7 +133,7 @@
       if (!current || state.loading) return null;
       const draft = {version:current.version, revision:current.revision, edits:state.draft,
         styles:state.draftStyles, info:state.draftInfo, picked:state.picked, preview:state.preview,
-        uploads:current.uploads, thumbnails:current.thumbnails, imageUndo:current.imageUndo};
+        uploads:current.uploads, thumbnails:current.thumbnails, imageUndo:current.imageUndo, sceneUndo:current.sceneUndo};
       return {workflow:state.id, draft};
     }
     function send(data) {
@@ -241,6 +241,7 @@
           state.current.uploads = saved.uploads;
           state.current.thumbnails = saved.thumbnails;
           state.current.imageUndo = saved.imageUndo;
+          state.current.sceneUndo = saved.sceneUndo;
           render();
           notify('已恢复离开前的工作流草稿');
         } else notify('工作流版本或画风已更新，旧草稿未自动恢复', true);

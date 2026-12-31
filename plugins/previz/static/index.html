@@ -26,6 +26,8 @@
     <button id="togglePaperBtn" class="btn icon" type="button" title="切换白纸/蓝图">◐</button>
     <button id="openMossBtn" class="btn primary-violet" type="button">MOSS 编译</button>
     <button id="openExportBtn" class="btn primary" type="button">导出预览图</button>
+    <button id="sendWorkflowBtn" class="btn primary" type="button" hidden>发送到工作流</button>
+    <button id="repeatWorkflowBtn" class="btn primary-violet" type="button" hidden>一键生图</button>
     <button id="toggleSidebarBtn" class="btn icon" type="button" title="展开/收起属性面板">☰</button>
   </div>
 </header>
@@ -316,6 +318,7 @@
         <label class="check"><input type="checkbox" id="expStrokesChk" checked>手绘草图笔触</label>
         <label class="check"><input type="checkbox" id="expBboxOverlayChk">叠加 MOSS 编号 BBox</label>
         <button id="downloadPngBtn" class="btn primary" type="button">下载高清 PNG 预览图</button>
+        <button id="sendImageBtn" class="btn primary" type="button" hidden>发送到工作流</button>
         <button id="downloadSvgBtn" class="btn" type="button">导出无损矢量 SVG 透视线</button>
         <button id="copyAiPromptBtn" class="btn" type="button">复制 AI 镜头构图提示词</button>
       </div>
@@ -326,6 +329,7 @@
           <option value="1024x1536">1024×1536 (2:3)</option><option value="1536x1024">1536×1024 (3:2)</option><option value="1152x1536">1152×1536 (3:4)</option><option value="1280x1280">1280×1280 (1:1)</option><option value="1536x864">1536×864 (16:9)</option>
         </select></label>
         <img id="mossPreviewImg" class="preview-img" alt="MOSS BBox 预览">
+        <button id="sendLayoutBtn" class="btn primary" type="button" hidden>发送到工作流</button>
         <div class="row2"><button id="downloadMossPngBtn" class="btn primary" type="button">下载 MOSS 编号框截图</button><button id="downloadMossJsonBtn" class="btn" type="button">下载 .json</button></div>
       </div>
       <div class="stack">

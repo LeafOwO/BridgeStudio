@@ -614,6 +614,15 @@
   window.agentBridgePanels = {
     list: function () { return state.panels.map(function (p) { return { id: p.id, title: p.title, order: p.order }; }); },
     open: handleOpenById,
+    openScene: function (doc, scene) {
+      if (!state.localAdmin || !state.id) return false;
+      const active = state.frame.contentDocument;
+      const source = state.id === 'creative_studio' ? active.querySelector('#sceneDesk iframe')?.contentDocument :
+        state.id === 'previz' ? active : null;
+      if (!source || doc !== source || doc.location.pathname !== '/plugin/previz/') return false;
+      // Keep the renderer in the mounted preview. Rasterize only channels selected for upload.
+      return openPanel('toolflow', {history:'push', payload:{scene}});
+    },
     libraryView: function (doc, name) {
       if (state.id !== 'intake' || doc !== state.frame?.contentDocument) return;
       const view = name === 'prompts' ? 'prompts' : 'intake';

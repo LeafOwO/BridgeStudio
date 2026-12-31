@@ -29,6 +29,7 @@
   <button data-tab="adapt" id="adapt-tab" hidden>专属控制台</button>
   <button data-tab="previz" id="previz-tab" aria-controls="tab-previz" hidden>构图预演</button>
   <button id="maintenance" data-tab="maint" hidden>高级维护</button>
+  <button id="ac-scene-job" type="button" aria-live="polite" hidden></button>
 </nav>
 <main>
   <div id="ro-banner" class="banner" hidden>专属控制台需要本机管理员权限。</div>
@@ -55,6 +56,7 @@
         <button type="button" class="fieldHelp" aria-label="工作流画风说明" data-help="「画风管理」编辑当前工作流的槽位和预设。「从画风库导入」可复用已存画风。「存入画风库」可按顺序选择多个管理器，供其他工作流使用。">?</button>
       </div>
       <button id="ac-layout">构图预演</button>
+      <button id="ac-undo-scene" hidden>撤回构图</button>
       <button id="ac-reset">恢复参数</button>
     </div>
     <div class="ac-command">
@@ -65,10 +67,10 @@
     </div>
     <div id="ac-tiles"></div>
     <dialog id="ac-chat-dialog" aria-label="AI 对话"></dialog>
-    <dialog id="ac-modal"><div class="ac-head"><h2 id="ac-title"></h2><button id="ac-close" aria-label="关闭">×</button></div>
-      <div id="ac-message" role="status"></div><div id="ac-body"></div>
-    </dialog>
   </section>
+  <dialog id="ac-modal" aria-labelledby="ac-title"><div class="ac-head"><h2 id="ac-title"></h2><button id="ac-close" aria-label="关闭">×</button></div>
+    <div id="ac-message" role="status"></div><div id="ac-body"></div>
+  </dialog>
   <section id="tab-previz" class="tab">
     <iframe title="构图预演" referrerpolicy="no-referrer"></iframe>
   </section>
@@ -181,6 +183,7 @@
 <script src="/plugin/toolflow/layout.js"></script>
 <script src="/plugin/toolflow/creative.js"></script>
 <script src="/plugin/toolflow/references.js"></script>
+<script src="/plugin/toolflow/previz.js"></script>
 <script src="/plugin/toolflow/adapter.js"></script>
 <script src="/plugin/toolflow/app.js"></script>
 </body>

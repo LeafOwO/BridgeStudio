@@ -95,6 +95,12 @@
     if (state.localAdmin) window.ToolflowAdapter.open(data.workflow);
   }
   let pendingImages;
+  let pendingScene;
+  window.receivePanelData = data => {
+    if (!data?.scene) return;
+    if (!state.ready) pendingScene = data.scene;
+    else if (state.localAdmin) window.ToolflowAdapter.receiveScene(data.scene);
+  };
   function receiveImages(files) {
     if (!state.ready) pendingImages = files;
     else if (files.length > 1 && state.localAdmin && $('tab-adapt').classList.contains('active')) {
@@ -325,7 +331,7 @@
     });
   }
   function bindTabs() {
-    document.querySelectorAll(".tabs button").forEach((b) => {
+    document.querySelectorAll(".tabs button[data-tab]").forEach((b) => {
       b.onclick = () => {
         document.querySelectorAll(".tabs button").forEach((x) => x.classList.remove("active"));
         document.querySelectorAll(".tab").forEach((x) => x.classList.remove("active"));
@@ -411,6 +417,10 @@
       if (target) window.ToolflowAdapter.open(target);
       else $('adapt-tab').click();
     } else $('maintenance').click();
+    if (pendingScene && state.localAdmin) {
+      window.ToolflowAdapter.receiveScene(pendingScene);
+      pendingScene = null;
+    }
     if (pendingImages) {
       receiveImages(pendingImages);
       pendingImages = null;

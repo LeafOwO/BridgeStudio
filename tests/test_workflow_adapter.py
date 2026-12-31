@@ -136,6 +136,32 @@ class WorkflowAdapter(unittest.TestCase):
         graph['sample']['inputs']['denoise'] = ['opaque', 0]
         self.assertNotIn('denoise', registry.field_map(auto_fields(graph)))
 
+    def test_scene_inputs_follow_the_active_output_and_control_model(self):
+        def n(cls, **inputs):
+            return dict(class_type=cls, inputs=inputs)
+
+        graph = {'a': n('LoadImage', image='a.png'), 'b': n('LoadImage', image='b.png'),
+                 'off': n('LoadImage', image='unused.png'), 'scale': n('ImageScale', image=['b', 0]),
+                 'net': n('ControlNetLoader', control_net_name='depth.safetensors'),
+                 'line': n('LineArtPreprocessor', image=['a', 0]),
+                 'apply': n('ControlNetApplyAdvanced', image=['scale', 0], control_net=['net', 0],
+                            positive=['pos', 0], negative=['neg', 0]),
+                 'apply2': n('ControlNetApply', image=['line', 0], conditioning=['apply', 0]),
+                 'pos': n('CLIPTextEncode', text='positive'), 'neg': n('CLIPTextEncode', text='negative'),
+                 'l': n('EmptyLatentImage', width=512, height=768),
+                 'sampler': n('KSampler', latent_image=['l', 0], positive=['apply2', 0], negative=['apply', 1]),
+                 'save': n('SaveImage', images=['sampler', 0])}
+        data = self.load(graph)
+        tools = data['input_tools'][0]
+        images = {s['node']: s for s in tools['images']}
+        self.assertEqual(set(images), {'a', 'b'})
+        self.assertEqual(images['a']['controls'][0]['preprocessor'], 'LineArtPreprocessor')
+        control = images['b']['controls'][0]
+        self.assertEqual(control['name'], 'depth.safetensors')
+        self.assertIn(control['key'], {f['key'] for f in data['fields']})
+        self.assertEqual([slot['node'] for slot in tools['prompts']], ['pos'])
+        self.assertEqual([size['node'] for size in tools['sizes']], ['l'])
+
     def test_unmapped_images_and_denoise_in_legacy_graph(self):
         graph = {'a': dict(class_type='LoadImage', inputs=dict(image='a.png')),
                  'b': dict(class_type='LoadImage', inputs=dict(image='b.png')),
