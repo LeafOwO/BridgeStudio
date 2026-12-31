@@ -165,10 +165,21 @@ namespace BridgeRemoval
 
         internal void Move(FileStream stream, string from, string to, string id, long length, string digest)
         {
+            Rename(stream, from, to, id, length, digest);
+            Verify(stream, to, id, length, digest);
+        }
+
+        internal void Verify(FileStream stream, string path, string id, long length, string digest)
+        {
+            Info info = Inspect(stream.SafeFileHandle, path, false);
+            Require(info.Id == id && info.Length == length && Hash(stream) == digest, "移动文件核验失败：" + path);
+        }
+
+        internal void Rename(FileStream stream, string from, string to, string id, long length, string digest)
+        {
             Require(directories.ContainsKey(Path.GetDirectoryName(to)), "目标父目录未锁定。");
+            Verify(stream, from, id, length, digest);
             var handle = stream.SafeFileHandle;
-            Info before = Inspect(handle, from, false);
-            Require(before.Id == id && before.Length == length && Hash(stream) == digest, "文件在确认后发生变化。");
             // FILE_RENAME_INFO on x64: flags=0, RootDirectory=NULL, DWORD length, UTF-16 path.
             byte[] name = Encoding.Unicode.GetBytes(to);
             byte[] rename = new byte[20 + name.Length + 2];
@@ -176,9 +187,6 @@ namespace BridgeRemoval
             Buffer.BlockCopy(name, 0, rename, 20, name.Length);
             if (!SetFileInformationByHandle(handle, 3, rename, (uint)rename.Length))
                 throw Failure(from, Marshal.GetLastWin32Error());
-            Info after = Inspect(handle, to, false);
-            Require(after.Id == id && after.Length == length && Hash(stream) == digest,
-                    "移动后核验失败，已停止。请保留程序备份和日志。");
         }
 
         internal void CheckDiscard(FileStream stream, string path)

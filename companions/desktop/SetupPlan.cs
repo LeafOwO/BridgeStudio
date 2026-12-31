@@ -74,10 +74,6 @@ namespace BridgeRemoval
         {
             internal string From, To, Id, Hash;
             internal FileStream File;
-            internal void Move(RemovalFiles fs, bool rollback)
-            {
-                fs.Move(File, rollback ? To : From, rollback ? From : To, Id, File.Length, Hash);
-            }
         }
 
         static Change Open(RemovalFiles fs, string path, bool optional)
@@ -181,7 +177,8 @@ namespace BridgeRemoval
             var previous = old == null ? new Dictionary<string, string>() : Previous(old, root);
             var outgoing = new List<Change>();
             var needed = new List<string>();
-            foreach (string name in previous.Keys.Union(incoming.Keys, StringComparer.OrdinalIgnoreCase))
+            var names = previous.Keys.Union(incoming.Keys, StringComparer.OrdinalIgnoreCase);
+            foreach (string name in names.OrderByDescending(Priority))
             {
                 if (name == Manifest) continue;
                 string local = Path.Combine(root, name.Replace('/', '\\'));
@@ -230,31 +227,45 @@ namespace BridgeRemoval
                     outgoing.Add(old);
                 }
                 // Publish the manifest last. An interrupted switch can only resume with this payload.
-                var changes = new List<Change>();
-                changes.AddRange(outgoing.OrderByDescending(c => Priority(Path.GetFileName(c.From))));
-                changes.AddRange(additions);
                 pending.To = control;
-                changes.Add(pending);
-                var applied = new Stack<Change>();
+                additions.Add(pending);
+                var changes = outgoing.Concat(additions).ToArray();
+                int moved = 0;
                 try
                 {
-                    foreach (var change in changes)
+                    foreach (var item in changes)
                     {
-                        change.Move(fs, false);
-                        applied.Push(change);
+                        long length = item.File.Length;
+                        fs.Rename(item.File, item.From, item.To, item.Id, length, item.Hash);
+                        ++moved; // The rename took effect even if verification now fails.
+                        fs.Verify(item.File, item.To, item.Id, length, item.Hash);
                     }
                 }
-                catch
+                catch (Exception failure)
                 {
-                    while (applied.Count > 0) applied.Pop().Move(fs, true);
+                    try
+                    {
+                        // Do not restore old entry points across a failed rollback.
+                        while (moved > 0)
+                        {
+                            var item = changes[--moved];
+                            fs.Move(item.File, item.To, item.From, item.Id, item.File.Length, item.Hash);
+                        }
+                    }
+                    catch (Exception rollback)
+                    {
+                        throw new AggregateException("安装和回滚均失败。请保留暂存目录并使用同一安装包重试。", failure, rollback);
+                    }
                     throw;
                 }
-                // The new manifest is live. Retain any old slot that cannot be safely discarded.
-                foreach (var item in outgoing)
+                // The manifest is live. A retained slot makes the stage deletion report a warning.
+                try
                 {
-                    try { fs.Discard(item.File, item.To, item.Id, item.Hash); }
-                    catch (IOException) { /* The nonempty stage is reported to the user. */ }
+                    foreach (var item in outgoing) fs.Discard(item.File, item.To, item.Id, item.Hash);
                 }
+                catch (IOException) { return; }
+                catch (UnauthorizedAccessException) { return; }
+                catch (InvalidDataException) { return; }
             }
         }
     }
