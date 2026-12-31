@@ -17,6 +17,7 @@ import stat
 import tempfile
 import time
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import __version__, config, permissions, plugin_settings, plugins
@@ -243,20 +244,24 @@ def rollback_local(plugin_id: str, *, confirm: bool = False, activate: bool = Fa
     return _change(activate, pid=plugin_id)
 
 
-def _change(activate, *, data=None, upgrade=False, pid=None):
-    lock = FileLock(_registry_path().with_suffix(".lock"), timeout=3, required=True)
+@contextmanager
+def _registry_change():
     try:
-        with plugins._management(), plugins.request_context(None, None), lock:
-            return _stage_package(data, pid, upgrade, activate)
+        with FileLock(_registry_path().with_suffix(".lock"), timeout=3, required=True):
+            yield _registry_load()
     except (OSError, zipfile.BadZipFile) as exc:
         raise CliError("plugin_error", f"插件包处理失败：{type(exc).__name__}") from exc
 
 
-def _stage_package(data, pid, upgrade, activate):
+def _change(activate, *, data=None, upgrade=False, pid=None):
+    with plugins.request_context(None, None), plugins._management(scan=activate), _registry_change() as registry:
+        return _stage_package(data, pid, upgrade, activate, registry)
+
+
+def _stage_package(data, pid, upgrade, activate, registry):
     state, root = plugins._plugins_root_state()
     if state != "ok":
         raise CliError("plugin_error", "插件根目录不可用")
-    registry = _registry_load()
     warnings = []
     incoming = Path(tempfile.mkdtemp(prefix=".install-", dir=root))
     try:
@@ -308,10 +313,8 @@ def _switch(registry, incoming, manifest, result, upgrade, activate):
     old = None
     if activate:
         old = next((ctx for ctx in plugins.discover() if ctx.plugin_id == pid), None)
-        if plugins._loaded is None:
-            raise CliError("plugin_error", "首次扫描未完成，请重试")
     enabled = activate and pid not in plugins._disabled_ids()
-    previous = record["previous"] if record else []
+    previous = record["previous"] if exists else []
     backup = swap = None
     now = time.time()
     if exists:

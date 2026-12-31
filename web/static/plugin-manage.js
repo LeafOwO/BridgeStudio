@@ -182,8 +182,10 @@
       } else if (action === 'rollback') {
         toast('已回滚 ' + nameOf(item) + (res && res.version ? (' → v' + res.version) : ''));
       } else if (action === 'uninstall') {
-        var left = res && Array.isArray(res.warnings) && res.warnings.indexOf('leftover_staging') >= 0;
-        toast(left ? '已卸载，但留下临时目录，请查看排障说明' : '已卸载 ' + nameOf(item));
+        var warnings = (res.warnings || []).map(function (w) {
+          return w === 'leftover_staging' ? '留下临时目录，请查看排障说明' : w;
+        });
+        toast(['已卸载 ' + nameOf(item)].concat(warnings).join('，'));
       }
       await refreshAfterChange();
     } catch (e) {

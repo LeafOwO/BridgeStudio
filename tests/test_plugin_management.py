@@ -696,6 +696,29 @@ def setup(ctx):
         host.discover(refresh=True)
         self.assertEqual([e['kind'] for e in host.errors()], ['close_failed'])
 
+    def test_partial_first_scan_cannot_publish_a_single_plugin(self):
+        host = self.plugins
+        for ctx in host.discover():
+            host._retire(ctx)
+        host._loaded = None
+        lstat = os.lstat
+
+        def deny_manifest(path, *args, **kwargs):
+            if path == self.pdir / 'alpha' / 'manifest.json':
+                raise PermissionError()
+            return lstat(path, *args, **kwargs)
+
+        with patch.object(os, 'lstat', deny_manifest):
+            self.assertEqual(host.discover(), [])
+            for action, args in ((host.set_enabled, (False,)), (host.set_enabled, (True,)),
+                                 (host.reload_plugin, ()), (host.uninstall, ())):
+                with self.subTest(action=action, args=args), self.assertRaisesRegex(self.CliError, '首次扫描'):
+                    action('beta', *args)
+            self.assertNotIn('beta', host._disabled_ids())
+            self.assertTrue((self.pdir / 'beta').is_dir())
+            self.assertIsNone(host._loaded)
+        self.assertEqual(host.route_owner('GET', '/api/alpha/ping'), 'alpha')
+
     def test_first_bad_manifest_does_not_crash_discover_or_catalog(self):
         bad = self.pdir / 'aaa_bad'
         bad.mkdir()

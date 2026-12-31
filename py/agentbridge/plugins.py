@@ -1397,21 +1397,30 @@ def _disable_plugin(plugin_id, target, *, uninstall_dir=None):
 
 
 @contextlib.contextmanager
-def _management():
+def _management(*, scan=True):
     # 与发现共用一把锁。setup 和退役回调可读取快照，不能嵌套修改活动实例。
     with _discover_lock:
         if _loading:
             raise CliError("plugin_error", "插件加载或退役期间不能修改插件状态")
+        if scan and _loaded is None:
+            discover()
+            if _loaded is None:
+                raise CliError("plugin_error", "首次扫描未完成，请重试")
         yield
 
 
-def set_enabled(plugin_id: str, enabled: bool) -> dict:
-    global _errors
+@contextlib.contextmanager
+def _manage_plugin(plugin_id):
     if not isinstance(plugin_id, str) or not _PLUGIN_ID.match(plugin_id):
         raise CliError("bad_param", "插件 ID 不合法")
     with _management():
         _retry_retiring_failed()
-        target = next((ctx for ctx in discover() if ctx.plugin_id == plugin_id), None)
+        yield next((ctx for ctx in _loaded if ctx.plugin_id == plugin_id), None)
+
+
+def set_enabled(plugin_id: str, enabled: bool) -> dict:
+    global _errors
+    with _manage_plugin(plugin_id) as target:
         if not enabled:
             if target is None:
                 _plugin_dir(plugin_id, require_manifest_id=False)
@@ -1445,11 +1454,8 @@ def set_enabled(plugin_id: str, enabled: bool) -> dict:
 
 def uninstall(plugin_id: str) -> dict:
     global _errors
-    if not isinstance(plugin_id, str) or not _PLUGIN_ID.match(plugin_id):
-        raise CliError("bad_param", "插件 ID 不合法")
-    with _management():
-        _retry_retiring_failed()
-        target = next((ctx for ctx in discover() if ctx.plugin_id == plugin_id), None)
+    from . import plugin_packages
+    with _manage_plugin(plugin_id) as target, plugin_packages._registry_change() as registry:
         directory, _ = _plugin_dir(plugin_id, require_manifest_id=False)
         _check_tree_no_links(directory)
         had_manifest = _manifest_regular(directory) == "present"
@@ -1475,6 +1481,11 @@ def uninstall(plugin_id: str) -> dict:
                 raise CliError("plugin_error", "无法移出插件目录，插件已保留关闭状态", hint="归档：%s" % (exc.archive or "plugins-removed")) from None
             _restore_after_failure(plugin_id, restore_dir, old_errors, old_disabled)
             raise CliError("plugin_error", "无法移出插件目录，插件可能仍被占用", hint="可先关闭插件或重启服务后重试。") from None
+        if registry["packages"].pop(plugin_id, None) is not None:
+            try:
+                plugin_packages._registry_save(registry)
+            except OSError as exc:
+                warnings.append(f"卸载已归档，旧登记清理失败：{type(exc).__name__}")
         return {"id": plugin_id, "removed": True, "archive": archive_name, "warnings": warnings}
 
 
@@ -1544,12 +1555,10 @@ def is_local_admin_context() -> bool:
 
 def restart_worker(plugin_id: str) -> None:
     """清除单插件熔断并回收空闲进程；下次调用重新初始化，不影响其他插件。"""
-    with _management():
-        for ctx in discover():
-            if ctx.plugin_id == plugin_id and ctx._worker is not None:
-                ctx._worker.restart()
-                return
-    raise CliError("not_found", f"未加载进程插件 {plugin_id}")
+    with _manage_plugin(plugin_id) as ctx:
+        if ctx is None or ctx._worker is None:
+            raise CliError("not_found", f"未加载进程插件 {plugin_id}")
+        ctx._worker.restart()
 
 
 def errors() -> list[dict]:
@@ -1774,11 +1783,7 @@ def summary() -> list[dict]:
 def reload_plugin(plugin_id: str) -> dict:
     """重新加载单个已启用插件：先激活新候选，成功后再退役旧上下文；失败保留旧版。"""
     global _errors
-    if not isinstance(plugin_id, str) or not _PLUGIN_ID.match(plugin_id):
-        raise CliError("bad_param", "插件 ID 不合法")
-    with _management():
-        _retry_retiring_failed()
-        old = next((ctx for ctx in discover() if ctx.plugin_id == plugin_id), None)
+    with _manage_plugin(plugin_id) as old:
         if plugin_id in _disabled_ids():
             raise CliError("bad_param", "插件已关闭，请先启用再重新加载")
         directory, manifest = _plugin_dir(plugin_id)

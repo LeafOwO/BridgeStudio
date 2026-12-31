@@ -562,6 +562,18 @@ class PluginPlatformTests(unittest.TestCase):
             _, response = _api_data(server.api_plugins_install_local({}, body))
             self.assertFalse(response["data"]["loaded"])
             self.assertTrue(plugins.set_enabled("multi", True)["loaded"])
+            plugins.uninstall("multi")
+            self.assertNotIn("multi", plugin_packages.registry_snapshot()["packages"])
+            plugin_packages.install_local(bad, confirm=True)
+            plugin_packages.install_local(pack("2.0.0", good_code), confirm=True, upgrade=True)
+            plugins.set_enabled("multi", True)
+            live = plugins.discover()
+            with self.assertRaisesRegex(CliError, "加载失败"):
+                server.api_plugins_rollback({}, {"id": "multi", "confirm": True})
+            self.assertIs(plugins.discover(), live)
+            self.assertEqual(json.loads(path.read_bytes())["version"], "2.0.0")
+            history = plugin_packages.registry_snapshot()["packages"]["multi"]["previous"]
+            self.assertEqual([item["version"] for item in history], ["1.4.0"])
 
 
 if __name__ == "__main__":
