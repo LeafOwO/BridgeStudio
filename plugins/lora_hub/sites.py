@@ -133,6 +133,14 @@ def _cover(version):
     return {'image': data['image'], 'warning': '' if data['image'] else '该版本没有可用静态预览。'}
 
 
+def file_hashes(version):
+    files = version.get('files')
+    if not isinstance(files, list):
+        return set()
+    hashes = (f['hashes'].get('SHA256') for f in files if isinstance(f, dict) and isinstance(f.get('hashes'), dict))
+    return {h.lower() for h in hashes if isinstance(h, str) and re.fullmatch('[a-fA-F0-9]{64}', h)}
+
+
 def match(provider, sha, url='', *, cover=False):
     if not isinstance(sha, str) or not re.fullmatch('[a-f0-9]{64}', sha):
         raise CliError('bad_param', '需要完整的 SHA-256。')
@@ -141,9 +149,7 @@ def match(provider, sha, url='', *, cover=False):
     if provider == 'civitai':
         version = _get(_CIV + '/api/v1/model-versions/by-hash/' + sha)
         if isinstance(version, dict) and (mid := _number(version.get('modelId'))) and _number(version.get('id')):
-            files = version.get('files')
-            if isinstance(files, list) and any(isinstance(f, dict) and isinstance(f.get('hashes'), dict)
-                                               and str(f['hashes'].get('SHA256')).lower() == sha for f in files):
+            if sha in file_hashes(version):
                 model = version.get('model')
                 model = model if isinstance(model, dict) else {}
                 record = _civitai(mid, model.get('name') or version.get('name'), model.get('tags'), version)

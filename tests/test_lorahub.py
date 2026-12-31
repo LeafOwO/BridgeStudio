@@ -359,6 +359,34 @@ class Host(unittest.TestCase):
             linked = studio_edits.lookup_triggers({'names': [row['rel']]})
             self.assertEqual(linked['items'], [dict(words=['wash'])])
 
+    def test_stale_sidecar_blocks_publication_but_allows_retry_in_new_folder(self):
+        root = HOME / 'conflict' / 'models'
+        root.mkdir(parents=True)
+        cfg = dict(config.load(), data_dir=str(root.parent), comfy_lora_dir=str(root))
+        response = dict(id=123, modelId=456, baseModel='Flux.1', trainedWords=['new'],
+                        files=[{'hashes': {'SHA256': SHA.upper()}}])
+        with patch.object(config, 'load', return_value=cfg), \
+                patch('agentbridge_plugin_lora_hub.sites._get', return_value=response):
+            uid, _ = self.upload()
+            data = dict(upload=uid, id=SHA)
+            match = self.complete('enrich', data)
+            args = dict(data, confirm=True, ticket=match['ticket'])
+            for suffix, old in [('.metadata.json', dict(sha256='a' * 64, files=response['files'], trainedWords=['old'])),
+                                ('.civitai.info', dict(files=[dict(hashes={'SHA256': 'B' * 64})])),
+                                ('.json', dict(civitai=dict(files=[dict(hashes={'SHA256': 'C' * 64})])))]:
+                target = root / ('ink' + suffix)
+                target.write_text(json.dumps(old))
+                error = self.wait_job_error(self.request('install', args))
+                self.assertEqual(error['code'], 'busy')
+                self.assertIn(suffix, error['message'])
+                self.assertFalse((root / 'ink.safetensors').exists())
+                self.assertEqual(json.loads(target.read_bytes()), old)
+                target.unlink()
+            done = self.complete('install', dict(args, folder='fresh'))
+            self.complete('scan', {})
+            self.assertEqual(self.request('list', {})['items'][0]['words'], ['new'])
+            self.assertEqual(studio_edits.lookup_triggers({'names': [done['rel']]})['items'], [dict(words=['new'])])
+
     def test_install_uses_only_confirmed_match_and_preserves_siblings(self):
         root = HOME / 'staged' / 'models'
         root.mkdir(parents=True)

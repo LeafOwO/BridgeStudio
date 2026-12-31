@@ -96,23 +96,26 @@ def trigger_words(meta):
 META_SUFFIXES = ('.metadata.json', '.civitai.info', '.json')
 
 
-def _read_meta(p: Path, *, suffixes=META_SUFFIXES, strict=False) -> dict:
-    """读 ComfyUI 风格的 `.metadata.json` 边车文件。"""
-    result = dict(model_name=None, base_model=None, tags=[], trigger_words=[])
-    for suffix in suffixes:
+def metadata_files(p: Path, *, suffixes=None, strict=False):
+    for suffix in META_SUFFIXES if suffixes is None else suffixes:
         mp = p.with_suffix(suffix)
         try:
             if mp.stat().st_size > 4*1024*1024 or not mp.is_file() or mp.resolve().parent != p.parent.resolve():
                 continue
             meta = json.loads(mp.read_text(encoding='utf-8-sig'))
-        except OSError:
-            if strict:
+        except OSError as exc:
+            if strict and (suffixes is not None or not isinstance(exc, FileNotFoundError)):
                 raise
             continue
         except (ValueError, RecursionError, RuntimeError):
             continue
-        if not isinstance(meta, dict):
-            continue
+        if isinstance(meta, dict):
+            yield suffix, meta
+
+
+def _read_meta(p: Path, *, suffixes=META_SUFFIXES, strict=False) -> dict:
+    result = dict(model_name=None, base_model=None, tags=[], trigger_words=[])
+    for _, meta in metadata_files(p, suffixes=suffixes, strict=strict):
         civ = meta.get('civitai') if isinstance(meta.get('civitai'), dict) else meta
         model = civ.get('model') if isinstance(civ.get('model'), dict) else {}
         result['model_name'] = result['model_name'] or meta.get('model_name') or model.get('name')

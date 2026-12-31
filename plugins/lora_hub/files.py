@@ -16,14 +16,14 @@ from pathlib import Path, PurePosixPath
 import re
 import secrets
 import stat
-import struct
 import tempfile
 import threading
 import time
 from typing import Callable
 
 from agentbridge.output import CliError
-from . import metadata
+from agentbridge.services import lora
+from . import metadata, sites
 
 
 MAX_STAGING = 8 * 1024 ** 3
@@ -107,7 +107,9 @@ def _call_check(check: _CHECK | None) -> None:
         _fail("stale", "校验状态已失效")
 
 
-def _check_text(value, label: str) -> str:
+def _safe_rel(value, label: str, *, allow_empty: bool = False) -> str:
+    if allow_empty and value == "":
+        return ""
     if not isinstance(value, str) or not value:
         _fail("bad_param", f"{label} 不能为空")
     if re.search(r'[\x00-\x1f\x7f-\x9f\ud800-\udfff<>:"|?*\\]', value):
@@ -121,12 +123,6 @@ def _check_text(value, label: str) -> str:
         if part.split(".", 1)[0].rstrip().lower() in _RESERVED:
             _fail("bad_param", f"{label} 含 Windows 保留名")
     return value
-
-
-def _safe_rel(value, label: str, *, allow_empty: bool = False) -> str:
-    if allow_empty and value == "":
-        return ""
-    return _check_text(value, label)
 
 
 def _reparse(info: os.stat_result) -> bool:
@@ -145,16 +141,8 @@ def _is_reparse(path: Path) -> bool:
 
 def _check_existing_components(path: Path) -> None:
     """Reject symlink/junction/reparse components without resolving them."""
-    path = Path(path)
-    if path.anchor:
-        current = Path(path.anchor)
-        parts = path.parts[1:]
-    else:
-        current = Path()
-        parts = path.parts
-    for part in parts:
-        current = current / part
-        if _is_reparse(current):
+    for current in (*reversed(path.parents), path):
+        if current.name and _is_reparse(current):
             _fail("bad_param", "路径含 symlink/junction/reparse")
 
 
@@ -218,13 +206,7 @@ def _shape_bytes(shape, dtype: str) -> int:
     return count * _DTYPE_BYTES[dtype]
 
 
-def _validate_header(raw: bytes, total_size: int, name: str) -> dict:
-    if len(raw) < 8:
-        _fail("bad_param", "safetensors 文件缺少 header 长度")
-    header_size = struct.unpack("<Q", raw[:8])[0]
-    if header_size <= 0 or header_size > MAX_HEADER or header_size > total_size - 8:
-        _fail("bad_param", "safetensors header 超出限制")
-    header_raw = raw[8:8 + header_size]
+def _validate_header(header_raw: bytes, payload_size: int, name: str) -> dict:
     try:
         header = json.loads(header_raw.decode("utf-8"), object_pairs_hook=_pairs_hook)
     except CliError:
@@ -234,7 +216,6 @@ def _validate_header(raw: bytes, total_size: int, name: str) -> dict:
     if not isinstance(header, dict):
         _fail("bad_param", "safetensors header 必须是对象")
 
-    payload_size = total_size - 8 - header_size
     ranges = []
     adapter_keys = []
     for key, tensor in header.items():
@@ -276,7 +257,7 @@ def _validate_header(raw: bytes, total_size: int, name: str) -> dict:
         cursor = end
     if cursor != payload_size or not cursor:
         _fail("bad_param", "tensor 数据区为空或存在未声明数据")
-    return {"header_size": header_size, "tensors": len(ranges), "adapter_tensors": len(adapter_keys),
+    return {"header_size": len(header_raw), "tensors": len(ranges), "adapter_tensors": len(adapter_keys),
             "fields": metadata.header_fields(header.get("__metadata__", {}), name)}
 
 
@@ -285,10 +266,10 @@ def _read_header(stream, size, name):
     length = int.from_bytes(prefix, "little")
     if len(prefix) != 8 or not 0 < length <= min(MAX_HEADER, size - 8):
         _fail("bad_param", "safetensors header 超出限制")
-    raw = prefix + stream.read(length)
-    if len(raw) != length + 8:
+    header = stream.read(length)
+    if len(header) != length:
         _fail("stale", "文件在校验期间发生变化")
-    return raw, _validate_header(raw, size, name)
+    return prefix + header, _validate_header(header, size - length - 8, name)
 
 
 def cached_fields(path: Path):
@@ -375,6 +356,17 @@ def scan(root: Path, check: _CHECK | None) -> list[dict]:
             rel = _safe_rel(path.relative_to(root).as_posix(), "rel")
             result.append({"rel": rel, **inspect_file(path, check)})
     return sorted(result, key=lambda row: row["rel"])
+
+
+def _check_companions(model, sha):
+    # Only a declared, complete hash can establish a conflict. Keep legacy sidecars usable.
+    for suffix, meta in lora.metadata_files(model, strict=True):
+        digest = meta.get('sha256')
+        known = sites.file_hashes(meta['civitai'] if isinstance(meta.get('civitai'), dict) else meta)
+        if isinstance(digest, str) and re.fullmatch('[a-fA-F0-9]{64}', digest):
+            known = {digest.lower()}
+        if known and sha not in known:
+            _fail('busy', f'已有同名 {suffix} 属于其他模型，请改选目录或核对原文件。')
 
 
 def save_companions(model, info, match, details, check):
@@ -613,22 +605,18 @@ class Uploads:
                 self._guard(item, check)
                 _check_existing_components(destination)
                 _same_file(before, _part(item), staged=True)
+                _check_companions(destination, item['sha'])
                 self._guard(item)
                 # Atomic create-if-absent, even if another process wins the race.
                 try:
                     os.link(item["path"], destination)
-                except FileExistsError:
-                    raise
-                except PermissionError:
+                except (FileExistsError, PermissionError):
                     raise
                 except OSError:
                     # FAT/exFAT/部分网络盘不支持硬链接：用独占创建 + 同目录流式复制兜底。
                     self._guard(item, check)
                     _check_existing_components(destination)
-                    try:
-                        fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                    except FileExistsError:
-                        raise
+                    fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                     try:
                         with os.fdopen(fd, "wb") as out, item["path"].open("rb") as source:
                             shutil.copyfileobj(source, out, 1 << 20)
