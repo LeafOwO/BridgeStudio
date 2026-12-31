@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 
@@ -126,24 +127,6 @@ namespace BridgeRemoval
             }
         }
 
-        static void WritePendingManifest(string root)
-        {
-            string marker = Path.Combine(root, Pending);
-            string temp = marker + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                File.Copy(Path.Combine(root, Manifest), temp, false);
-                if (File.Exists(marker)) File.Replace(temp, marker, null);
-                else File.Move(temp, marker);
-            }
-            finally
-            {
-                try { if (File.Exists(temp)) File.Delete(temp); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            }
-        }
-
         string InstallExclusive(string directory, Action<string> report)
         {
             string root = Path.GetFullPath(directory).TrimEnd('\\');
@@ -153,29 +136,23 @@ namespace BridgeRemoval
                 Registration.Check(root);
                 gate.Idle();
                 string stage = Path.Combine(root, ".bridge-setup-" + Guid.NewGuid().ToString("N"));
+                Exception registrationError = null;
                 using (var fs = new RemovalFiles(root))
                 {
                     report("正在核对原目录和程序文件…");
                     EnsureDirectory(fs, root);
-                    Apply(fs, root, stage, gate, report);
+                    var pending = Apply(fs, root, stage, gate, report);
+                    try { Registration.Install(root, Version.ToString(), digest); }
+                    catch (Exception ex) { registrationError = ex; }
+                    if (registrationError == null && !TryDiscard(fs, pending, Path.Combine(root, Pending)))
+                        warning = "登记已完成，但安装标记未清理，请用同一安装包重试。\r\n";
                 }
                 try { Directory.Delete(stage, false); }
-                catch (IOException) { warning = "有程序暂存文件保留在 " + stage; }
-                catch (UnauthorizedAccessException) { warning = "有程序暂存文件保留在 " + stage; }
-                try
-                {
-                    Registration.Install(root, Version.ToString(), digest);
-                }
-                catch (Exception failure)
-                {
-                    string detail = "";
-                    try { WritePendingManifest(root); }
-                    catch (Exception recovery) { detail = " pending 标记写入失败：" + recovery.GetType().Name; }
-                    throw new InvalidOperationException("程序文件已切换，但 Windows 安装登记未完成。请保留安装目录，修复登记后使用同一安装包重试。" + detail, failure);
-                }
-                try { File.Delete(Path.Combine(root, Pending)); }
-                catch (IOException) { warning = "安装登记已完成，但 pending 标记暂未清理。请使用同一安装包重试清理。"; }
-                catch (UnauthorizedAccessException) { warning = "安装登记已完成，但 pending 标记暂未清理。请使用同一安装包重试清理。"; }
+                catch (IOException) { warning += "有程序暂存文件保留在 " + stage; }
+                catch (UnauthorizedAccessException) { warning += "有程序暂存文件保留在 " + stage; }
+                if (registrationError != null)
+                    throw new InvalidOperationException("程序文件已切换，Windows 安装登记未完成。请检查权限后用同一安装包重试。\r\n"
+                        + registrationError.Message + "\r\n" + warning, registrationError);
                 try { Registration.CreateShortcut(root); }
                 catch (Exception ex) { warning += "\r\n未创建开始菜单入口，请从安装目录启动。\r\n" + ex.Message; }
                 return 0;
@@ -196,14 +173,30 @@ namespace BridgeRemoval
             return next;
         }
 
-        void Apply(RemovalFiles fs, string root, string stage, MaintenanceGate gate, Action<string> report)
+        static bool TryDiscard(RemovalFiles fs, Change item, string path)
+        {
+            try { fs.Discard(item.File, path, item.Id, item.Hash); }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (InvalidDataException) { return false; }
+            return true;
+        }
+
+        Change Apply(RemovalFiles fs, string root, string stage, MaintenanceGate gate, Action<string> report)
         {
             string control = Path.Combine(root, Manifest);
             string marker = Path.Combine(root, Pending);
             var old = Open(fs, control, true);
             var pending = Open(fs, marker, true);
-            Check(pending == null || pending.Hash == digest, "该目录有未完成的安装，请使用上次的安装包重试。");
-            Check(old != null || pending != null || !Directory.EnumerateFileSystemEntries(root).Any(),
+            if (pending != null && pending.Hash != digest)
+            {
+                Check(SetupIdentity.Portable.Contains(pending.Hash),
+                      "安装标记损坏或来源未知。请保留原目录，核对上次安装包；仍无法恢复时请在新目录安装并迁移数据。");
+                throw new InvalidDataException("安装标记与此版本不匹配，请使用上次的安装包重试。");
+            }
+            // A crash before the first marker rename can leave a partial temporary file. Preserve it.
+            Check(old != null || pending != null || Directory.EnumerateFileSystemEntries(root).All(path =>
+                  Regex.IsMatch(Path.GetFileName(path), @"\A\.bridge-setup-[a-f0-9]{32}\.tmp\z") && File.Exists(path)),
                   "请选择空目录，或选择旧版 Bridge Studio.exe 和 MANIFEST.json 所在的目录。");
             var previous = old == null ? new Dictionary<string, string>() : Previous(old, root);
             var outgoing = new List<Change>();
@@ -236,8 +229,9 @@ namespace BridgeRemoval
                 Check(new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace > bytes + 16777216, "安装盘空间不足。");
                 if (pending == null)
                 {
-                    // Mark fresh installs before creating any staging directories, too.
-                    pending = Stage(fs, zip, Manifest, marker);
+                    // Publish only a flushed, verified manifest, before creating any payload directories.
+                    pending = Stage(fs, zip, Manifest, stage + ".tmp");
+                    fs.Move(pending.File, pending.From, marker, pending.Id, pending.File.Length, digest);
                 }
                 fs.NewDirectory(stage);
                 var additions = new List<Change>();
@@ -257,9 +251,10 @@ namespace BridgeRemoval
                     old.To = Path.Combine(stage, "old-manifest");
                     outgoing.Add(old);
                 }
-                // Publish the manifest last. An interrupted switch can only resume with this payload.
-                pending.To = control;
-                additions.Add(pending);
+                // Keep the recovery marker pinned until registration succeeds.
+                var manifest = Stage(fs, zip, Manifest, Path.Combine(stage, "new-manifest"));
+                manifest.To = control;
+                additions.Add(manifest);
                 var changes = outgoing.Concat(additions).ToArray();
                 int moved = 0;
                 try
@@ -289,14 +284,9 @@ namespace BridgeRemoval
                     }
                     throw;
                 }
-                // The manifest is live. A retained slot makes the stage deletion report a warning.
-                try
-                {
-                    foreach (var item in outgoing) fs.Discard(item.File, item.To, item.Id, item.Hash);
-                }
-                catch (IOException) { return; }
-                catch (UnauthorizedAccessException) { return; }
-                catch (InvalidDataException) { return; }
+                // A failed discard retains just that slot. Directory.Delete reports the stage path.
+                foreach (var item in outgoing) TryDiscard(fs, item, item.To);
+                return pending;
             }
         }
     }

@@ -35,6 +35,9 @@ if ($env:TEST_OP -in 'preview','portable') {
         param($message)
         [Console]::WriteLine($message)
         $script:step++
+        if ($script:step -eq 3 -and $env:TEST_OP -eq 'registration') {
+            $reg.GetField('Key','NonPublic,Static').SetValue($null,('x' * 300))
+        }
         if ($script:step -eq 3 -and $env:TEST_OP -eq 'collision') {
             [IO.File]::WriteAllText((Join-Path $env:TEST_ROOT 'Bridge Studio.exe'), 'user')
         }
@@ -208,14 +211,38 @@ class SetupTests(unittest.TestCase):
     def test_interrupted_activation(self):
         # A previously validated payload is the only one permitted to resume.
         self.root.mkdir()
-        (self.root / '.bridge-setup.pending').write_bytes(b'unknown')
-        self.apply(error=True)
-        (self.root / '.bridge-setup.pending').write_bytes(CURRENT)
+        marker = self.root / '.bridge-setup.pending'
+        marker.write_bytes(CURRENT[:60])
+        self.assertIn('标记损坏', self.apply(error=True))
+        self.assertEqual(marker.read_bytes(), CURRENT[:60])
+        marker.write_bytes(CURRENT)
         keep = self.seeded()
         self.apply()
         self.installed()
         self.retained(keep)
-        self.assertFalse((self.root / '.bridge-setup.pending').exists())
+        self.assertFalse(marker.exists())
+
+    def test_registration_retry_and_readonly_cleanup(self):
+        self.root.mkdir()
+        partial = self.root / f'.bridge-setup-{uuid.uuid4().hex}.tmp'
+        partial.write_bytes(CURRENT[:60])
+        marker = self.root / '.bridge-setup.pending'
+        self.assertIn('登记未完成', self.apply('registration', error=True))
+        self.assertEqual(partial.read_bytes(), CURRENT[:60])
+        self.assertFalse(any(p.is_dir() for p in self.root.glob('.bridge-setup-*')))
+        self.assertEqual((self.root / META).read_bytes(), CURRENT)
+        self.assertEqual(marker.read_bytes(), CURRENT)
+        self.apply()
+        self.installed()
+        self.assertFalse(marker.exists())
+        launcher = self.root / 'Bridge Studio.exe'
+        launcher.chmod(0o444)
+        self.assertIn('暂存文件', self.apply())
+        self.installed()
+        leftovers = list(self.root.glob('.bridge-setup-*/old-*'))
+        self.assertEqual(len(leftovers), 1)
+        self.assertEqual(leftovers[0].read_bytes(), launcher.read_bytes())
+        leftovers[0].chmod(0o666)
 
     def test_released_portables(self):
         for archive in PREVIOUS:
