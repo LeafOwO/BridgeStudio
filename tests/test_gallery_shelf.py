@@ -107,6 +107,8 @@ class GalleryShelfTests(unittest.TestCase):
         self.assertIn('warning', data[0])
         self.assertEqual(data[1]['preview'], 'b.png')
         self.assertIn('warning', data[2])
+        with patch.object(lora, 'scan_loras', return_value=rows[1:]):
+            self.assertIn('warning', self.post('lora-info', names=['A/Ink'])['items'][0])
 
     def test_lora_baseline_filter(self):
         meta = PngImagePlugin.PngInfo()
@@ -210,6 +212,39 @@ class GalleryShelfTests(unittest.TestCase):
             graph['nodes'][0]['type'] = 'PreviewImage'
             path.write_text(json.dumps(graph))
             self.assertFalse(self.first()['workflow_match'])
+
+    def test_tone_pages_follow_selected_order(self):
+        self.src.unlink()
+        for i in range(100):
+            path = self.src.with_name(f'{i:03}.png')
+            Image.new('RGB', (32, 32), 'red').save(path)
+            os.utime(path, (1700000000 + i,) * 2)
+        items = []
+        snapshot = ''
+        for _ in range(8):
+            page = self.get('list', tone='red', sort='oldest', limit=48, offset=len(items), snapshot=snapshot)
+            snapshot = page['snapshot']
+            items.extend(row['name'] for row in page['items'])
+            if not page['more'] and not page['pending']:
+                break
+        self.assertEqual(items, [f'{i:03}.png' for i in range(100)])
+
+    def test_tone_retries_read_error_but_finishes_undecodable_files(self):
+        Image.new('RGB', (32, 32), 'red').save(self.src)
+        self.src.with_name('broken.png').write_bytes(b'broken')
+        self.get('list', kind='image')
+        original = Path.open
+
+        def locked(path, *args, **kwargs):
+            if path == self.src:
+                raise PermissionError('sharing violation')
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, 'open', locked):
+            first = self.get('list', tone='red')
+        self.assertEqual((first['count'], first['pending']), (0, 1))
+        again = self.get('list', tone='red', snapshot=first['snapshot'])
+        self.assertEqual((again['count'], again['pending']), (1, 0))
 
     def test_tone_is_lazy_versioned_and_combines_with_manual_color(self):
         shelf = sys.modules[self.routes['GET', 'list'].__module__]

@@ -31,10 +31,10 @@ _LAYOUT = re.compile(r'[ \t\r\n,;]*(?:\[\s*)?\{\s*"')
 
 def split_gallery_loras(data):
     """Keep structured loader weights when the prompt also lists the same models."""
-    from .services.lora import lora_stem
+    from .services.lora import lora_key, relative_lora
 
     rows = list(data.get('loras') or [])
-    loaded = {lora_stem(row['name']).casefold() for row in rows}
+    loaded = {lora_key(row['name']).casefold() for row in rows}
     for field in ('positive', 'negative'):
         text = data.get(field) or ''
         if '<' not in text:
@@ -43,12 +43,14 @@ def split_gallery_loras(data):
         start = 0
         for match in _LORA.finditer(text):
             # A MOSS layout can follow a tag block. Its captions and whitespace are literal.
-            name = match[1].strip().replace('\\', '/').rsplit('/', 1)[-1]
+            name = match[1].strip().replace('\\', '/')
+            if not relative_lora(name) or name.startswith('~/'):
+                name = name.rsplit('/', 1)[-1]
             if not name or not name.isprintable():
                 continue
             if _LAYOUT.match(text, start):
                 break
-            if lora_stem(name).casefold() not in loaded:
+            if lora_key(name).casefold() not in loaded:
                 if len(rows) >= 128:
                     break
                 weight = float(match[2] or 1)
@@ -57,6 +59,7 @@ def split_gallery_loras(data):
             start = match.end()
         if start:
             parts.append(text[start:])
+            data.setdefault('original', {})[field] = text
             data[field] = _join_prompt_parts(parts)
     if rows:
         data['loras'] = rows

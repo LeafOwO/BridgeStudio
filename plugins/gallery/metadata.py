@@ -145,7 +145,6 @@ def _resource(name):
 
 
 def _resource_key(value):
-    # 私有重抽证据只保留合法的相对资源键，常规图库仍使用文件名。
     return value if _resource(value) else _basename(value)
 
 
@@ -409,7 +408,7 @@ def _conditioning(nodes, ref, role):
     return text.strip() if text is not None else None
 
 
-def _stack_entries(inputs):
+def _stack(inputs):
     """Read structured loader slots only. Never infer an enabled Zml item from its name."""
     def unwrap(v):
         return v.get("__value__", v) if isinstance(v, dict) else v
@@ -457,32 +456,25 @@ def _stack_entries(inputs):
                 continue
             mw = pick(row, "weight", "model_weight", "strength", "strength_model", "model_strength", "lora_weight", "stength")
             cw = pick(row, "clip_weight", "clipStrength", "strength_clip", "clip_strength", "strengthTwo")
-            yield name.strip(), mw if mw is not None else 1.0, cw, "lora_manager" if key == "loras" else key
-
-
-def _stack(inputs, name_of=_basename):
-    for name, mw, cw, origin in _stack_entries(inputs):
-        weight = _number(mw)
-        clip = weight if cw is None else _number(cw)
-        name = name_of(name)
-        if name and weight is not None and clip is not None:
-            yield dict(name=name, model_weight=weight, clip_weight=clip, origin=origin)
+            weight = _number(mw) if mw is not None else 1.0
+            clip = weight if cw is None else _number(cw)
+            name = _resource_key(name.strip())
+            if name and weight is not None and clip is not None:
+                origin = 'lora_manager' if key == 'loras' else key
+                yield dict(name=name, model_weight=weight, clip_weight=clip, origin=origin)
 
 
 def _loader_slots(kind, inputs):
     # Keep the strict enabled checks for structured Manager, rgthree and ZML slots.
-    if any(key in inputs for key in ('lora_loader_data', 'loras', 'lora_data', 'lora_list')) or any(
+    structured = 'lora_stack' in inputs and not _link(inputs['lora_stack'])
+    if structured or any(key in inputs for key in ('lora_loader_data', 'loras', 'lora_data', 'lora_list')) or any(
             isinstance(v, dict) and re.fullmatch(r'lora_?\d+', k, re.I) for k, v in inputs.items()):
         yield from _stack(inputs)
-        return
-    if 'lora_stack' in inputs and not _link(inputs['lora_stack']):
-        yield from _stack(inputs)
-        return
     # Reuse the inspector's flat/indexed slots, Easy-Use switches, WeiLin and CR stacks.
-    if any(re.match(r'loras\.|lora_(?:str|name_?\d|\d)', key) for key in inputs):
+    elif any(re.match(r'loras\.|lora_(?:str|name_?\d|\d)', key) for key in inputs):
         slots = {k: v for k, v in inputs.items() if k not in ('text', 'lora_syntax', 'lora_name', 'lora_名称')}
         for row in inspector()['_loras_of_node']({'inputs': slots}):
-            name = _basename(row['name'])
+            name = _resource_key(row['name'])
             if name:
                 yield dict(name=name, model_weight=_number(row['model_weight']),
                            clip_weight=_number(row['clip_weight']), origin=row['origin'])
@@ -501,7 +493,7 @@ def _model(nodes, ref, name_of=_basename, *, gallery=False):
         if 'loader' in kind:
             model = name_of(_selected(nodes, inputs.get('ckpt_name') or inputs.get('unet_name')
                                         or inputs.get('model_name') or inputs.get('diffusion_model'))) or model
-            name = name_of(inputs.get('lora_name') or inputs.get('lora_名称'))
+            name = _resource_key(inputs.get('lora_name') or inputs.get('lora_名称'))
             if name and 'lora' in kind and len(loras) < 32 and (not gallery or inputs.get('enabled') is not False):
                 item = {'name': name}
                 for key, src in (('model_weight', 'strength_model'), ('clip_weight', 'strength_clip')):
@@ -513,17 +505,20 @@ def _model(nodes, ref, name_of=_basename, *, gallery=False):
                         item[key] = weight
                 loras.append(item)
         nid = _link(_selected(nodes, inputs.get('model') or inputs.get('模型')))
-        if not gallery:
-            # Only original structured evidence is eligible for exact rerolls.
-            loras.extend(reversed(list(islice(_stack(inputs, name_of), 32 - len(loras)))))
-            continue
-        loras.extend(reversed(list(islice(_loader_slots(kind, inputs), 32 - len(loras)))))
-        stack = _link(_selected(nodes, inputs.get('lora_stack') or inputs.get('optional_lora_stack')))
-        while stack in nodes and stack not in seen and len(seen) < 64 and len(loras) < 32:
+        # Only original structured evidence is eligible for exact rerolls.
+        while len(loras) < 32:
+            slots = _loader_slots(kind, inputs) if gallery else _stack(inputs)
+            loras.extend(reversed(list(islice(slots, 32 - len(loras)))))
+            if not gallery or len(loras) == 32:
+                break
+            stack = _link(_selected(nodes, inputs.get('lora_stack') or inputs.get('optional_lora_stack')))
+            if stack not in nodes or stack in seen or len(seen) >= 64:
+                break
             seen.add(stack)
-            source, ports = nodes[stack]
-            loras.extend(reversed(list(islice(_loader_slots(source, ports), 32 - len(loras)))))
-            stack = _link(_selected(nodes, ports.get('lora_stack') or ports.get('optional_lora_stack')))
+            kind, inputs = nodes[stack]
+    if gallery:
+        for row in loras:
+            row['name'] = row['name'].replace('\\', '/')
     return model, loras[::-1]
 
 
@@ -841,7 +836,7 @@ def _extra_comfy(nodes, parsed):
         if 'lora' in kind:
             items = []
             if 'lora_loader_data' in inputs or any(k in inputs for k in ('lora_stack', 'lora_list', 'lora_data')) or 'power lora' in kind:
-                items.extend(_stack(inputs, _resource_key))
+                items.extend(_stack(inputs))
             elif 'loras' in inputs:
                 raw = inputs['loras']
                 if isinstance(raw, dict):

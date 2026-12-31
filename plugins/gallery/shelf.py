@@ -12,6 +12,7 @@ from collections import Counter
 from contextlib import closing, contextmanager
 from datetime import date
 from functools import lru_cache
+from itertools import islice
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -21,7 +22,7 @@ from agentbridge.services import gallery
 from . import folders, metadata
 from .web_api import output_scope
 
-PARSER_VERSION = 11
+PARSER_VERSION = 12
 
 def _json_object(raw, fallback):
     if not raw:
@@ -355,10 +356,9 @@ def _decorate(row, default, favorite, marks, auto, manual, *, full=False):
 
 # Cache identity includes the file generation. A manual-only row is not parsed.
 _PENDING = "(m.parser IS NOT :parser OR m.auto IS NULL OR m.auto = '')"
-_TONE_PENDING = f'({_PENDING} OR t.tone IS NULL)'
-_ORDER = ' ORDER BY i.mtime DESC, i.scope, i.relative'
+_TONE_PENDING = f"({_PENDING} OR NULLIF(t.tone, '') IS NULL)"
 _SORTS = {
-    'recent': _ORDER,
+    'recent': ' ORDER BY i.mtime DESC, i.scope, i.relative',
     'oldest': ' ORDER BY i.mtime, i.scope, i.relative',
     'large': ' ORDER BY i.size DESC, i.scope, i.relative',
     'small': ' ORDER BY i.size, i.scope, i.relative',
@@ -376,26 +376,19 @@ def _enrich(db, candidates, args, sources):
         # Prioritize a requested later page, then spend the remaining budget
         # outside the viewport. Never retain a catalog cursor across filesystem IO.
         pending = _TONE_PENDING if args['tone'] else _PENDING
-        keys = f'SELECT i.scope, i.relative, i.version, m.auto, {_PENDING} AS parse '
-        if args['tone']:
-            keys += ', t.tone '
+        tone = 't.tone' if args['tone'] else 'NULL'
+        keys = f'SELECT i.scope, i.relative, i.version, m.auto, {_PENDING} AS parse, {tone} AS tone '
         wanted = {}
-        if args['offset'] and not args['term']:
-            visible = keys + ', ' + pending + ' AS pending ' + candidates + _SORTS[args['sort']] + _PAGE
-            for row in db.execute(visible, args):
-                if row['pending']:
-                    wanted[row[:3]] = row
-                    if len(wanted) == 64:
-                        break
+        order = _SORTS[args['sort']]
+        if args['offset'] and not args['term'] and not args['tone']:
+            page = f'SELECT * FROM ({keys + candidates + order + _PAGE}) WHERE parse LIMIT 64'
+            wanted = {row[:3]: row for row in db.execute(page, args)}
         if len(wanted) < 64:
-            sql = keys + candidates + ' AND ' + pending + _ORDER + ' LIMIT 64'
-            for row in db.execute(sql, args):
-                wanted[row[:3]] = row
-                if len(wanted) == 64:
-                    break
+            sql = keys + candidates + ' AND ' + pending + order + ' LIMIT 64'
+            wanted.update((row[:3], row) for row in db.execute(sql, args))
         deadline = time.monotonic() + 0.65
         parsed, tones = [], []
-        for key, row in wanted.items():
+        for key, row in islice(wanted.items(), 64):
             if time.monotonic() >= deadline:
                 break
             _check_index(db, args['snapshot'])
@@ -406,7 +399,7 @@ def _enrich(db, candidates, args, sources):
                     auto = _parse(path, version, row['auto'])
                     if auto is not None:
                         parsed.append((key, auto))
-                if args['tone'] and row['tone'] is None:
+                if args['tone'] and not row['tone']:
                     tones.append((*key, _image_tone(path, version)))
             except (CliError, OSError, ValueError, UnicodeError):
                 # The join still counts this generation as pending. Never substitute
@@ -425,7 +418,7 @@ def _read_page(db, candidates, args, star, marks, family, meta_only):
         visible.append('t.tone=:tone')
     if args.get('lora') or args.get('members'):
         def has_lora(raw):
-            names = [str(item.get('name', '')).casefold() for item in _json_object(raw, {}).get('loras', [])
+            names = [metadata._basename(item.get('name')).casefold() for item in _json_object(raw, {}).get('loras', [])
                      if isinstance(item, dict)]
             return sorted(names) == args['members'] if args['members'] else args['lora'] in names
         db.create_function('has_lora', 1, has_lora)
@@ -602,7 +595,7 @@ def listing(q):
              for row, fav, auto, manual in page]
     if members:
         for item, (_, _, auto, _) in zip(items, page):
-            item['loras'] = auto['loras']
+            item['loras'] = [dict(row, name=metadata._basename(row['name'])) for row in auto['loras']]
     return dict(items=items, count=count, offset=offset, more=offset + len(items) < count,
                 pending=pending, annotations=enabled, snapshot=snapshot_id, folders=children,
                 folder_media_count=folder_media_count)
@@ -735,17 +728,24 @@ def batch(body):
     return dict(results=results, success=count, failed=len(results) - count)
 
 
-def _small_image(path, version, edge):
+def _small_image(path, version, edge, *, optional=False):
     from PIL import Image, ImageOps
-    try:
-        with path.open('rb') as fh:
-            require(folders.version_for(os.fstat(fh.fileno())) == version, '文件已更新，请刷新。')
+    with path.open('rb') as fh:
+        require(folders.version_for(os.fstat(fh.fileno())) == version, '文件已更新，请刷新。')
+        try:
             with Image.open(fh) as im:
-                require(im.width * im.height <= 48000000, '图片过大，请查看原图。')
+                if im.width * im.height > 48000000:
+                    if optional:
+                        return None
+                    raise CliError('bad_param', '图片过大，请查看原图。')
                 im.thumbnail((edge, edge))
                 return ImageOps.exif_transpose(im).convert('RGBA')
-    except (OSError, Image.DecompressionBombError, ValueError):
-        raise CliError('image_missing', '无法解码这张图片。') from None
+        except (OSError, Image.DecompressionBombError, ValueError) as exc:
+            if isinstance(exc, PermissionError) or isinstance(exc, OSError) and exc.errno is not None:
+                raise
+            if optional:
+                return None
+            raise CliError('image_missing', '无法解码这张图片。') from None
 
 
 _HUES = {'red': 15, 'orange': 45, 'yellow': 70, 'green': 165, 'cyan': 195,
@@ -755,17 +755,12 @@ _HUES = {'red': 15, 'orange': 45, 'yellow': 70, 'green': 165, 'cyan': 195,
 def _image_tone(path, version):
     # Only a tone query decodes pixels. Bucket by coverage so complementary colors don't average to gray.
     import colorsys
-    try:
-        with _THUMBS:
-            sample = _small_image(path, version, 32)
-    except CliError as exc:
-        if exc.code not in ('image_missing', 'bad_param'):
-            raise
-        folders._file(path, version)
-        return ''  # Unsupported or oversized image, not an outstanding indexing job.
+    with _THUMBS:
+        sample = _small_image(path, version, 32, optional=True)
     folders._file(path, version)
     counts = Counter()
-    for count, (red, green, blue, alpha) in sample.getcolors(1024):
+    pixels = sample.getcolors(1024) if sample is not None else ()
+    for count, (red, green, blue, alpha) in pixels:
         if not alpha:
             continue
         hue, saturation, brightness = colorsys.rgb_to_hsv(red, green, blue)
@@ -776,7 +771,7 @@ def _image_tone(path, version):
         else:
             tone = next((name for name, end in _HUES.items() if hue * 360 < end), 'red')
         counts[tone] += count * alpha
-    return counts.most_common(1)[0][0] if counts else ''
+    return counts.most_common(1)[0][0] if counts else 'none'
 
 
 def _make_webp(path, version):
@@ -809,7 +804,7 @@ def lora_info(body):
     index = lora.LoraIndex(items)
     result = []
     for name in names:
-        matches = index.matches(name)
+        matches = index.matches(name, allow_relocated=False)
         if len(matches) != 1:
             result.append({'warning': '存在同名模型' if matches else '本机未找到'})
             continue

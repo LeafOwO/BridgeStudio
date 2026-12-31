@@ -158,7 +158,7 @@ class GalleryMetadataTests(unittest.TestCase):
         result = media.inspect_media(path)
         self.assertEqual(path.stat().st_mtime_ns, before.st_mtime_ns)
         self.assertEqual(path.read_bytes(), data)
-        self.assertLessEqual(set(result), {'source', 'positive', 'negative', 'settings', 'model', 'loras', 'warning'})
+        self.assertLessEqual(set(result), {'source', 'positive', 'negative', 'settings', 'model', 'loras', 'warning', 'original'})
         for key in ('positive', 'negative', 'source'):
             self.assertIsInstance(result[key], str)
         self.assertLessEqual(set(result['settings']), {'seed', 'width', 'height', 'cfg', 'steps', 'denoise',
@@ -472,6 +472,19 @@ class GalleryMetadataTests(unittest.TestCase):
         self.assertEqual([(x['name'], x['model_weight'], x['clip_weight']) for x in parsed['loras']],
                          [('ink', .8, 0), ('pen', -.7, 0), ('test', .4, .4)])
 
+    def test_relative_lora_names_distinguish_siblings_and_keep_original(self):
+        source = graph()
+        source['2']['inputs']['lora_name'] = r'A\Ink.safetensors'
+        text = 'leaf <lora:B/Ink:-.3:0> <lora:a/ink:1>'
+        source['3']['inputs']['text'] = text
+        parsed = self.inspect(png(tag('prompt', source)))
+        self.assertEqual([(x['name'], x['model_weight'], x['clip_weight']) for x in parsed['loras']],
+                         [('A/Ink.safetensors', .8, 0), ('B/Ink', -.3, 0)])
+        self.assertEqual(parsed['positive'], 'leaf')
+        self.assertEqual(parsed['original'], {'positive': text})
+        source['2']['inputs']['lora_name'] = '/must-not-appear/model.safetensors'
+        self.assertEqual(self.inspect(png(tag('prompt', source)))['loras'][0]['name'], 'model.safetensors')
+
     def test_linked_and_indexed_lora_nodes_follow_selected_model(self):
         source = graph()
         source['2'] = node('Apply LoRA Stack', model=['1', 0], lora_stack=['8', 0])
@@ -481,7 +494,7 @@ class GalleryMetadataTests(unittest.TestCase):
                                                'loras.1.lora_name':'off', 'loras.1.enabled':False})
         source['10'] = node('LoraLoader', lora_name='unused')
         parsed = self.inspect(png(tag('prompt', source)))
-        self.assertEqual([(x['name'], x['model_weight']) for x in parsed['loras']], [('flat', -.5), ('first', .8)])
+        self.assertEqual([(x['name'], x['model_weight']) for x in parsed['loras']], [('sub/flat', -.5), ('first', .8)])
 
     def test_jpeg_and_webp_header_size_only_for_identified_media(self):
         text = b'ASCII\0\0\0lake\nSteps: 21, Seed: 0'

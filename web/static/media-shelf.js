@@ -723,13 +723,14 @@
       }
       const args = trash ? filter : target ? {scope:target[0], file:target[1], offset:0, limit:2} :
         {...filter, offset:reset ? 0 : offset, limit, ...(!reset && snapshot ? {snapshot} : {})};
-      let data = await read(trash ? 'trash' : 'list', args, signal);
+      // Recheck the page boundary when another batch may have filled gaps in the color index.
+      const overlap = !trash && args.tone && args.offset > 0;
+      const query = overlap ? {...args, offset:offset - 1, limit:limit + 1} : args;
+      let data = await read(trash ? 'trash' : 'list', query, signal);
       // Bound the wait even when a rare color is missing from a large catalog.
       let previous = Infinity;
-      let batches = 1;
-      while (!trash && args.tone && reset && batches < 4 && data.snapshot && data.count < limit && data.pending > 0 &&
-             data.pending < previous && !signal.aborted && active()) {
-        batches++;
+      for (let batches = 1; batches < 4 && reset && !trash && args.tone && data.snapshot; batches++) {
+        if (data.count >= limit || !(data.pending > 0 && data.pending < previous) || signal.aborted || !active()) break;
         previous = data.pending;
         status('正在分析画面主色 · 剩余 ' + previous + ' 张');
         data = await read('list', {...args, snapshot:data.snapshot}, signal);
@@ -744,6 +745,7 @@
         throw Error('标记的作品已移动或不存在，请刷新图库。');
       }
       const incoming = data.items.map(item => ({...item, scope:item.scope || args.scope}));
+      if (overlap && (!incoming.length || !rows.length || key(incoming.shift()) !== key(rows.at(-1)))) return load(true);
       if (args.scope && incoming.some(item => item.scope !== args.scope)) throw Error('目录不匹配，请刷新后重试。');
       if (reset) {
         clearGrid(); selected.clear(); errors.clear(); status('');
@@ -761,7 +763,7 @@
       }
       for (const item of incoming) addCard(item);
       count = data.count ?? rows.length;
-      offset = Number(data.offset ?? args.offset ?? 0) + incoming.length;
+      offset = Number(data.offset ?? query.offset ?? 0) + data.items.length;
       more = !target && !trash && !!data.more && incoming.length > 0;
       el('shelfPendingBuild').hidden = trash || !!target || !(data.pending > 0);
       const indexing = args.tone ? '继续分析主色' : '继续构建索引';
@@ -864,6 +866,7 @@
 
   // Keep the original extraction independent of overrides. Empty is a real override; null inherits.
   const effective = (item, name) => item.manual?.[name] ?? item[name] ?? item.auto?.[name] ?? '';
+  const original = (item, name) => item.auto?.original?.[name] ?? item.auto?.[name] ?? item[name] ?? '';
   const manualDrafts = new Map();
   const manualKey = item => JSON.stringify([item.scope, item.relative, item.version]);
   function rememberManual() {
@@ -880,7 +883,8 @@
     if (fields.seed_text != null) fields.seed = String(fields.seed_text);
     if (typeof fields.seed === 'number' && !Number.isSafeInteger(fields.seed)) delete fields.seed;
     if (!fields.sampler_name && typeof fields.sampler === 'string') fields.sampler_name = fields.sampler;
-    return {positive:effective(item, 'positive'), negative:effective(item, 'negative'), settings:fields};
+    const prompt = name => item.manual?.[name] ?? original(item, name);
+    return {positive:prompt('positive'), negative:prompt('negative'), settings:fields};
   }
   async function loadCover(host, info) {
     if (!host.isConnected) return;
@@ -994,7 +998,7 @@
     if (unsaved) detailStatus('已恢复未保存的补录');
     el('shelfDetailSource').textContent = item.auto?.warning || item.auto?.source || item.source || '未识别来源';
     for (const name of ['positive','negative']) {
-      const text = effective(item, name), automatic = item.auto ? item.auto[name] : item[name];
+      const text = effective(item, name), automatic = original(item, name);
       highlight(el('shelf-' + name), text || '（空）');
       el('shelf-copy-' + name).disabled = !text;
       highlight(el('shelf-auto-' + name), automatic || '（未提取）');
@@ -1659,7 +1663,7 @@
     };
     el('shelf-copy-' + name).onclick = () => current && copy(effective(current,name));
   }
-  el('shelfCopyAuto').onclick = () => current && copy([current.auto?.positive,current.auto?.negative].filter(Boolean).join('\n\n'));
+  el('shelfCopyAuto').onclick = () => current && copy(['positive','negative'].map(name => original(current,name)).filter(Boolean).join('\n\n'));
   el('shelfCopySettings').onclick = () => copy(el('shelfDetailSettings').textContent);
   el('shelfDetailTransfer').onclick = () => {
     if (!current || busy || typeof transferEdit !== 'function') return;
