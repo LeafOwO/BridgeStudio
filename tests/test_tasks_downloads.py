@@ -363,6 +363,50 @@ class TaskTests(unittest.TestCase):
         self.assertTrue(any(t["id"] == row["id"] for t in tasks.list_tasks(include_done=True)))
         self.assertFalse(any(t["id"] == row["id"] for t in tasks.list_tasks(include_done=False)))
 
+    def test_completed_result_cannot_break_task_list(self):
+        class Expired(dict):
+            def items(self):
+                raise RuntimeError("expired")
+
+        original = {"nested": [1]}
+        good = tasks.wait(tasks.start("正常", lambda h: original)["id"])
+        original["nested"].append(object())
+        self.assertEqual(good["result"], {"nested": [1]})
+        for result in (float("nan"), chr(0xdc80), Expired(x=1), object()):
+            done = tasks.wait(tasks.start("已执行", lambda h: result)["id"])
+            self.assertEqual(done["status"], "done")
+            self.assertIsNone(done["result"])
+            self.assertTrue(done["result_error"])
+        json.dumps(tasks.list_tasks(), ensure_ascii=False, allow_nan=False).encode()
+
+    def test_cancel_delivered_even_if_clock_and_callback_fail(self):
+        class Broken(Exception):
+            def __str__(self):
+                raise SystemExit(1)
+
+        ready = threading.Event()
+        seen = []
+
+        def run(handle):
+            handle.on_cancel(lambda: sys.exit(1))
+            handle.on_cancel(lambda: seen.append(True))
+            ready.set()
+            handle.wait(3)
+            raise Broken()
+
+        tid = tasks.start("任务", run)["id"]
+        self.assertTrue(ready.wait(2))
+        with patch.object(tasks, "time", wraps=time) as clock, patch.object(sys, "stderr") as stream:
+            clock.time.side_effect = OSError()
+            stream.write.side_effect = BrokenPipeError()
+            tasks.cancel(tid)
+            tasks.cancel(tid)
+            row = tasks.wait(tid, 2)
+        self.assertEqual(seen, [True])
+        self.assertEqual((row["status"], row["error_type"]), ("failed", "Broken"))
+        self.assertNotIn("正在取消", row["detail"])
+        self.assertIsNotNone(row["finished_at"])
+
     def test_reload_cancels_one_owner_and_fires_each_callback_once(self):
         prior, current = object(), object()
         started = threading.Event()

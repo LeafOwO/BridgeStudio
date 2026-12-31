@@ -258,7 +258,8 @@
     rows.forEach(function (t) {
       var row = node('div', 'row bg-task');
       var title = node('strong', '', t.title || t.id);
-      var state = node('span', 'hint', (t.status || '') + (t.progress != null ? ' · ' + t.progress + '%' : '') + (t.detail ? ' · ' + t.detail : '') + (t.error ? ' · ' + t.error : ''));
+      var issue = t.error || t.result_error;
+      var state = node('span', 'hint', (t.status || '') + (t.progress != null ? ' · ' + t.progress + '%' : '') + (t.detail ? ' · ' + t.detail : '') + (issue ? ' · ' + issue : ''));
       row.append(title, state);
       if (['queued', 'running'].indexOf(t.status) >= 0 && t.cancellable !== false) {
         var cancelBtn = node('button', 'danger', '取消');

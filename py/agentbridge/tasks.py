@@ -7,7 +7,6 @@ N 条，不落盘；HTTP 线程只负责登记/查询/请求取消，不阻塞�
 from __future__ import annotations
 
 import json
-import sys
 import threading
 import time
 import traceback
@@ -22,11 +21,38 @@ class CancelledError(Exception):
     """任务被用户取消。"""
 
 
+def _text(value, limit=None):
+    return str(value)[:limit].encode("utf-8", "replace").decode()
+
+
+def _timestamp(task):
+    try:
+        return time.time()
+    except (OSError, OverflowError, RuntimeError) as exc:
+        task["timestamp_error"] = type(exc).__name__
+        return task["updated_at"]
+
+
+def _report(task, stage, exc):
+    # 插件异常的格式化与日志都可能失败，不能阻断取消或改写终态。
+    try:
+        from . import plugin_logs
+        plugin_logs.log(task["plugin"], "error", f"{stage}：{task['title']}：{type(exc).__name__}",
+                        category="task", detail=traceback.format_exc()[-1500:])
+    except BaseException as failure:
+        with _lock:
+            task["log_error"] = f"{stage}：{type(exc).__name__}，记录失败：{type(failure).__name__}"
+
+
+def _snapshot(value):
+    # 与 Web 响应采用相同的编码，隔离任务返回后仍可能被修改的对象。
+    return json.loads(json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+
+
 class TaskHandle:
     def __init__(self, task: dict, cancel_event: threading.Event):
         self._task = task
         self._event = cancel_event
-        self._lock = threading.Lock()
         self._process = None
         self._callbacks = []
 
@@ -43,9 +69,9 @@ class TaskHandle:
             raise CancelledError("任务已取消")
 
     def update(self, *, detail: str | None = None, progress: float | None = None) -> None:
-        with self._lock:
+        with _lock:
             if detail is not None:
-                self._task["detail"] = str(detail)[:500]
+                self._task["detail"] = _text(detail, 500)
             if progress is not None:
                 try:
                     value = float(progress)
@@ -53,43 +79,41 @@ class TaskHandle:
                     value = None
                 if value is not None:
                     self._task["progress"] = max(0.0, min(100.0, round(value, 1)))
-            self._task["updated_at"] = time.time()
+            self._task["updated_at"] = _timestamp(self._task)
 
     def bind_process(self, proc) -> None:
-        with self._lock:
+        with _lock:
             if not self.cancelled:
                 self._process = proc
                 return
         self._stop_process(proc)
         raise CancelledError("任务已取消")
 
-    @staticmethod
-    def _stop_process(proc) -> None:
+    def _stop_process(self, proc) -> None:
         try:
             if proc is not None and proc.poll() is None:
                 proc.terminate()
-        except Exception as exc:
-            print(f"[tasks] 终止子进程失败：{type(exc).__name__}", file=sys.stderr)
+        except BaseException as exc:
+            _report(self._task, "终止子进程失败", exc)
 
-    @staticmethod
-    def _notify(callback) -> None:
+    def _notify(self, callback) -> None:
         try:
             callback()
-        except Exception as exc:
-            print(f"[tasks] 取消回调失败：{type(exc).__name__}", file=sys.stderr)
+        except BaseException as exc:
+            _report(self._task, "取消回调失败", exc)
 
     def on_cancel(self, callback) -> None:
         """取消前登记由取消方调用，取消后登记则立即执行一次。"""
-        with self._lock:
+        with _lock:
             if not self.cancelled:
                 self._callbacks.append(callback)
                 return
         self._notify(callback)
 
     def _fire_cancel(self) -> None:
-        with self._lock:
-            callbacks, self._callbacks = self._callbacks, []
-            proc, self._process = self._process, None
+        # 事件置位后，新登记直接执行，不再修改原队列。
+        callbacks, self._callbacks = self._callbacks, []
+        proc, self._process = self._process, None
         self._stop_process(proc)
         for callback in callbacks:
             self._notify(callback)
@@ -115,8 +139,10 @@ def _remove_done_locked(plugin_id: str | None = None, *, keep: int = 0) -> int:
 
 def _public(task: dict) -> dict:
     out = {k: v for k, v in task.items() if not k.startswith("_")}
-    if out["cancel_requested"]:
-        out["detail"] = "任务已取消" if out["status"] == "cancelled" else "正在取消…"
+    if out["status"] == "cancelled":
+        out["detail"] = "任务已取消"
+    elif out["cancel_requested"] and out["status"] in ("queued", "running"):
+        out["detail"] = "正在取消…"
     return out
 
 
@@ -125,23 +151,23 @@ def start(title: str, fn, *, subtitle: str = "", plugin: str = "", cancellable: 
     """登记并在后台线程执行 fn(handle)。返回任务快照。"""
     if not isinstance(title, str) or not title.strip():
         raise ValueError("任务标题不能为空")
-    title = title.strip()[:120]
+    title = _text(title.strip(), 120)
     tid = uuid.uuid4().hex[:12]
     now = time.time()
     task = {
         "id": tid,
         "title": title,
-        "subtitle": str(subtitle or "")[:200],
+        "subtitle": _text(subtitle or "", 200),
         "detail": "",
         "progress": None,
         "status": "queued",
-        "plugin": str(plugin or ""),
+        "plugin": _text(plugin or ""),
         "cancellable": bool(cancellable),
         "cancel_requested": False,
         "error": "",
         "error_type": "",
         "result": None,
-        "meta": dict(meta) if isinstance(meta, dict) else {},
+        "meta": _snapshot(meta) if isinstance(meta, dict) else {},
         "created_at": now,
         "updated_at": now,
         "finished_at": None,
@@ -157,38 +183,35 @@ def start(title: str, fn, *, subtitle: str = "", plugin: str = "", cancellable: 
         _remove_done_locked(keep=HISTORY_KEEP)
 
     def finish_locked(status, **fields):
-        finished = time.time()
+        finished = _timestamp(task)
         task.update(status=status, updated_at=finished, finished_at=finished, **fields)
         del task["_handle"], task["_owner"]
 
     def runner():
-        with _lock:
-            task["status"] = "running"
-            task["updated_at"] = time.time()
         try:
+            with _lock:
+                task.update(status="running", updated_at=_timestamp(task))
             handle.check_cancel()
             result = fn(handle)
             try:
-                json.dumps(result)
-            except (TypeError, ValueError):
-                result = None
+                fields = {"result": _snapshot(result)}
+            except BaseException as exc:
+                fields = {"result_error": f"任务已执行，结果无法显示：{type(exc).__name__}"}
             with _lock:
                 handle.check_cancel()
-                finish_locked("done", result=result)
+                finish_locked("done", **fields)
         except CancelledError:
             with _lock:
                 finish_locked("cancelled", cancel_requested=True)
-        except BaseException as exc:  # 任务失败只落状态
-            trace = traceback.format_exc()[-1500:]
-            with _lock:
-                finish_locked("cancelled" if handle.cancelled else "failed",
-                              error=str(exc)[:800], error_type=type(exc).__name__, _trace=trace)
+        except BaseException as exc:
+            kind = type(exc).__name__
             try:
-                from . import plugin_logs
-                plugin_logs.log(plugin or "host", "error", f"任务失败：{title}：{type(exc).__name__}: {exc}",
-                                category="task", detail=trace)
-            except Exception as log_error:
-                print(f"[tasks] 写入错误日志失败：{type(log_error).__name__}", file=sys.stderr)
+                message = _text(exc, 800)
+            except BaseException as failure:
+                message = f"{kind}，异常描述不可用：{type(failure).__name__}"
+            with _lock:
+                finish_locked("failed", error=message or kind, error_type=kind)
+            _report(task, "任务失败", exc)
 
     try:
         threading.Thread(target=runner, name=f"bridge-task-{tid}", daemon=True).start()
@@ -232,11 +255,12 @@ def cancel(task_id: str) -> dict:
         if not task.get("cancellable", True):
             raise PermissionError("该任务不支持取消")
         task["cancel_requested"] = True
-        task["updated_at"] = time.time()
         handle = task["_handle"]
         handle._event.set()
+        task["updated_at"] = _timestamp(task)
     handle._fire_cancel()
-    return get(tid) or {"id": tid, "status": "cancelled"}
+    with _lock:
+        return _public(task)
 
 
 def clear_done() -> dict:
