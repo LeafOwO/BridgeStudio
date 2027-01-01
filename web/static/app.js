@@ -84,7 +84,7 @@ function activateStudioTab(tab) {
   if (tab === 'set') { loadConfig(); loadDev(); feLoadWfList(); loadUpdate(); window.agentBridgePluginManage?.load(); window.GalleryShortcuts?.renderSettings?.(); }
 }
 
-$('#copies').before(window.BridgeHelp.button('一次提交 1 到 20 个独立任务。每次都会生成工作流设置的每批张数。','生成次数'));
+$('#copies').before(window.BridgeHelp.button('本机管理员可将 1 到 20 个独立任务交给后台。从其他设备登录的管理员可由本页逐项提交 1 到 16 个任务，请保持页面打开。点底栏「任务」查看进度或停止后续提交。每个任务按工作流的「每批张数」出图。','生成次数'));
 $('#seedPlan').after(window.BridgeHelp.button('固定会复用种子，随机会为每次任务换种子，逐张递增会从当前种子开始每次加一。标为「已固定」的节点沿用原值。','种子策略'));
 $('#go').onclick=generate;
 $('#stop').onclick=()=>globalAction('interrupt','中断 ComfyUI 正在执行的任务？这可能包括其他客户端提交的任务。');
@@ -179,6 +179,7 @@ const syncWorkspaceStartup = (() => {
     if (!panels?.ready()) return;
     syncStatsAccess(panels);
     clearTimeout(pending);
+    window.MimiJobs?.syncPanel?.();
     if (panels.localAdmin() !== true) {
       session = null;
       report('');
