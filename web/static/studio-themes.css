@@ -1,0 +1,450 @@
+/* Optional studio themes. Browsers without @scope retain the portable palette. */
+:root:not([data-studio-theme]) .theme-palette-note {display:none}
+@scope (:root[data-studio-theme]) {
+/* Side sheets retain their geometry until display/overlay leave the render tree. */
+@supports (transition-behavior:allow-discrete) {
+  :scope[data-motion=on] :is(.copilot-panel,#workspaceContext,#machinePanel,dialog.studio-ui-settings,#poseStudioPanel) {
+    --sheet-travel:32px;
+    animation:none!important;
+    transition:translate .245s cubic-bezier(.2,.8,.22,1),opacity .16s ease-out,
+               display .245s allow-discrete,overlay .245s allow-discrete;
+    &.sui-left, &#poseStudioPanel {--sheet-travel:-32px}
+    &[hidden], &:is(dialog:not([open])) {
+      translate:var(--sheet-travel) 0; opacity:0; pointer-events:none; interactivity:inert;
+      transition-duration:.165s;
+    }
+    @starting-style {translate:var(--sheet-travel) 0;opacity:0}
+  }
+  :scope[data-motion=on] #app:has(> #workspaceContext) {overflow-x:clip}
+  :scope[data-motion=on][data-bridge-panel=creative_studio] {
+    & :is(#left,#right) {
+      --travel:32px;
+      transition:translate .245s cubic-bezier(.2,.8,.22,1),opacity .16s ease-out,display .245s allow-discrete;
+      @starting-style {translate:var(--travel) 0;opacity:0}
+    }
+    & #left {--travel:-32px}
+    @media(max-width:1050px) {
+      & #left {position:absolute;inset:0 auto 0 0;z-index:4}
+      & body:not(.toggleLeft) #left {translate:var(--travel) 0;opacity:0;pointer-events:none;interactivity:inert;transition-duration:.165s}
+    }
+    @media(max-width:760px) {
+      & #right {position:absolute;inset:0 0 0 auto;z-index:5}
+      & body:not(.toggleRight) #right {translate:var(--travel) 0;opacity:0;pointer-events:none;interactivity:inert;transition-duration:.165s}
+    }
+    @media(width > 1050px) { & body.toggleLeft #left {translate:var(--travel) 0;opacity:0;pointer-events:none;interactivity:inert;transition-duration:.165s} }
+    @media(width > 760px) { & body.toggleRight #right {translate:var(--travel) 0;opacity:0;pointer-events:none;interactivity:inert;transition-duration:.165s} }
+  }
+  :scope[data-motion=on] dialog.studio-ui-settings:not([open]) {grid-template-rows:auto minmax(0,1fr) auto}
+  :scope[data-motion=on] :is(#machinePanel,dialog.studio-ui-settings)::backdrop {
+    animation:none;transition:opacity .16s,display .165s allow-discrete,overlay .165s allow-discrete;
+    @starting-style {opacity:0}
+  }
+  :scope[data-motion=on] :is(#machinePanel,dialog.studio-ui-settings):not([open])::backdrop {opacity:0;pointer-events:none}
+}
+
+@supports (appearance:base-select) and (transition-behavior:allow-discrete) and (overlay:auto) and selector(::picker(select)) {
+ @media (pointer:fine) and (forced-colors:none) {
+  select:not([multiple],[size]:not([size="1"])),select:not([multiple],[size]:not([size="1"]))::picker(select){appearance:base-select}
+  select:not([multiple],[size]:not([size="1"])) {
+    align-items:center;align-content:center;justify-content:space-between;gap:6px;line-height:1.45;cursor:pointer;
+    &:disabled {cursor:default}
+    &::picker-icon {content:'';flex:none;width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;rotate:45deg;align-self:center;margin:-3px 3px 0 auto;opacity:.8}
+    &:open::picker-icon {rotate:225deg;translate:0 3px;opacity:1}
+    &::picker(select) {
+      margin-block:5px;padding:4px;min-width:min(anchor-size(width),96vw);max-width:min(96vw,max(420px,anchor-size(width)));max-height:min(348px,46dvh);
+      border-radius:10px;border:1px solid var(--line);background:var(--field,var(--panel));color:var(--fg);
+      font:inherit;line-height:1.45;box-shadow:0 8px 20px #07142126,0 2px 4px #0714210c;scrollbar-width:thin;overscroll-behavior:contain;
+    }
+    & option {font:inherit;color:inherit;background:transparent;padding:6px 10px;gap:7px;border-radius:6px;white-space:normal;overflow-wrap:anywhere;cursor:pointer}
+    & option:disabled {opacity:.54;cursor:default}
+    & option:checked {background:var(--accent-soft);font-weight:600}
+    & option:enabled:hover {background:color-mix(in srgb,var(--accent) 15%,var(--field,var(--panel)));transition-duration:65ms}
+    & option:enabled:active {background:color-mix(in srgb,var(--accent) 27%,var(--field,var(--panel)));transition-duration:35ms}
+    & option:focus-visible {outline:2px solid var(--focus);outline-offset:-2px}
+    & option::checkmark {color:var(--accent)}
+  }
+  #nativeControls select:not([multiple],[size],[hidden]) {height:37px;padding-block:0;min-width:0;display:flex}
+  :scope[data-bridge-panel] select:not([multiple],[size]:not([size="1"])) {--accent:var(--menu-ink);--accent-soft:var(--menu-wash);--focus:var(--menu-ink)}
+  :scope[data-bridge-panel] select:not([multiple],[size]:not([size="1"]))::picker(select) {background:var(--menu-paper);color:var(--menu-text);border-color:color-mix(in srgb,var(--menu-ink) 32%,var(--menu-paper))}
+  :scope[data-bridge-panel] select:not([multiple],[size]:not([size="1"])) option:enabled:hover {background:color-mix(in srgb,var(--menu-ink) 14%,var(--menu-paper));color:var(--menu-text)}
+  :scope[data-bridge-panel] select:not([multiple],[size]:not([size="1"])) option:enabled:active {background:color-mix(in srgb,var(--menu-ink) 26%,var(--menu-paper))}
+  :scope[data-bridge-panel] select:not([multiple],[size]:not([size="1"])) option:checked {background:var(--menu-wash);color:var(--menu-text)}
+  :scope[data-bridge-panel] select:not([multiple],[size]:not([size="1"])) option::checkmark {color:var(--menu-ink)}
+  #workspaceBar select,#taskDrawer select,footer select {--menu-fold:inset(86% 0 0 round 9px);--menu-shift:7px}
+  :scope[data-motion=on] select:not([multiple],[size]:not([size="1"])) {
+    &::picker-icon {transition:rotate .235s cubic-bezier(.2,.72,.2,1),translate .235s ease,opacity .12s}
+    & option:enabled {transition:background-color .145s ease-out}
+    & option:enabled:hover {transition-duration:65ms}
+    & option:enabled:active {transition-duration:35ms}
+    &::picker(select) {opacity:0;clip-path:var(--menu-fold,inset(0 0 86% round 9px));translate:0 var(--menu-shift,-7px);
+      transition:clip-path .155s cubic-bezier(.48,0,.82,.48),translate .155s ease-in,opacity .125s ease-in,display .155s allow-discrete,overlay .155s allow-discrete}
+    &:not(:open)::picker(select){pointer-events:none}
+    &:open::picker(select){opacity:1;clip-path:inset(-26px round 9px);translate:none;transition-duration:.255s,.24s,.14s,.255s,.255s;transition-timing-function:cubic-bezier(.22,.73,.22,1);
+      @starting-style {opacity:0;clip-path:var(--menu-fold,inset(0 0 86% round 9px));translate:0 var(--menu-shift,-7px)}
+    }
+  }
+ }
+}
+@supports (transition-behavior:allow-discrete) {
+ :scope[data-motion=on] :is(#flowChooser,#wfMetaTools,#wfDesc,.studio-actions[popover]) {
+   animation:none!important;clip-path:inset(-30px round 10px);
+   transition:clip-path .255s cubic-bezier(.22,.73,.22,1),opacity .145s ease-out,translate .24s var(--ease),display .255s allow-discrete,overlay .255s allow-discrete;
+   &[hidden],&[popover]:not(:popover-open){clip-path:inset(0 0 86% round 10px);opacity:0;translate:0 -6px;pointer-events:none;interactivity:inert;transition-duration:.155s;transition-timing-function:ease-in}
+   @starting-style {clip-path:inset(0 0 86% round 10px);opacity:0;translate:0 -6px}
+ }
+}
+
+/* Retain the drawer geometry only during its discrete exit. */
+:scope[data-motion=on] .copilot-panel[hidden] {
+  gap:10px; padding:16px; bottom:134px; overflow:auto;
+  width:min(396px,100vw - 36px); max-height:calc(100dvh - 150px); box-sizing:border-box;
+}
+@media (max-height:540px) { :scope[data-motion=on] .copilot-panel[hidden] {bottom:64px;max-height:calc(100dvh - 76px)} }
+:scope[data-motion=on] body > .copilot-panel[hidden] {
+  bottom:calc(anchor(--workspace-actions top, 70px) + 64px);top:12px;max-height:none;align-content:start;
+}
+@supports selector(details::details-content) and (interactivity:inert) {
+  :scope[data-motion=on] :is(#flowManage,#flowInfo)::details-content {
+    transition:content-visibility .155s allow-discrete;
+  }
+  :scope[data-motion=on] :is(#flowManage,#flowInfo):not([open]) > :is(#wfMetaTools,#wfDesc) {
+    clip-path:inset(0 0 86% round 10px);opacity:0;translate:0 -6px;pointer-events:none;interactivity:inert;
+    transition-duration:.155s;transition-timing-function:ease-in;
+  }
+}
+}
+@scope (:root[data-studio-theme]:not([data-bridge-panel])) {
+body main button:not(:hover):not(:focus-visible),body #workspaceBar button{box-shadow:none!important}
+#tab-gen :is(#flowBar,#promptBox,#renderOptions,#resultCard){border-color:transparent!important;box-shadow:none!important;border-radius:11px}
+#tab-gen :is(#flowBar,.workstrip,#promptBox,#renderOptions,#resultCard) button:where(:not(.primary,.danger,.active,.selected,[aria-pressed=true],[aria-expanded=true],[aria-current],#flowToggle)) {background:transparent;border-color:transparent;color:var(--accent);box-shadow:none}
+#tab-gen #dimensions {gap:3px}
+#tab-gen :is(.workstrip,#composerGrid) h2 > svg,#tab-gen #quickSections button svg {display:none}
+#tab-gen #composerGrid .hint{font-size:12px;color:var(--dim)}
+#tab-gen #promptBox > .row:first-child{column-gap:4px}
+#tab-gen #promptBox #promptFragmentOpen{padding-inline:5px;font-size:13px}
+#tab-gen #promptBox :is(#studioCharacters,#wardrobeOpen,#sessionOpen,#openDraw){padding-inline:5px;font-size:13px}
+#workspaceContext .contextBody button:not(:hover,:focus-visible,.primary,.danger){background:#ffffff0a;border-color:transparent;border-radius:5px}
+#workspaceBar button:not(:hover,:focus-visible,.danger,.primary,[aria-pressed=true],#go){background:transparent;border-color:transparent}
+/* Keep the native drag target at full width. Only the painted thumb expands. */
+@media (forced-colors:none) and (pointer:fine) {
+ #app .studioScroll {scrollbar-width:auto!important;scrollbar-color:auto!important}
+ #app .studioScroll::-webkit-scrollbar {width:12px;height:10px}
+ #app .studioScroll::-webkit-scrollbar-track {background:transparent}
+ #app .studioScroll::-webkit-scrollbar-thumb {background:var(--accent);border:3px solid transparent;background-clip:padding-box;border-radius:10px}
+ #app .studioScroll.studioPaint::-webkit-scrollbar-thumb {background:transparent}
+ #app .studioScroll.studioPaint::-webkit-scrollbar-thumb:horizontal {background:var(--accent);background-clip:padding-box}
+ .studioThumb {pointer-events:none;position:fixed;z-index:19;width:12px;contain:strict}
+ .studioThumb::before {content:'';position:absolute;top:0;bottom:0;right:4px;width:4px;border-radius:10px;background:var(--thumb)}
+ .studioThumb.hot::before {right:1px;width:10px;background:var(--hot)}
+ .studioThumb.pressed::before {background:var(--held)}
+ :scope[data-motion=on] .studioThumb.pressed::before {transition-duration:.14s,.14s,.065s}
+ :scope[data-motion=on] .studioThumb::before {transition:width .21s cubic-bezier(.2,.8,.2,1),right .21s cubic-bezier(.2,.8,.2,1),background-color .16s}
+}
+@media (min-width:901px) {
+ nav .toolList {position:relative}
+ nav .toolList.hasStudioMark .toolEntry.chosen::before {opacity:0;animation:none!important}
+ .studioMark {pointer-events:none;position:absolute;left:0;top:0;width:4px;height:18px;border-radius:4px;background:var(--rail-mark);z-index:1}
+ :scope[data-motion=on] nav .toolList :is(.toolEntry,.toolHeading) {transition:background-color .19s,color .17s}
+ :scope[data-motion=on] nav .toolList .toolEntry:not(.chosen):hover {background:#ffffff10;color:var(--fg)}
+ :scope[data-motion=on] nav .toolList .toolRegion {transition:grid-template-rows .3s cubic-bezier(.22,.8,.25,1),opacity .2s,visibility 0s linear .3s}
+ :scope[data-motion=on] nav .toolList .expanded .toolRegion {transition-delay:0s}
+}
+
+}
+
+@scope (:root[data-studio-theme][data-bridge-panel=creative_studio]) {
+#editor .segment .row{background:var(--band);border-bottom:0;padding-inline:8px}
+#editor .segment .row input:not([type=checkbox]){background:transparent!important;color:var(--pen)!important;border:0;border-radius:4px;padding-inline:8px}
+}
+
+/* lotus */
+@scope (:root[data-studio-theme=lotus]:not([data-bridge-panel])) {
+:scope {--rail-mark:#ffb1d1}
+body,body main {background:#cbb6b9!important;color:#203e3e!important}
+body header:has(.brand),body nav[aria-label="工作区"],body #workspaceContext,body #workspaceBar,body #mobilePanels,body .copilot-launcher {
+ --bg:#213e40;--panel:#23494a;--panel2:#315756;--card:#264d4d;--field:#1e4040;--line:#446363;--fg:#eddbdb;--dim:#b8cbc6;--accent:#f9d2e4;--accent2:#eebdd1;--on-accent:#214342;--accent-soft:#38615e;--err:#f5adad;--ok:#9bd6bb;--warn:#f4d19d;--focus:#f9d2e4;
+ background:#23494a!important;color:var(--fg)!important;border-color:#3a5756!important;color-scheme:dark
+}
+body header:has(.brand),body #workspaceBar{background:#1e3e40!important}
+body nav[aria-label="工作区"] button[aria-current=page]{background:#3b6260!important;color:#f9d2e4!important}
+body main :is(input,textarea,select){background-color:var(--field)!important;color:var(--fg)!important;border-color:#b9aaaa!important}
+body nav .toolSearch[type=search]{background:#1e4040!important;color:#f5e3e4!important;border-color:#527372!important}
+body nav .toolSearch::placeholder{color:#c6d8d3!important;opacity:1}
+/* Rose for writing, soft celadon for controls, neutral proof surface. */
+#tab-gen #flowBar {--panel2:#b5cdc3;--field:#d1ded6;--line:#88a79d;background:#adc8be!important}
+#tab-gen #renderOptions {--panel2:#a9c6bb;--field:#d7dfd8;--dim:#364f4b;background:#bad0c6!important}
+#tab-gen #promptBox {--field:#e8dad8;background:#dfc7ca!important}
+#tab-gen #resultCard {background:#d3d1cb!important}
+#tab-gen #result {--accent-soft:#dbb4c2;background:#c6cbc8!important;border-color:transparent!important}
+#tab-gen :is(#promptBox,#renderOptions) :is(textarea,select,input:not([type]),input:is([type=text],[type=number],[type=search])):not(:disabled):not([readonly]) {
+ border:1px solid #203d3933!important;border-radius:6px;box-shadow:none;padding-inline-start:9px;caret-color:#144d49;
+}
+#tab-gen :is(#promptBox,#renderOptions) :is(textarea,select,input):enabled:hover {border-color:#56746f!important}
+#tab-gen :is(textarea,select,input,button):focus-visible{outline:2px solid #115751!important;outline-offset:2px}
+#tab-gen #promptBox textarea::placeholder{color:#675b60;opacity:1}
+#tab-gen #flowToggle{background:#d1ded6;border-color:transparent}
+#tab-gen #dimensions button:where(:not([aria-pressed=true],.active,.selected)){background:#23494a10;border-color:transparent;border-radius:5px}
+#tab-gen :is(#flowBar,.workstrip,#promptBox,#renderOptions,#resultCard) button:enabled:hover:not(.primary,.danger,[aria-pressed=true],[aria-expanded=true]){background:#164b4720;color:#123e3b}
+#tab-gen #composerGrid .card h2{color:#1b4441;font-size:16px}
+#tab-gen .fieldHelp:not(:hover,:focus-visible){color:#344a48!important;border-color:transparent!important;background:transparent!important}
+#tab-gen #promptBox :is(#studioCharacters,#wardrobeOpen,#sessionOpen,#openDraw):not(:hover){background:#224b4610;border-radius:5px}
+
+/* A small cool highlight on the dark frame, not another surface colour. */
+#app nav[aria-label="工作区"] .toolHeading.selected .ico,
+#app nav[aria-label="工作区"] .toolFind .ico,
+#app header :is(.themeControl,#machineTrigger) .ico,
+#app #workspaceBar :is(#chainOpen,#preflight,#openQueue,#contextToggle):enabled .ico,
+#app #workspaceContext .contextHead :is(h2,h3,#contextTitle){color:#dcf3ff}
+#app nav[aria-label="工作区"] .toolEntry.chosen {color:#e0f4ff!important}
+#app nav[aria-label="工作区"] .toolEntry:not(.chosen):hover {color:#d6efff!important}
+#app nav[aria-label="工作区"] .toolSearch:focus-visible {outline:2px solid #d3f0ff;outline-offset:1px}
+#app #tab-gen #draftTabs button[aria-pressed=true] {background:#d5e8ef;color:#214543;border-color:#94afb5}
+ .studioThumb {--thumb:#943e61;--hot:#b52e66;--held:#762442}
+ .studioThumb.onRail {--thumb:#e7a7bd;--hot:#f9d2e4;--held:#ff719d}
+}
+@scope (:root[data-studio-theme=lotus][data-bridge-panel]) {
+:scope[data-bridge-panel]{--menu-paper:#e9dada;--menu-ink:#155352;--menu-wash:#b5cdc2;--menu-text:#203e3e}
+
+}
+@scope (:root[data-studio-theme=lotus][data-bridge-panel=creative_studio]) {
+#editor .segment {--band:#dfbdc7;--pen:#643946;--sheet:#e9dada;border:1px solid #49313726;border-radius:9px;box-shadow:none}
+#editor .segment:nth-child(3n+2 of .segment){--band:#b5cdc2;--pen:#1f4942;--sheet:#dce3db}
+#editor .segment:nth-child(3n of .segment){--band:#cbdfe8;--pen:#2b4c5e;--sheet:#e0e5e6}
+#editor .segment textarea{background:var(--sheet)!important;color:#203c3c!important;border:0;border-radius:0}
+#editor .segment textarea::placeholder{color:#536363;opacity:1}
+#editor .segment:focus-within{border-color:#215e59;box-shadow:0 0 0 1px #215e59}
+#editor .segment:has(textarea[readonly]){--band:#cec6c6;--pen:#51494b;--sheet:#ded8d6}
+}
+
+/* bay */
+@scope (:root[data-studio-theme=bay]:not([data-bridge-panel])) {
+:scope {--rail-mark:#266083}
+:scope[data-theme=porcelain] #tab-gal .ms-token-quality,:scope[data-theme=porcelain] #shelfDetailScroll .ms-token-quality {color:#226489}
+
+body,body main {background:#ccdfe4!important;color:#233c50!important}
+body header:has(.brand),body #workspaceBar,body #mobilePanels,body .copilot-launcher {
+ --bg:#faf6d7;--panel:#f3efd5;--panel2:#d2eceb;--card:#faf6d7;--field:#fbf7dc;--line:#9fbec4;--fg:#203b51;--dim:#435969;--accent:#19516b;--accent2:#25435e;--on-accent:#faf6d7;--accent-soft:#b9e6e6;--err:#952741;--focus:#195878;
+ background:#f3efd5!important;color:var(--fg)!important;border-color:#aabfc1!important;color-scheme:light
+}
+body #workspaceBar{background:#9cdbdc!important;--panel:#9cdbdc;--panel2:#b7e3e6;--accent-soft:#c5ebec}
+body main :is(input,textarea,select){background-color:var(--field)!important;color:var(--fg)!important;border-color:#9db7bf!important}
+body nav .toolSearch[type=search]{background:#b9e3ec!important;color:#234258!important;border-color:#74adbf!important}
+body nav .toolSearch::placeholder{color:#375469!important;opacity:1}
+/* Cream for writing, aqua for controls, neutral proof surface. */
+#tab-gen #flowBar {--panel2:#c3e5e8;--field:#c4ebea;--line:#88adb9;background:#81d8d1!important}
+#tab-gen #renderOptions {--panel2:#b9e2e7;--field:#dceff0;--dim:#3c5465;background:#b1dfe4!important}
+#tab-gen #promptBox {--field:#f8f4df;background:#eee8c6!important}
+#tab-gen #resultCard {background:#e8e7dc!important}
+#tab-gen #result {--accent-soft:#e9dda3;background:#d1d5d7!important;border-color:transparent!important}
+#tab-gen :is(#promptBox,#renderOptions) :is(textarea,select,input:not([type]),input:is([type=text],[type=number],[type=search])):not(:disabled):not([readonly]) {
+ border:1px solid #233c5033!important;border-radius:6px;box-shadow:none;padding-inline-start:9px;caret-color:#20516f;
+}
+#tab-gen :is(#promptBox,#renderOptions) :is(textarea,select,input):enabled:hover {border-color:#53738b!important}
+#tab-gen :is(textarea,select,input,button):focus-visible{outline:2px solid #195679!important;outline-offset:2px}
+#tab-gen #promptBox textarea::placeholder{color:#5f6253;opacity:1}
+#tab-gen #flowToggle{background:#c4ebea;border-color:transparent}
+#tab-gen #dimensions button:where(:not([aria-pressed=true],.active,.selected)){background:#234b6910;border-color:transparent;border-radius:5px}
+#tab-gen :is(#flowBar,.workstrip,#promptBox,#renderOptions,#resultCard) button:enabled:hover:not(.primary,.danger,[aria-pressed=true],[aria-expanded=true]){background:#20506a20;color:#183e58}
+#tab-gen #composerGrid .card h2{color:#203e54;font-size:16px}
+#tab-gen .fieldHelp:not(:hover,:focus-visible){color:#425767!important;border-color:transparent!important;background:transparent!important}
+#tab-gen #promptBox :is(#studioCharacters,#wardrobeOpen,#sessionOpen,#openDraw):not(:hover){background:#234b6910;border-radius:5px}
+
+#app nav[aria-label="工作区"],#app #workspaceContext {
+ --fg:#203e56;--dim:#34526b;--accent:#1d4560;--accent-soft:#bce7ed;--panel:#a5dde0;--panel2:#b3e1e6;--line:#77b4bf;--field:#c9eced;--on-accent:#faf6d7;--focus:#1d5176;--err:#862837;
+ background:#92d8d9!important;color-scheme:light;border-color:#87bbc6!important
+}
+#app #workspaceContext {background:#ece8ce!important;--accent-soft:#c6e6e9;--line:#b8c2ad}
+#app #workspaceContext .contextBody button:not(:hover,:focus-visible){background:#faf6d74d}
+/* Muted sea glass for the persistent rail; keep cream for selection. */
+#app nav[aria-label="工作区"] {
+ --fg:#1f3a48;--dim:#304953;--accent:#214957;--accent-soft:#c1d6d3;--panel:#a7c5c4;--panel2:#b9cfcd;--field:#c7d9d6;--line:#829fa1;
+ background:var(--panel)!important;border-color:#96b1b2!important;color:var(--fg)
+}
+#app nav .toolSearch[type=search]{background:var(--field)!important;border-color:#88a6a8!important;color:var(--fg)!important}
+#app nav .toolSearch::placeholder{color:#38515b!important}
+#app nav .toolHeading.selected {background:transparent}
+#app nav .toolEntry.chosen,#app nav .toolEntry[aria-current=page]{background:#e5e3ca!important;color:#1f4253!important}
+#app nav .toolEntry:not(.chosen):hover,#app nav .toolHeading:hover {background:#bdd2cf!important;color:#1d4051!important}
+#app #tab-gen #draftTabs button[aria-pressed=true]{background:#faf6d7;border-color:#94adbd;color:#203e53}
+#app #workspaceBar :is(input,select),#app header select {background:#faf6d7!important;color:#203b51!important;border-color:#96b9be!important}
+#app #workspaceBar #go {background:#faf6d7;color:#19384e;border-color:#6ba4b4}
+#app #workspaceBar #go:enabled:hover{background:#fffce5;color:#143853}
+ .studioThumb {--thumb:#387693;--hot:#215679;--held:#193952}
+ .studioThumb.onRail {--thumb:#306887;--hot:#215679;--held:#1d3e60}
+.studioThumb:not(.onRail){--thumb:#306887}
+}
+@scope (:root[data-studio-theme=bay][data-bridge-panel]) {
+:scope[data-bridge-panel]{--menu-paper:#faf6df;--menu-ink:#126460;--menu-wash:#a9e2d8;--menu-text:#163e40}
+:scope[data-bridge-panel=intake] body {background:#ccdfe4}
+:scope[data-bridge-panel=intake] :is(.topbar,.tabs){background:#f2efd9}
+:scope[data-bridge-panel=intake] .tabs .tab.active {background:#81d8d1;color:#173b53}
+:scope[data-bridge-panel=intake] .dot.on{box-shadow:0 0 0 3px #22648918}
+}
+@scope (:root[data-studio-theme=bay][data-bridge-panel=creative_studio]) {
+#editor .segment {--band:#81d8d1;--pen:#203e56;--sheet:#d6edf0;border:1px solid #233c5026;border-radius:9px;box-shadow:none}
+#editor .segment:nth-child(3n+2 of .segment){--band:#ebdfa8;--pen:#203e56;--sheet:#faf6d7}
+#editor .segment:nth-child(3n of .segment){--band:#b2d2e5;--pen:#2b4c5e;--sheet:#e0e8ee}
+#editor .segment textarea{background:var(--sheet)!important;color:#233c50!important;border:0;border-radius:0}
+#editor .segment textarea::placeholder{color:#495a69;opacity:1}
+#editor .segment:focus-within{border-color:#215679;box-shadow:0 0 0 1px #215679}
+#editor .segment:has(textarea[readonly]){--band:#cec6c6;--pen:#51494b;--sheet:#ded8d6}
+}
+
+/* cocoa */
+@scope (:root[data-studio-theme=cocoa]:not([data-bridge-panel])) {
+:scope {--rail-mark:#f5c37d}
+:scope[data-theme=porcelain] #tab-gal .ms-token-quality,:scope[data-theme=porcelain] #shelfDetailScroll .ms-token-quality {color:#654326}
+
+body,body main {background:#c6b2a0!important;color:#39231d!important}
+body main :is(input,textarea,select){background-color:var(--field)!important;color:var(--fg)!important;border-color:#927b6a!important}
+body nav .toolSearch[type=search]{background:#d8c4b1!important;color:#563b2e!important;border-color:#927b6a!important}
+body nav .toolSearch::placeholder{color:#563b2e!important;opacity:1}
+/* Milk for writing, khaki for controls, neutral proof surface. */
+#tab-gen #flowBar {--panel2:#d8c4b1;--field:#d8c4b1;--line:#927b6a;background:#c49e7d!important}
+#tab-gen #renderOptions {--panel2:#d8c4b1;--field:#e6d7c8;--dim:#563b2e;background:#d5c3b1!important}
+#tab-gen #promptBox {--field:#ecddce;background:#dfc9b8!important}
+#tab-gen #resultCard {background:#d3c8bb!important}
+#tab-gen #result {--accent-soft:#e9dda3;background:#c4c0ba!important;border-color:transparent!important}
+#tab-gen :is(#promptBox,#renderOptions) :is(textarea,select,input:not([type]),input:is([type=text],[type=number],[type=search])):not(:disabled):not([readonly]) {
+ border:1px solid #39231d33!important;border-radius:6px;box-shadow:none;padding-inline-start:9px;caret-color:#563b2e;
+}
+#tab-gen :is(#promptBox,#renderOptions) :is(textarea,select,input):enabled:hover {border-color:#927b6a!important}
+#tab-gen :is(textarea,select,input,button):focus-visible{outline:2px solid #563b2e!important;outline-offset:2px}
+#tab-gen #promptBox textarea::placeholder{color:#624e43;opacity:1}
+#tab-gen #flowToggle{background:#d8c4b1;border-color:transparent}
+#tab-gen #dimensions button:where(:not([aria-pressed=true],.active,.selected)){background:#563b2e10;border-color:transparent;border-radius:5px}
+#tab-gen :is(#flowBar,.workstrip,#promptBox,#renderOptions,#resultCard) button:enabled:hover:not(.primary,.danger,[aria-pressed=true],[aria-expanded=true]){background:#542e2120;color:#563b2e}
+#tab-gen #composerGrid .card h2{color:#563b2e;font-size:16px}
+#tab-gen .fieldHelp:not(:hover,:focus-visible){color:#563b2e!important;border-color:transparent!important;background:transparent!important}
+#tab-gen #promptBox :is(#studioCharacters,#wardrobeOpen,#sessionOpen,#openDraw):not(:hover){background:#563b2e10;border-radius:5px}
+
+#app :is(header:has(.brand),nav[aria-label="工作区"],#workspaceContext,#workspaceBar,#mobilePanels),body .copilot-launcher {
+ --bg:#39211b;--panel:#4a2b22;--panel2:#684639;--field:#39221c;--card:#57382f;--fg:#f5e8d9;--dim:#d5c3b1;--line:#77564a;--accent:#f1c78b;--accent2:#ffe4b9;--accent-soft:#724c38;--on-accent:#372017;--err:#ffafa2;--focus:#edc989;background:#4a2b22!important;color:var(--fg)!important;border-color:#654639!important;color-scheme:dark
+}
+#app header:has(.brand),#app #workspaceBar {background:#39221c!important}
+#app #workspaceContext {background:#54372e!important;--panel:#54372e}
+#app #workspaceContext .contextBody button:not(:hover,:focus-visible){background:#fff2dd0c}
+#app nav .toolSearch[type=search],#app #workspaceBar :is(input,select),#app header select {background:#39221c!important;color:#f1ded0!important;border-color:#80604e!important}
+#app nav .toolSearch::placeholder{color:#d5c3b1!important}
+#app nav .toolHeading.selected {background:transparent}
+#app nav .toolEntry.chosen,#app nav .toolEntry[aria-current=page]{background:#714a38!important;color:#ffdfae!important}
+#app nav .toolEntry:not(.chosen):hover,#app nav .toolHeading:hover {background:#614032!important;color:#fff2dc!important}
+#app #tab-gen #draftTabs button[aria-pressed=true]{background:#4a2b22;border-color:#4a2b22;color:#f4e3cd}
+#app #workspaceBar #go {background:#e4bc87;color:#39231c;border-color:#e4bc87}
+#app #workspaceBar #go:enabled:hover{background:#f5d29f;color:#39231c}
+/* Cool porcelain accents against cocoa, leaving the image well neutral. */
+#app #flowBar {background:#b1bfc1!important;--field:#d6dedc;--fg:#283e48;--dim:#374956;--accent:#2b4654;--line:#899da3;color:var(--fg)}
+#app #flowBar #flowToggle{background:var(--field);color:var(--fg)}
+#app #tab-gen #dimensions button:not(:hover,.selected,.active,[aria-pressed=true]){background:#bfcaca;color:#293f49}
+#app #tab-gen #promptBox :is(#studioCharacters,#wardrobeOpen,#sessionOpen,#openDraw):not(:hover,:disabled){background:#c5cfd0;color:#263f4b}
+#app #tab-gen #renderOptions #componentTools #editComponents{color:#294a5a}
+#app nav .toolHeading.selected .ico,#app #workspaceContext #contextTitle,#app #workspaceBar #openQueue .ico {color:#c4dce5}
+.studioThumb.onRail {--thumb:#c79b70;--hot:#f5cd95;--held:#fff0cd}
+.studioThumb:not(.onRail){--thumb:#79533e;--hot:#654030;--held:#40241b}
+}
+@scope (:root[data-studio-theme=cocoa][data-bridge-panel]) {
+:scope[data-bridge-panel]{--menu-paper:#eadccd;--menu-ink:#693f2c;--menu-wash:#c2d3dc;--menu-text:#402c25}
+:scope[data-bridge-panel=intake] body {background:#c6b2a0}
+:scope[data-bridge-panel=intake] :is(.topbar,.tabs){background:#d5c3b1}
+:scope[data-bridge-panel=intake] .tabs .tab.active {background:#c49e7d;color:#563b2e}
+:scope[data-bridge-panel=intake] .dot.on{box-shadow:0 0 0 3px #65432618}
+}
+@scope (:root[data-studio-theme=cocoa][data-bridge-panel=creative_studio]) {
+#editor .segment {--band:#c49e7d;--pen:#44291e;--sheet:#e5d2c1;border:1px solid #39231d26;border-radius:9px;box-shadow:none}
+#editor .segment:nth-child(3n+2 of .segment){--band:#d4b99a;--pen:#44291e;--sheet:#f1e4d6}
+#editor .segment:nth-child(3n of .segment){--band:#bfb1a4;--pen:#43362e;--sheet:#e0d8ce}
+#editor .segment textarea{background:var(--sheet)!important;color:#39231d!important;border:0;border-radius:0}
+#editor .segment textarea::placeholder{color:#58463d;opacity:1}
+#editor .segment:focus-within{border-color:#774928;box-shadow:0 0 0 1px #774928}
+#editor .segment:has(textarea[readonly]){--band:#cec6c6;--pen:#51494b;--sheet:#ded8d6}
+}
+
+/* harbor */
+@scope (:root[data-studio-theme=harbor]:not([data-bridge-panel])) {
+:scope {--rail-mark:#b1ddff}
+:scope[data-theme=porcelain] #tab-gal .ms-token-quality,:scope[data-theme=porcelain] #shelfDetailScroll .ms-token-quality {color:#225977}
+
+body,body main {background:#cec9c8!important;color:#102e46!important}
+body main :is(input,textarea,select){background-color:var(--field)!important;color:var(--fg)!important;border-color:#93a2b0!important}
+body nav .toolSearch[type=search]{background:#d3dce5!important;color:#123b5b!important;border-color:#93a2b0!important}
+body nav .toolSearch::placeholder{color:#123b5b!important;opacity:1}
+/* Warm fog for writing, steel blue for controls, neutral proof surface. */
+#tab-gen #flowBar {--panel2:#d3dce5;--field:#d3dce5;--line:#93a2b0;background:#a8c2d7!important}
+#tab-gen #renderOptions {--panel2:#d3dce5;--field:#e2e9ef;--dim:#123b5b;background:#cbd6df!important}
+#tab-gen #promptBox {--field:#f0e9e6;background:#e4d9d4!important}
+#tab-gen #resultCard {background:#dcdde0!important}
+#tab-gen #result {--accent-soft:#c1d6e7;background:#c9cbce!important;border-color:transparent!important}
+#tab-gen :is(#promptBox,#renderOptions) :is(textarea,select,input:not([type]),input:is([type=text],[type=number],[type=search])):not(:disabled):not([readonly]) {
+ border:1px solid #102e4633!important;border-radius:6px;box-shadow:none;padding-inline-start:9px;caret-color:#123b5b;
+}
+#tab-gen :is(#promptBox,#renderOptions) :is(textarea,select,input):enabled:hover {border-color:#93a2b0!important}
+#tab-gen :is(textarea,select,input,button):focus-visible{outline:2px solid #123b5b!important;outline-offset:2px}
+#tab-gen #promptBox textarea::placeholder{color:#53585e;opacity:1}
+#tab-gen #flowToggle{background:#d3dce5;border-color:transparent}
+#tab-gen #dimensions button:where(:not([aria-pressed=true],.active,.selected)){background:#123b5b10;border-color:transparent;border-radius:5px}
+#tab-gen :is(#flowBar,.workstrip,#promptBox,#renderOptions,#resultCard) button:enabled:hover:not(.primary,.danger,[aria-pressed=true],[aria-expanded=true]){background:#003b6420;color:#123b5b}
+#tab-gen #composerGrid .card h2{color:#123b5b;font-size:16px}
+#tab-gen .fieldHelp:not(:hover,:focus-visible){color:#123b5b!important;border-color:transparent!important;background:transparent!important}
+#tab-gen #promptBox :is(#studioCharacters,#wardrobeOpen,#sessionOpen,#openDraw):not(:hover){background:#123b5b10;border-radius:5px}
+
+#app :is(header:has(.brand),nav[aria-label="工作区"],#workspaceContext,#workspaceBar,#mobilePanels),body .copilot-launcher {
+ --bg:#002643;--panel:#002f53;--panel2:#174568;--field:#002540;--card:#123957;--fg:#f0e9e6;--dim:#c2d3e1;--line:#3b5d77;--accent:#b8def8;--accent2:#eef6ff;--accent-soft:#265679;--on-accent:#00253f;--err:#ffafa2;--focus:#a9dfff;background:#002f53!important;color:var(--fg)!important;border-color:#204a69!important;color-scheme:dark
+}
+#app header:has(.brand),#app #workspaceBar {background:#002540!important}
+#app #workspaceContext {background:#0d3656!important;--panel:#0d3656}
+#app #workspaceContext .contextBody button:not(:hover,:focus-visible){background:#e7f4ff0c}
+#app nav .toolSearch[type=search],#app #workspaceBar :is(input,select),#app header select {background:#002540!important;color:#e4d9d4!important;border-color:#456682!important}
+#app nav .toolSearch::placeholder{color:#e4d9d4!important}
+#app nav .toolHeading.selected {background:transparent}
+#app nav .toolEntry.chosen,#app nav .toolEntry[aria-current=page]{background:#285778!important;color:#f1f7fb!important}
+#app nav .toolEntry:not(.chosen):hover,#app nav .toolHeading:hover {background:#17496d!important;color:#e4f4ff!important}
+#app #tab-gen #draftTabs button[aria-pressed=true]{background:#002f53;border-color:#002f53;color:#e4d9d4}
+#app #workspaceBar #go {background:#e4d9d4;color:#002f53;border-color:#e4d9d4}
+#app #workspaceBar #go:enabled:hover{background:#f7eeea;color:#002f53}
+/* Silver accents against Prussian blue, leaving the image well neutral. */
+#app #flowBar {background:#a9bfd1!important;--field:#d5e0e9;--fg:#143550;--dim:#30495d;--accent:#123b5b;--line:#7695ad;color:var(--fg)}
+#app #flowBar #flowToggle{background:var(--field);color:var(--fg)}
+#app #tab-gen #dimensions button:not(:hover,.selected,.active,[aria-pressed=true]){background:#c1d1de;color:#13344f}
+#app #tab-gen #promptBox :is(#studioCharacters,#wardrobeOpen,#sessionOpen,#openDraw):not(:hover,:disabled){background:#c3d1dd;color:#13344f}
+#app #tab-gen #renderOptions #componentTools #editComponents{color:#143a58}
+#app nav .toolHeading.selected .ico,#app #workspaceContext #contextTitle,#app #workspaceBar #openQueue .ico {color:#d9edff}
+#app #workspaceBar #go:enabled:active{background:#b9d7eb}
+#app #tab-gen #result {background:#cacbcc!important}
+#app #result .idlePrint {filter:saturate(.35)}
+#app #tab-gen #draftTabs button[aria-pressed=true]{color:#f1eae7}
+/* Keep the work surface anchored; the rail carries the movement. */
+:scope[data-motion=on] #app main > section.active {animation:harbor-arrive .145s ease-out}
+:scope[data-motion=on] #app :is(.workstrip,.idlePrint,.idleScene .ico),
+:scope[data-motion=on] #app .idleScene::before {animation:none}
+:scope[data-motion=on] #app nav .toolList :is(.toolEntry,.toolHeading) {
+ transition:background-color .145s ease-out,color .12s ease-out;transform:none
+}
+:scope[data-motion=on] #app nav .toolList :is(.toolEntry,.toolHeading):active:enabled {
+ background:#346383!important;transition-duration:.055s
+}
+:scope[data-motion=on] #app :is(#flowBar,#workspaceBar,#promptBox,#renderOptions) button:enabled:active {
+ transition-duration:.06s;transform:translateY(1px)
+}
+@media (prefers-reduced-motion:reduce){#app nav .toolRegion,#app nav .toolEntries,.studioThumb::before{transition:none!important}}
+.studioThumb.onRail {--thumb:#88b1d2;--hot:#dcefff;--held:#f5c3ac}
+.studioThumb:not(.onRail){--thumb:#497396;--hot:#164d78;--held:#002f53}
+}
+@scope (:root[data-studio-theme=harbor][data-bridge-panel]) {
+:scope[data-bridge-panel]{--menu-paper:#e1e8ed;--menu-ink:#124569;--menu-wash:#b3cee3;--menu-text:#143550}
+html:scope[data-bridge-panel=lora_hub] body .empty{border-color:var(--line)!important}
+
+:scope[data-bridge-panel=intake] body {background:#cec9c8}
+:scope[data-bridge-panel=intake] :is(.topbar,.tabs){background:#e4d9d4}
+:scope[data-bridge-panel=intake] .tabs .tab.active {background:#a8c2d7;color:#123b5b}
+:scope[data-bridge-panel=intake] .dot.on{box-shadow:0 0 0 3px #22597718}
+}
+@scope (:root[data-studio-theme=harbor][data-bridge-panel=creative_studio]) {
+#editor .segment {--band:#a8c2d7;--pen:#002f53;--sheet:#dce6ed;border:1px solid #102e4626;border-radius:9px;box-shadow:none}
+#editor .segment:nth-child(3n+2 of .segment){--band:#d6c5bf;--pen:#002f53;--sheet:#eae2df}
+#editor .segment:nth-child(3n of .segment){--band:#b8c4d0;--pen:#143955;--sheet:#e1e4e9}
+#editor .segment textarea{background:var(--sheet)!important;color:#102e46!important;border:0;border-radius:0}
+#editor .segment textarea::placeholder{color:#415366;opacity:1}
+#editor .segment:focus-within{border-color:#1d5784;box-shadow:0 0 0 1px #1d5784}
+#editor .segment:has(textarea[readonly]){--band:#cec6c6;--pen:#51494b;--sheet:#ded8d6}
+}
+@keyframes harbor-arrive {from {opacity:.84}}

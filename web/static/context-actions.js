@@ -53,7 +53,12 @@
       if (change.newState !== 'closed') return;
       events.abort();
       active = null;
-      queueMicrotask(() => menu.remove());
+      queueMicrotask(() => {
+        const exit = document.documentElement.dataset.studioTheme &&
+          menu.getAnimations?.().find(a => a.transitionProperty === 'display');
+        if (exit) exit.finished.then(() => menu.remove(), () => menu.remove());
+        else menu.remove();
+      });
     };
     document.body.append(menu);
     active = menu;

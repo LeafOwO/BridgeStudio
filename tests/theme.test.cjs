@@ -46,6 +46,7 @@ function harness(saved, systemLight = false, disabled = false, brand) {
   const light = { matches: systemLight, addEventListener(type, fn) { this[type] = fn; } };
   const window = {
     ...brand?.timers,
+    CSS: { supports: selector => selector === 'selector(select:open)' },
     matchMedia(query) { assert.equal(query, '(prefers-color-scheme: light)'); return light; },
     addEventListener(type, fn) { handlers[type] = fn; },
     dispatchEvent(event) { if (event.type === 'bridge:themechange') changes.push(event.detail); }
@@ -56,7 +57,7 @@ function harness(saved, systemLight = false, disabled = false, brand) {
     createElement: brand?.create,
     createElementNS: (_, tag) => brand.create(tag),
     getElementById(id) { return id === 'panelFrame' ? frame : controls[id]; },
-    addEventListener(type, fn) { handlers[type] = fn; }
+    addEventListener(type, fn) { handlers[type === 'keydown' ? 'document:keydown' : type] = fn; }
   };
   const context = { window, document, localStorage, location: { origin }, URL, Date: brand?.clock || Date,
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } } };
@@ -759,6 +760,51 @@ test('reset restores system, removes appearance and rolls back both keys when st
   assert.equal(denied.root.dataset.appearance, undefined);
   assert.equal(blocked.importJSON(JSON.stringify(safe)), true);
   assert.equal(denied.root.dataset.appearance, 'preview');
+});
+
+test('open studio pickers isolate dismiss and submit shortcuts without cancelling native input', () => {
+  const h = harness('ink');
+  h.api.set('bay');
+  const listener = h.handlers['document:keydown'];
+  assert.equal(typeof listener, 'function');
+  let stopped = 0;
+  const press = (key, open = true, ctrlKey = false, metaKey = false) => listener({
+    key, ctrlKey, metaKey, target:{closest: selector => open && selector === 'select:open'},
+    stopPropagation: () => { stopped++; }
+  });
+  press('Escape'); press('Enter', true, true); press('Enter', true, false, true);
+  assert.equal(stopped, 3);
+  press('ArrowDown'); press('Enter'); press('Escape', false);
+  h.api.set('ink'); press('Escape'); press('Enter', true, true);
+  assert.equal(stopped, 3);
+});
+
+test('studio themes are opt-in and leave no scoped styles during preview or after switching back', () => {
+  for (const name of ['lotus','bay','cocoa','harbor']) {
+    const h = harness(name), a = h.api.appearance;
+    const panel = h.frame.contentDocument;
+    assert.equal(h.api.get(), name);
+    assert.equal(h.root.dataset.studioTheme, name);
+    assert.equal(panel.documentElement.dataset.studioTheme, name);
+    assert.equal(panel.links.size, 3);
+    assert.equal(h.root.dataset.theme, 'porcelain');
+    const exported = JSON.parse(a.exportJSON());
+    assert.equal(a.check(exported).ok, true);
+    assert.equal(exported.base, 'porcelain');
+    assert.equal(a.preview(a.preset('dusk')), true);
+    assert.equal(h.root.dataset.studioTheme, undefined);
+    assert.equal(panel.documentElement.dataset.studioTheme, undefined);
+    a.cancel();
+    assert.equal(panel.documentElement.dataset.studioTheme, name);
+    assert.equal(h.api.set('ink'), true);
+    assert.equal(h.root.dataset.studioTheme, undefined);
+    assert.equal(panel.documentElement.dataset.studioTheme, undefined);
+    assert.equal(h.root.style['--bg'], undefined);
+    assert.equal(h.api.set(name), true);
+    assert.equal(h.store.get(key), name);
+    assert.equal(panel.links.size, 3);
+    assert.equal(h.store.has(appearanceKey), false);
+  }
 });
 
 test('appearance editor is wired into settings with explicit preview, save, import and export controls', () => {

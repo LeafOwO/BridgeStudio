@@ -294,7 +294,10 @@ export function openSettings(viewer, options, onClose) {
     closed = true;
     drag?.end();
     if (dialog.open) dialog.close();
-    dialog.remove();
+    const exit = document.documentElement.dataset.studioTheme &&
+      dialog.getAnimations?.().find(a => a.transitionProperty === 'display');
+    if (exit) exit.finished.then(() => dialog.remove(), () => dialog.remove());
+    else dialog.remove();
     onClose();
     if (trigger?.isConnected) trigger.focus({preventScroll:true});
   }

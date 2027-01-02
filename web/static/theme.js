@@ -7,7 +7,22 @@
   const starModes = { classic: '经典', theme: '跟随主题', time: '本地时间', custom: '自定义' };
   const appearanceKey = key + '.appearance';
   const bases = {ink:'冷墨', porcelain:'瓷白', dusk:'暮色', ocean:'海夜', sage:'青瓷', linen:'暖纸'};
-  const modes = [...Object.keys(bases), 'system', 'custom'];
+  const studioThemes = {lotus:'雨荷', bay:'晴湾', cocoa:'可可', harbor:'雾港'};
+  const modes = [...Object.keys(bases), ...Object.keys(studioThemes), 'system', 'custom'];
+  const guardedDocuments = new WeakSet();
+  function guardPicker(doc) {
+    if (guardedDocuments.has(doc) || !doc.addEventListener || !window.CSS?.supports('selector(select:open)')) return;
+    guardedDocuments.add(doc);
+    // Customizable select dispatches keys from OPTION. Keep browser defaults,
+    // but do not let Esc or Ctrl+Enter reach drawers or global submission.
+    doc.addEventListener('keydown', event => {
+      if (doc.documentElement.dataset.studioTheme &&
+          (event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) &&
+          event.target.closest?.('select:open')) {
+        event.stopPropagation();
+      }
+    }, true);
+  }
   const fonts = {system:'系统默认', sans:'无衬线', serif:'宋体', mono:'等宽'};
   const fontStacks = {
     sans:'Inter,"Microsoft YaHei UI","PingFang SC",sans-serif',
@@ -23,6 +38,12 @@
   const lamps = {'lamp-ready':'已加载', 'lamp-active':'运行中', 'lamp-wait':'等待', 'lamp-off':'已停用', 'lamp-error':'故障'};
   const colorKeys = {...swatches, ...lamps};
   // Legacy palettes remain CSS defaults. Their editable copies use the same token order as the new palettes.
+  const studioColors = {
+    lotus:'cbb6b9 d9c8c7 cfbdbd dfcecd e6d9d6 b29fa1 203e3e 344a48 155352 234845 fff1ed bdccbf 154733 643609 782537 006663',
+    bay:'ccdfe4 ede8cb e0e2cb f2edd5 f6f2dd a1b9c2 233c50 374f62 20506a 25445d fff1ed bde2e5 195472 734615 872e43 166189',
+    cocoa:'c6b2a0 d5c3b1 cbb39f dfcdbc eadccd 927b6a 39231d 49342b 542e21 563b2e fff1ed c8aa90 56391d 5a350f 722336 773f20',
+    harbor:'cec9c8 e4d9d4 c7d1dc e6e1df f0ebe8 93a2b0 102e46 384958 003b64 123b5b f3f5f7 b6cfe2 174c6a 673910 80263b 075e94'
+  };
   const palettes = {
     ink:'0f141b 151c25 25303d 1b242e 111a23 344352 f2f6f5 a7b3b6 65d9bc a7b8ff 07251f 163d3b 80e6a9 ffcb82 ff9a96 99d6ff',
     porcelain:'f1f4f8 fafcfe ecf1f6 ffffff f7f9fa c1ced9 182735 455661 005e55 394ca5 ffffff d5eee9 18603f 804407 9f2935 007363',
@@ -312,7 +333,12 @@
       if (match[1] === 'toolflow') {
         for (const element of doc.querySelectorAll('.developer-tool')) element.hidden = root.dataset.expert !== 'on';
       }
-      for (const file of ['theme', 'theme-panel']) {
+      const files = ['theme', 'theme-panel'];
+      if (root.dataset.studioTheme) {
+        files.push('studio-themes');
+        guardPicker(doc);
+      }
+      for (const file of files) {
         if (doc.head.querySelector(`link[data-bridge-style="${file}"]`)) continue;
         const link = doc.createElement('link');
         link.rel = 'stylesheet';
@@ -326,6 +352,8 @@
 
   function applyTokens(target) {
     target.dataset.theme = theme;
+    if (!previewing && Object.hasOwn(studioThemes, mode)) target.dataset.studioTheme = mode;
+    else delete target.dataset.studioTheme;
     if (!target.style) return;
     if (target.dataset.appearance) {
       for (const token of [...Object.keys(colorKeys), 'ui-font','ui-size','ui-gap','ui-pad','r','r-sm']) {
@@ -350,6 +378,15 @@
 
   function activeProfile() {
     if (mode === 'custom') return custom || preset('ink');
+    // Export only the portable palette. Zoned surfaces and motion stay local to the selected mode.
+    if (Object.hasOwn(studioThemes, mode)) {
+      const profile = preset('porcelain');
+      const colors = studioColors[mode].split(' ');
+      Object.keys(swatches).forEach((name, i) => { profile.colors[name] = '#' + colors[i]; });
+      const c = profile.colors;
+      Object.assign(c, {'lamp-ready':c.ok,'lamp-active':c.accent,'lamp-wait':c.warn,'lamp-off':c.dim,'lamp-error':c.err});
+      return profile;
+    }
     return preset(mode === 'system' ? (light?.matches ? 'porcelain' : 'ink') : mode);
   }
   function render(next, draft = null) {
@@ -357,7 +394,8 @@
     previewing = draft;
     const profile = draft || activeProfile();
     theme = fallback(profile.base);
-    overrides = (draft || mode === 'custom' || theme !== profile.base) ? profile : null;
+    overrides = (draft || mode === 'custom' || Object.hasOwn(studioThemes, mode) || theme !== profile.base) ? profile : null;
+    if (Object.hasOwn(studioThemes, mode)) guardPicker(document);
     applyTokens(root);
     root.dataset.themeMode = mode;
     if (meta) meta.content = overrides?.colors.panel || chrome[theme];
@@ -546,6 +584,9 @@
     for (const id of ['themePicker', 'toolbarTheme']) {
       const picker = document.getElementById(id);
       if (!picker) continue;
+      for (const [value, label] of Object.entries(studioThemes)) {
+        if (picker.add) picker.add(new Option(label, value));
+      }
       pickers.push(picker);
       picker.value = mode;
       picker.addEventListener('change', () => set(picker.value));

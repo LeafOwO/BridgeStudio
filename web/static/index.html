@@ -42,6 +42,8 @@ try{
 <link rel="stylesheet" href="/static/studio-ui.css">
 <link rel="stylesheet" href="/static/help.css">
 <link rel="stylesheet" href="/static/context-actions.css">
+<link rel="stylesheet" href="/static/studio-themes.css">
+<script src="/static/studio-motion.js" defer></script>
 </head>
 <body>
 <svg class="symbolBank" width="0" height="0" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
@@ -672,6 +674,7 @@ try{
         </select>
         <details id="themeEditor">
           <summary>自定义外观与插件状态灯</summary>
+          <p class="theme-palette-note">自定义和导出仅保留基础色板，不包含分区样式与专属动效。</p>
           <div class="appearance-grid" id="themeLayout"></div>
           <div id="themeColors"></div>
           <div class="appearance-actions">

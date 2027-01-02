@@ -411,7 +411,8 @@
     var doc = frame.contentDocument;
     if (!doc || doc.URL === 'about:blank' || new URL(doc.URL).pathname !== pending.src) return;
     var links = Array.from(doc.querySelectorAll('link[data-bridge-style]'));
-    if (links.length !== 2) { failPanel(pending); return; }
+    const extra = links.some(link => link.dataset?.bridgeStyle === 'studio-themes');
+    if (links.length !== (extra ? 3 : 2)) { failPanel(pending); return; }
     function current() {
       return opening === pending && frame.contentDocument === doc && frame.dataset.panelUrl === pending.src;
     }
